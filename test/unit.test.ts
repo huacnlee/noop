@@ -886,11 +886,12 @@ test("agent memory over budget moves its oldest entries verbatim to a dated arch
   mkdirSync(dir, { recursive: true });
   const f = join(dir, "memory.md");
   const entries = Array.from({ length: 400 }, (_, i) => `- 经验 ${i} ${"字".repeat(10)} _(T-${i}, 2026-11-01)_`);
-  writeFileSync(f, `# archive-test memory\n\n## standing rule\nkeep me\n\n${entries.join("\n")}\n`);
+  writeFileSync(f, `# archive-test memory\n\n## standing rule\nkeep me\n- curated rule without a remember() tag (T-1)\n\n${entries.join("\n")}\n`);
   remember("archive-test", ["newest lesson"], "T-9");
   const kept = readFileSync(f, "utf8");
   expect(Buffer.byteLength(kept)).toBeLessThanOrEqual(AGENT_MEMORY_KEEP);
   expect(kept).toContain("## standing rule\nkeep me"); // non-entry lines stay
+  expect(kept).toContain("- curated rule without a remember() tag (T-1)\n"); // a hand-written rule is not a lesson
   expect(kept).toContain("- newest lesson _(T-9");
   expect(kept).toContain(entries[399]);
   expect(kept).not.toContain(entries[0]);
