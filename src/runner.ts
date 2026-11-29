@@ -9,7 +9,7 @@ import {
 import { claudeDisallowed } from "./gates";
 import { channelPrompt } from "./channels";
 import { claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
-import { claudeAuthArgs } from "./accounts";
+import { accountEnv, claudeAuthArgs, onAccounts } from "./accounts";
 import { sharedSecrets } from "./secrets";
 import { GRADE_SPEC } from "../app/grading";
 
@@ -479,19 +479,27 @@ export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promi
   return null;
 }
 
-/** One-shot structured call (used by the judge). */
+/** One-shot structured call (used by the judge). It runs on the CLI's usable accounts in order, like a task: the bare
+ * default login stayed on a cooldown that tasks failed over from (claude/default → claude/api), so every judge call
+ * returned nothing and each card reached the owner as a judge "error" (D-J0079 onward, 2026-11-27). */
 export async function ask(prompt: string, cfg: Cfg, logFile: string): Promise<any> {
   const cli = cfg.judge?.cli ?? "claude";
-  const cmd = cli === "claude"
-    ? ["claude", "-p", "--output-format", "text", "--model", cfg.judge?.model ?? "claude-opus-5-5", "--tools", ""]
-    : ["codex", "exec", "--skip-git-repo-check", "-"];
-  const proc = Bun.spawn(cmd, { cwd: ROOT, stdin: new Blob([prompt]), stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => proc.kill("SIGKILL"), (cfg.judge?.timeout_minutes ?? 10) * 60_000); // runs inside locked()
-  const out = await new Response(proc.stdout).text();
-  await proc.exited;
-  clearTimeout(timer);
+  let log = "";
+  const result = await onAccounts(cfg, cli, async (a) => {
+    const env = accountEnv(a);
+    const cmd = cli === "claude"
+      ? ["claude", "-p", "--output-format", "text", "--model", cfg.judge?.model ?? "claude-opus-5-5", "--tools", "", ...claudeAuthArgs(env)]
+      : ["codex", "exec", "--skip-git-repo-check", "-"];
+    const proc = Bun.spawn(cmd, { cwd: ROOT, stdin: new Blob([prompt]), stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
+    const timer = setTimeout(() => proc.kill("SIGKILL"), (cfg.judge?.timeout_minutes ?? 10) * 60_000); // runs inside locked()
+    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    await proc.exited;
+    clearTimeout(timer);
+    log += `${cli}/${a.name}\n${out}${err ? `\n[stderr] ${err.slice(-1000)}` : ""}\n`;
+    const m = [...out.matchAll(/```json\s*(\{[\s\S]*?\})\s*```/g)].pop() ?? out.match(/(\{[\s\S]*\})/);
+    try { return { result: JSON.parse(m![1]), output: out }; } catch { return { result: null, output: `${out}\n${err}` }; }
+  });
   mkdirSync(P("logs", "runs"), { recursive: true });
-  writeFileSync(logFile, out);
-  const m = [...out.matchAll(/```json\s*(\{[\s\S]*?\})\s*```/g)].pop() ?? out.match(/(\{[\s\S]*\})/);
-  try { return JSON.parse(m![1]); } catch { return null; }
+  writeFileSync(logFile, log);
+  return result;
 }

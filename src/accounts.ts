@@ -164,6 +164,22 @@ export function failoverAccount(cfg: Cfg, failed: Account | null, wanted: string
   return pickAccount(cfg, others);
 }
 
+/** Runs `attempt` on the CLI's usable accounts in order, the first configured one when none is usable. An attempt that
+ *  hit a quota or login wall parks that account (as a task's would) and the next one is tried; any other miss stops,
+ *  since another account would fail the same way. Used by one-shot calls (the judge) that have no task to requeue. */
+export async function onAccounts<T>(cfg: Cfg, cli: string, attempt: (a: Account) => Promise<{ result: T | null; output: string }>): Promise<T | null> {
+  const list = accounts(cfg, cli);
+  const tries = list.filter(usable);
+  for (const a of tries.length ? tries : list.slice(0, 1)) {
+    const { result, output } = await attempt(a);
+    if (result !== null) return result;
+    const kind = classify(output);
+    if (!kind) break;
+    await reportFailure(a, kind, output, cfg);
+  }
+  return null;
+}
+
 export function accountEnv(a: Account): Record<string, string> {
   const env: Record<string, string> = {};
   if (a.auth === "oauth") Object.assign(env, { NOOP_CLAUDE_AUTH: "oauth", ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "" });
