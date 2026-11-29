@@ -11,7 +11,7 @@
 //     an agent merges duplicates and moves superseded entries verbatim to memory/archive/, with a diff in reports/.
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DATA, HOME_DIR, P, list, newTask, readDoc } from "./core";
+import { DATA, HOME_DIR, MEMORY_LOGS, P, isMemoryArchive, list, newTask, readDoc } from "./core";
 
 export const RULES_FILE = join(HOME_DIR, "rules.md");
 /** Characters of rules.md, kept well under Claude Code's 150k warning so a day of new rules does not tip it over. */
@@ -20,11 +20,11 @@ export const RULES_BUDGET = 120_000;
 export const FILE_BUDGET = 20_000;
 
 /** Append-only logs: merged by line union across hosts (sync.ts appendOnly), so they are never rewritten or inlined. */
-const LOGS = new Set(["lessons.md", "judge-feedback.md"]);
+const LOGS = MEMORY_LOGS;
 /** Read first when the budget runs short: what the judge and agents are built around, then the owner's taste. */
 const FIRST = ["principles.md", "owner.md", "focus.md", "taste.md", "work-style.md"];
 
-const isArchive = (name: string) => /archive/i.test(name);
+const isArchive = isMemoryArchive;
 const mdFiles = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".md")).sort() : []);
 
 export type Omitted = { path: string; chars: number; why: "log" | "archive" | "budget" };

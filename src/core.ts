@@ -561,27 +561,52 @@ export function readTail(p: string, tail = 12000): string {
  *  by (sessions.ts tells the learner to record per-category rules there "so the judge can decide them next time"). */
 export const MEMORY_KEEP = ["principles.md", "owner.md", "focus.md"];
 
+/** Append-only logs (merged by line union across hosts) and archives of superseded entries: never inlined into a prompt
+ *  or rules.md, only named, so they do not crowd out the files in force. */
+export const MEMORY_LOGS = new Set(["lessons.md", "judge-feedback.md"]);
+export const isMemoryArchive = (name: string) => /archive/i.test(name);
+
 /** Every .md of a folder, joined, last `tail` characters. The files that fall into the cut part are named, so a folder
  *  that outgrows its budget does not lose whole files (the alphabetically first ones) without a trace. Files named in
- *  `keep` go last, in that order, so the cut takes the other files first instead of whichever sort first by name. */
+ *  `keep` go last, in that order, so the cut takes the other files first instead of whichever sort first by name.
+ *  Logs and archives are skipped (named only). A kept file that is cut loses its end, not its start: principles.md opens
+ *  with its standing rules, and a tail cut had left every prompt with only its closing statistics (T-12079). */
 export function readAll(dir: string, tail = 12000, keep: string[] = []): string {
   const rank = (name: string) => keep.indexOf(name); // -1 for the rest: they stay first, in name order
-  const parts = list(dir).map((p) => ({ name: basename(p), text: `### ${basename(p)}\n${readFileSync(p, "utf8").trim()}` }))
+  const skipped: string[] = [];
+  const files = list(dir).filter((p) => {
+    const name = basename(p);
+    if (!keep.includes(name) && (MEMORY_LOGS.has(name) || isMemoryArchive(name))) { skipped.push(name); return false; }
+    return true;
+  });
+  const parts = files.map((p) => ({ name: basename(p), text: `### ${basename(p)}\n${readFileSync(p, "utf8").trim()}` }))
     .sort((a, b) => rank(a.name) - rank(b.name));
+  const skipNote = skipped.length ? `[not inlined (logs and archives): ${skipped.join(", ")}; read them in ${dir}]\n` : "";
   const joined = parts.map((x) => x.text).join("\n\n");
-  if (joined.length <= tail) return joined;
+  if (joined.length <= tail) return skipNote + joined;
   const cut = joined.length - tail;
   const gone: string[] = [];
   let partly = "";
+  let shown = "";
   let at = 0;
   for (const x of parts) {
     const end = at + x.text.length;
     if (end <= cut) gone.push(x.name);
-    else if (at < cut) partly = x.name;
+    else if (at < cut) {
+      partly = x.name;
+      const room = end - cut;
+      if (keep.includes(x.name)) {
+        const more = `\n[… the rest of ${x.name} is cut; read ${join(dir, x.name)}]`;
+        const head = x.text.slice(0, Math.max(0, room - more.length));
+        shown = head.slice(0, Math.max(head.lastIndexOf("\n"), 0)) + more; // end on a whole line
+      } else shown = x.text.slice(-room);
+      shown += joined.slice(end, end + 2) + joined.slice(end + 2);
+    }
     at = end + 2; // the blank line between two files
   }
+  if (!partly) shown = joined.slice(-tail);
   const note = `[… cut to the last ${tail} of ${joined.length} characters; not shown: ${gone.join(", ") || "none"}${partly ? `; partly shown: ${partly}` : ""}; read them in ${dir}]`;
-  return `${note}\n${joined.slice(-tail)}`;
+  return `${skipNote}${note}\n${shown}`;
 }
 
 /** The hub's daily journal files; agents may leave other notes in journal/ that sort after them by name. */

@@ -961,13 +961,34 @@ test("readAll keeps the named files and cuts the others first", async () => {
     writeFileSync(join(dir, "taste.md"), "T".repeat(300));
     const out = readAll(dir, 560, ["principles.md", "focus.md"]);
     const first = out.split("\n")[0];
-    expect(first).toContain("not shown: lessons.md"); // alphabetical order alone would drop focus.md and lessons.md
-    expect(first).toContain("partly shown: taste.md");
+    expect(first).toContain("not inlined (logs and archives): lessons.md"); // an append-only log is named, never inlined
+    expect(out).not.toContain("L".repeat(10));
+    expect(out).toContain("partly shown: taste.md"); // alphabetical order alone would drop focus.md
     expect(out).toContain("P".repeat(300));
     expect(out.endsWith("F".repeat(200))).toBe(true);
     const all = readAll(dir, 5000, ["principles.md"]);
     expect(all).not.toContain("cut to the last"); // fits: everything shown, the kept file just moves to the end
     expect(all.indexOf("### principles.md")).toBeGreaterThan(all.indexOf("### taste.md"));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("readAll cuts a kept file at its end, so its opening rules stay, and skips archives", async () => {
+  const { readAll } = await import("../src/core");
+  const dir = mkdtempSync(join(tmpdir(), "noop-readall-head-"));
+  try {
+    writeFileSync(join(dir, "principles.md"), ["HARD RULE", ...Array.from({ length: 40 }, (_, i) => `rule ${i}`), "CLOSING STATS"].join("\n"));
+    writeFileSync(join(dir, "focus.md"), "F".repeat(100));
+    writeFileSync(join(dir, "principles-archive-old.md"), "OLD".repeat(100));
+    writeFileSync(join(dir, "taste.md"), "T".repeat(100));
+    const out = readAll(dir, 300, ["principles.md", "focus.md"]);
+    expect(out).toContain("not inlined (logs and archives): principles-archive-old.md");
+    expect(out).not.toContain("OLDOLD");
+    expect(out).toContain("not shown: taste.md");
+    expect(out).toContain("partly shown: principles.md");
+    expect(out).toContain("### principles.md\nHARD RULE\nrule 0\n"); // the opening stays
+    expect(out).not.toContain("CLOSING STATS"); // the end goes
+    expect(out).toContain(`the rest of principles.md is cut; read ${join(dir, "principles.md")}`);
+    expect(out.endsWith("F".repeat(100))).toBe(true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
