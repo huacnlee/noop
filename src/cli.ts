@@ -372,9 +372,10 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   } else if (res.status === "waiting") { // parked: the slot is free until the wait is over
     const w = waitMeta(res);
     const wakes = Number(meta.wakes ?? 0);
+    const waitBase = await parkedWaitBase(res.wait_check || undefined);
     // the owner's approval covers the whole task: a wait for CI before the approved merge must not revoke it
     writeDoc(P("tasks", "waiting", `${meta.id}.md`), { ...done, gate_override: meta.gate_override, waiting_since: meta.waiting_since || now(), parked_at: now(), wake_at: w.wake_at, wait_kind: w.kind, wakes: wakes ? String(wakes) : undefined,
-      waiting_on: res.waiting_on ?? "", wait_check: res.wait_check || undefined, wait_check_base: undefined, wait_note: res.summary?.trim() || meta.wait_note },
+      waiting_on: res.waiting_on ?? "", wait_check: res.wait_check || undefined, wait_check_base: waitBase, wait_note: res.summary?.trim() || meta.wait_note },
       body + runNote + `\n**Waiting on:** ${res.waiting_on ?? "?"} (${w.kind === "human" ? "wakes on the owner's answer or an event" : `check again ${w.wake_at}`})\n`);
     // a stage finished before the wait: bring it to the main chat like a result, once per new summary (a recheck with nothing new stays quiet)
     if (waitProgressIsNew(meta, res)) {
@@ -720,7 +721,7 @@ const runningIds = new Set<string>();
 
 /** Waits with a wait_check: the daemon runs it itself (no agent) with backoff 5 → 10 → 20 → 40 minutes; once its exit
  * code differs from the first run, the wait is over. Human waits are checked too: that is how an event (PR merged) wakes them. */
-const waitChecks = new Map<string, { cmd: string; base?: number; next: number; n: number }>();
+const waitChecks = new Map<string, { cmd: string; next: number; n: number }>();
 /** The host that parked a wait (it ran there), from the host_caps it recorded. */
 export const waitHost = (meta: Record<string, string | undefined>) => (meta.host_caps ?? "").split(",").find((c) => c.startsWith("host:"))?.slice(5);
 /** Which host runs a wait's check: the host that parked it always does (its local paths, Xcode, files only exist there);
@@ -739,6 +740,24 @@ function markWaitsReady(ids: Set<string>) {
     if (meta.wait_ready !== "yes") writeDoc(p, { ...meta, wait_ready: "yes" }, body);
   }
 }
+/** Run a wait_check once: its exit code, or undefined when it timed out. */
+export async function runWaitCheck(cmd: string, timeoutMs = 60_000): Promise<number | undefined> {
+  // Non-login: the service already carries the user's PATH, and sourcing their profile can cost seconds (conda, etc.).
+  const proc = Bun.spawn([shellBash(), "-c", cmd], { stdout: "ignore", stderr: "ignore", cwd: homedir() });
+  const timer = setTimeout(() => proc.kill(), timeoutMs);
+  const code = await proc.exited;
+  clearTimeout(timer);
+  return proc.signalCode ? undefined : code;
+}
+/** The baseline a parked wait is compared against, taken when it parks: the agent has just seen the condition unmet.
+ * Taking it at the daemon's first check instead lost a wait whose condition came true in between: T-11872 parked at
+ * 16:10:47 on `test -f …/done/T-11867.md`, T-11867 finished at 16:11:25, the first check recorded 0 as the baseline,
+ * and the check never "changed" again (T-J0186, 2026-11-29). Undefined (timed out) leaves it to the first check. */
+export async function parkedWaitBase(cmd: string | undefined, timeoutMs = 20_000): Promise<string | undefined> {
+  if (!cmd) return undefined;
+  const code = await runWaitCheck(cmd, timeoutMs);
+  return code === undefined ? undefined : `${code} ${cmd}`;
+}
 export async function checkWaits(now = Date.now(), everyMs?: number, host?: string, primary = true): Promise<Set<string>> {
   const ready = new Set<string>();
   const due: [string, string, string][] = [];
@@ -754,24 +773,18 @@ export async function checkWaits(now = Date.now(), everyMs?: number, host?: stri
     due.push([meta.id, meta.wait_check, p]);
   }
   await Promise.all(due.map(async ([id, cmd, path]) => {
-    // Non-login: the service already carries the user's PATH, and sourcing their profile can cost seconds (conda, etc.).
-    const proc = Bun.spawn([shellBash(), "-c", cmd], { stdout: "ignore", stderr: "ignore", cwd: homedir() });
-    const timer = setTimeout(() => proc.kill(), 60_000);
-    const code = await proc.exited;
-    clearTimeout(timer);
-    if (proc.signalCode) return; // timed out: no answer this round
+    const code = await runWaitCheck(cmd);
+    if (code === undefined) return; // timed out: no answer this round
     const prev = waitChecks.get(id);
     const same = prev && prev.cmd === cmd;
     const n = same ? prev.n + 1 : 0;
-    // The baseline is persisted in the task, so a daemon restart can't make a wait that finished meanwhile its new baseline.
-    let base = same ? prev.base : undefined;
-    if (base === undefined) {
-      const doc = existsSync(path) ? readDoc(path) : undefined;
-      const saved = doc?.meta.wait_check_base?.match(/^(-?\d+) ([\s\S]*)$/);
-      if (saved && saved[2] === cmd) base = Number(saved[1]);
-      else if (doc) writeDoc(path, { ...doc.meta, wait_check_base: `${code} ${cmd}` }, doc.body);
-    }
-    waitChecks.set(id, { cmd, base: base ?? code, next: now + (everyMs ?? backoffMinutes(n) * 60_000), n });
+    // The baseline lives in the task file only: parking writes it (parkedWaitBase), so neither a daemon restart nor an
+    // in-memory baseline left from an earlier park of the same check can stand in for it.
+    const doc = existsSync(path) ? readDoc(path) : undefined;
+    const saved = doc?.meta.wait_check_base?.match(/^(-?\d+) ([\s\S]*)$/);
+    const base = saved && saved[2] === cmd ? Number(saved[1]) : undefined;
+    if (base === undefined && doc) writeDoc(path, { ...doc.meta, wait_check_base: `${code} ${cmd}` }, doc.body);
+    waitChecks.set(id, { cmd, next: now + (everyMs ?? backoffMinutes(n) * 60_000), n });
     if (base !== undefined && code !== base) {
       ready.add(id); waitChecks.delete(id);
     }

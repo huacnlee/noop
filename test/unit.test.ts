@@ -721,6 +721,41 @@ test("checkWaits: a wait that finished while the daemon was down still wakes aft
   rmSync(flag, { force: true });
 });
 
+test("checkWaits: a wait whose condition came true before the daemon's first check still wakes (T-J0186)", async () => {
+  const { writeDoc, P } = await import("../src/core");
+  const { checkWaits, parkedWaitBase } = await import("../src/cli");
+  const flag = `${tmpdir()}/noop-waitcheck-p-${process.pid}`.replace(/\\/g, "/");
+  rmSync(flag, { force: true });
+  const cmd = `test -f ${flag}`;
+  // T-11872: parked at 16:10:47, the awaited task finished at 16:11:25, before the daemon first ran the check.
+  const base = await parkedWaitBase(cmd);
+  expect(base).toBe(`1 ${cmd}`);
+  writeDoc(P("tasks", "waiting", "T-9103.md"), { id: "T-9103", title: "wait", wait_kind: "event", wait_check: cmd, wait_check_base: base }, "x");
+  await Bun.write(flag, "1");
+  expect([...(await checkWaits(Date.now(), 1000))]).toContain("T-9103");
+  expect(await parkedWaitBase(undefined)).toBeUndefined();
+  rmSync(flag, { force: true });
+});
+
+test("checkWaits: a re-park of the same check uses its new baseline, not the daemon's old one", async () => {
+  const { writeDoc, readDoc, P } = await import("../src/core");
+  const { checkWaits } = await import("../src/cli");
+  const flag = `${tmpdir()}/noop-waitcheck-q-${process.pid}`.replace(/\\/g, "/");
+  rmSync(flag, { force: true });
+  const cmd = `test ! -f ${flag}`; // exits 0 until the flag exists
+  const path = P("tasks", "waiting", "T-9104.md");
+  writeDoc(path, { id: "T-9104", title: "wait", wait_kind: "event", wait_check: cmd }, "x");
+  const t0 = Date.now() + 10_000_000;
+  expect((await checkWaits(t0, 1000)).size).toBe(0); // first check records 0
+  expect(readDoc(path).meta.wait_check_base).toBe(`0 ${cmd}`);
+  // Woken some other way (timer), the agent re-parks on the same check after the flag appeared: parking records 1.
+  await Bun.write(flag, "1");
+  writeDoc(path, { id: "T-9104", title: "wait", wait_kind: "event", wait_check: cmd, wait_check_base: `1 ${cmd}` }, "x");
+  expect((await checkWaits(t0 + 2000, 1000)).size).toBe(0); // still 1: no change, the old in-memory 0 must not count
+  rmSync(flag, { force: true }); // now it changes back
+  expect([...(await checkWaits(t0 + 4000, 1000))]).toContain("T-9104");
+});
+
 test("Codex keeps the completed result before an empty hook turn and ignores tool output", async () => {
   const { codexMessages } = await import("../src/codex-output");
   const result = '```json\n{"status":"done","summary":"captured"}\n```';
