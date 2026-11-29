@@ -510,11 +510,14 @@ export function remember(agent: string, lessons: string[] | undefined, source: s
 /** An agent's memory.md reaches its prompt through readTail(…, 8000) in runner.ts, so a longer file loses its oldest
  *  lessons without a trace. It used to be trimmed by hand on every evolve run: lead and rust-maintainer grew by 30–70 KB
  *  a day (T-10957, T-11568, T-11791). Over AGENT_MEMORY_BUDGET bytes (bytes, not characters: CJK lessons are 3 bytes
- *  each) the oldest "- " entries move verbatim to memory-archive-<date>[-n].md next to it until the file is back under
- *  AGENT_MEMORY_KEEP; headings and any other lines stay. Archive files hold < 150 lines each, like the hand-made ones. */
+ *  each) the oldest lessons move verbatim to memory-archive-<date>[-n].md next to it until the file is back under
+ *  AGENT_MEMORY_KEEP; headings and any other lines stay. A lesson is a "- " line ending in the " _(source, date)_" tag
+ *  remember() adds: a hand-curated "- " rule (an architect's consolidated standing rules, usually at the top and so the
+ *  oldest) is not one, so it is not the first thing to go. Archive files hold < 150 lines each, like the hand-made ones. */
 export const AGENT_MEMORY_BUDGET = 7500;
 export const AGENT_MEMORY_KEEP = 6000;
 const ARCHIVE_LINES = 140;
+const isLesson = (line: string) => line.startsWith("- ") && /_\([^()]*\)_\s*$/.test(line);
 
 export function archiveAgentMemory(f: string, source: string): string[] {
   const bytes = (s: string) => Buffer.byteLength(s);
@@ -524,7 +527,7 @@ export function archiveAgentMemory(f: string, source: string): string[] {
   const moved = new Set<number>();
   let size = bytes(text);
   for (let i = 0; i < lines.length && size > AGENT_MEMORY_KEEP; i++) {
-    if (!lines[i].startsWith("- ")) continue;
+    if (!isLesson(lines[i])) continue;
     moved.add(i);
     size -= bytes(lines[i]) + 1;
   }
