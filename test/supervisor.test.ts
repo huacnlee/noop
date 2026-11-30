@@ -151,6 +151,18 @@ test("supervise(): one card per cause, never twice; answering resumes every task
   expect(readFileSync(P("journal", `${new Date().toLocaleDateString("sv-SE")}.md`), "utf8")).toContain("supervisor ran");
 });
 
+test("supervise(): a pass that changes nothing writes no summary line", () => {
+  mkdirSync(P("journal"), { recursive: true });
+  for (const f of ["waiting", "blocked", "inbox"]) mkdirSync(P("tasks", f), { recursive: true });
+  mkdirSync(P("decisions", "open"), { recursive: true }); mkdirSync(P("decisions", "closed"), { recursive: true });
+  const day = P("journal", `${new Date().toLocaleDateString("sv-SE")}.md`);
+  const lines = () => (existsSync(day) ? readFileSync(day, "utf8") : "").split("\n").filter((l) => l.includes("supervisor ran")).length;
+  const before = lines();
+  const c = supervise({ fleet: {} }, "lb");
+  expect(Object.values(c).every((n) => n === 0)).toBe(true);
+  expect(lines()).toBe(before);
+});
+
 test("standing answer: a platform card the judge sent back or the owner answered A settles the cause", () => {
   const sent = { id: "D-1", supervisor_cause: "platform:os:macos", answered: "2026-11-24T10:00:00Z", answer: "SENT BACK by judge: check the Mac, else A" };
   const owner = { id: "D-2", supervisor_cause: "platform:os:macos", answered: "2026-11-24T12:00:00Z", answer: "A" };
