@@ -294,7 +294,8 @@ export type HostBeat = { host: string; caps: string[]; seen: string; busy: numbe
   /** The noop code this host runs: its commit and that commit's page. */ rev?: string; rev_url?: string;
   /** Its private IPv4 address on the local network; absent when none can be found. */ lan?: string;
   /** How this host is doing with the owner's latest "update every machine". */ update?: UpdateState;
-  /** Per running task: when its agent last showed a sign of life and what it was doing. */ activity?: Record<string, Activity> };
+  /** Per running task: when its agent last showed a sign of life and what it was doing. */ activity?: Record<string, Activity>;
+  /** Its AI accounts: how each signs in, as whom, its state, and which one runs next (src/accounts.ts accountsInfo). */ accounts?: unknown[] };
 
 /** A running agent's latest sign of life: any output; for Claude also the step it took ("Bash · gh pr checks 814"). */
 export type Activity = { at: string; step?: string; steps: number;
@@ -356,11 +357,17 @@ export function lanAddress(ifaces: Record<string, Iface[] | undefined> = network
   return found.sort((a, b) => physical(a.name) - physical(b.name) || a.name.localeCompare(b.name, "en", { numeric: true }))[0]?.address;
 }
 
+let beatAccounts: ((cfg: Cfg) => unknown[]) | null = null;
+/** accounts.ts imports core, so it hands its reporter in instead of being imported here. */
+export const setBeatAccounts = (fn: (cfg: Cfg) => unknown[]) => { beatAccounts = fn; };
+
 export function heartbeat(cfg: Cfg, busy: number, stats?: unknown) {
+  let accounts: unknown[] | undefined;
+  try { accounts = beatAccounts?.(cfg); } catch {}
   const host = hostName(cfg);
   const f = P("fleet", "hosts", `${host}.json`);
   mkdirSync(dirname(f), { recursive: true });
-  writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), seen: now(), busy, version: "1", stats, ...runningRev(), lan: lanAddress(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined } satisfies HostBeat, null, 2));
+  writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), seen: now(), busy, version: "1", stats, ...runningRev(), lan: lanAddress(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined, accounts } satisfies HostBeat, null, 2));
 }
 
 /** Caps of every machine that has ever written a heartbeat. Offline hosts stay listed, so a routine pinned to a
