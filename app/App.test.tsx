@@ -2116,7 +2116,8 @@ describe("rules and memory", () => {
     expect(app.shows("id:rules-more-policies")).toBe(false);
     // newest 20 shown, newest first; the 2 oldest folded
     expect(app.shows("id:rule-decisions/closed/P-0001.md")).toBe(true);
-    expect(app.shows("id:rule-decisions/closed/D-0002.md")).toBe(true);
+    expect(app.shows("id:rule-decisions/closed/D-0003.md")).toBe(true);
+    expect(app.shows("id:rule-decisions/closed/D-0002.md")).toBe(false);
     expect(app.shows("id:rule-decisions/closed/D-0001.md")).toBe(false);
     expect(app.shows("id:rules-more-decisions >> text:2 older")).toBe(true);
     await app.press("id:rules-more-memory");
