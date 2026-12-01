@@ -177,7 +177,7 @@ describe("login", () => {
     await app.press("label:Menu");
     await app.press("id:user-menu");
     await app.waitFor("id:user-sheet");
-    expect(app.shows("id:user-menu-avatar")).toBe(true);
+    expect(app.shows("id:user-menu-avatar")).toBe(false);
     // The segmented controls are UIKit's, which this headless host does not draw; the simulator shows them.
     expect(app.shows("Appearance")).toBe(true);
     expect(app.shows("Language")).toBe(true);
@@ -189,7 +189,7 @@ describe("login", () => {
       const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 1200, height: 844, platform });
       await app.press("id:user-menu");
       await app.waitFor("id:theme-dark");
-      expect(app.shows("id:user-menu-avatar")).toBe(true);
+      expect(app.shows("id:user-menu-avatar")).toBe(false);
       await app.press("id:theme-dark");
       expect(app.storage()["hub.theme"]).toBe("dark");
       await app.press("id:theme-light");
@@ -1739,6 +1739,7 @@ describe("notifications", () => {
       network: { ...server(log), [`POST ${URL}/api/auth/logout`]: { body: { ok: true } } },
     });
     await app.press("id:settings-top");
+    await app.press("id:settings-section-account");
     app.onDialog((d) => (d.title === "Sign out?" ? "Sign out" : null));
     await app.press("id:logout");
     await app.waitFor("Sign in to Noop");
@@ -1881,6 +1882,7 @@ describe("phones", () => {
         await app.waitFor("id:cli-reporter");
         await app.press("id:cli-reporter");
       } else {
+        await app.press("id:settings-section-members");
         await app.press("id:member-reporter");
       }
       await app.press("id:cli-reporter-claude");
@@ -1903,6 +1905,7 @@ describe("phones", () => {
     });
     await app.waitFor("id:composer");
     await app.press("id:settings-top");
+    await app.press("id:settings-section-members");
     await app.waitFor("id:member-reporter");
     await app.press("id:member-reporter");
     await app.waitFor("id:phone-member");
@@ -1919,6 +1922,7 @@ describe("phones", () => {
     });
     await app.waitFor("id:composer");
     await app.press("id:settings-top");
+    await app.press("id:settings-section-members");
     await app.waitFor("id:member-reporter");
     await app.press("id:member-reporter");
     await app.waitFor("id:phone-member");
@@ -1934,6 +1938,7 @@ describe("phones", () => {
     });
     await app.waitFor("id:composer");
     await app.press("id:settings-top");
+    await app.press("id:settings-section-members");
     await app.waitFor("id:member-reporter");
     await app.press("id:member-reporter");
     await app.waitFor("id:phone-member");
@@ -1949,6 +1954,7 @@ describe("phones", () => {
     await app.waitFor("id:composer");
     await app.press("id:settings-top");
     await app.waitFor("id:phone-settings");
+    await app.press("id:settings-section-account");
     app.onDialog((d) => d.title === "Sign out?" ? "Sign out" : null);
     await app.press("id:logout");
     await app.waitFor("Sign in to Noop");
@@ -1956,16 +1962,21 @@ describe("phones", () => {
   });
 
   for (const platform of ["ios", "android"] as const) {
-    test(`${platform}: settings is a grouped list whose rows push pages; back returns to the channel`, async () => {
+    test(`${platform}: settings is an index whose rows push section pages; back returns to the channel`, async () => {
       const puts: unknown[] = [];
       const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, platform, network: settingsServer(puts) });
       await app.waitFor("id:composer");
       await app.press("id:settings-top");
       await app.waitFor("id:phone-settings");
-      for (const t of ["Notifications", "Members", "Routines", "Parallelism", "Account", "Sign out"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
+      for (const t of ["Notifications", "Members", "Routines", "Parallelism", "Commands", "MCP", "Claude", "Storage", "Version", "Rules & memory", "Account"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
+      // The index lists sections only; their rows live on the pages they push.
+      expect(app.shows("id:phone-settings >> text:Sign out")).toBe(false);
+      expect(app.shows("id:member-reporter")).toBe(false);
       // iOS has the system's segmented control for the appearance (NSH's SegmentedControl); Android has no such section.
-      expect(app.shows("id:phone-settings >> text:Appearance")).toBe(platform === "ios");
-      // A member pushes its page: models and autonomy as radio rows.
+      expect(app.shows(`id:phone-settings >> text:${platform === "ios" ? "Appearance & language" : "Language"}`)).toBe(true);
+      // Members: a page of members, each pushing its own page with models and autonomy as radio rows.
+      await app.press("id:settings-section-members");
+      await app.waitFor("id:phone-settings-members");
       await app.press("id:member-reporter");
       await app.waitFor("id:phone-member");
       await app.press("id:cli-reporter-claude");
@@ -1974,7 +1985,10 @@ describe("phones", () => {
       await app.waitUntil(() => puts.length === 2);
       await app.back();
       await app.waitUntil(() => !app.shows("id:phone-member"));
+      await app.back();
+      await app.waitUntil(() => !app.shows("id:phone-settings-members"));
       // A routine: a real switch and the interval.
+      await app.press("id:settings-section-routines");
       await app.press("id:routine-row-triage-inbound");
       await app.waitFor("id:phone-routine");
       await app.press("id:routine-triage-inbound");
@@ -1986,6 +2000,13 @@ describe("phones", () => {
         { routines: { "triage-inbound": { enabled: false } } },
         { routines: { "triage-inbound": { every: "1h" } } },
       ]);
+      await app.back();
+      await app.back();
+      await app.waitFor("id:phone-settings");
+      // Account: the connection, then sign out on a group of its own.
+      await app.press("id:settings-section-account");
+      await app.waitFor("id:phone-settings-account");
+      expect(app.shows("id:logout")).toBe(true);
       await app.back();
       await app.back();
       await app.waitUntil(() => !app.shows("id:phone-settings"));
