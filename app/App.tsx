@@ -4682,6 +4682,9 @@ function PhoneRoutine(props: { name: string; settings: Settings }) {
 function RulesList(props: { hub: Hub; onOpen: (path: string) => void }) {
   const groups = signal<RuleGroup[] | null>(null);
   const error = signal("");
+  /** Groups whose history is open; folded by default so the files in force are what the page shows. */
+  const unfolded = signal<Set<string>>(new Set());
+  const toggle = (key: string) => { const s = new Set(unfolded()); if (!s.delete(key)) s.add(key); unfolded.set(s); };
   void (async () => {
     const lists: Record<string, DataFile[]> = {};
     for (const pre of RULE_PREFIXES) {
@@ -4699,12 +4702,30 @@ function RulesList(props: { hub: Hub; onOpen: (path: string) => void }) {
           <Each of={gs()} key={(g) => g.key}>
             {(g) => (
               <Section title={g().title} hint={g().hint} testID={`rules-${g().key}`}>
-                <If when={g().items.length} else={<SetRow first label={L("Nothing yet", "暂无内容")} disabled />}>
+                <If when={g().items.length || g().older.length} else={<SetRow first label={L("Nothing yet", "暂无内容")} disabled />}>
                   <Each of={g().items} key={(it) => it.path}>
                     {(it, i) => (
                       <SetRow first={i() === 0} label={it().title} value={it().detail} chevron onPress={() => props.onOpen(it().path)} testID={`rule-${it().path}`} />
                     )}
                   </Each>
+                  <If when={g().older.length}>
+                    <SetRow
+                      first={!g().items.length}
+                      label={unfolded().has(g().key)
+                        ? L("Hide history", "收起历史")
+                        : g().key === "memory" ? L(`Archived (${g().older.length})`, `历史归档（${g().older.length}）`) : L(`${g().older.length} older`, `更早的 ${g().older.length} 项`)}
+                      tone="accent"
+                      onPress={() => toggle(g().key)}
+                      testID={`rules-more-${g().key}`}
+                    />
+                    <If when={unfolded().has(g().key)}>
+                      <Each of={g().older} key={(it) => it.path}>
+                        {(it) => (
+                          <SetRow label={it().title} value={it().detail} chevron onPress={() => props.onOpen(it().path)} testID={`rule-${it().path}`} />
+                        )}
+                      </Each>
+                    </If>
+                  </If>
                 </If>
               </Section>
             )}
