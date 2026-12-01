@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   type Cfg, HOME_DIR, L, P, ROOT, agentActivity, agentName, precedents, readAll, MEMORY_KEEP, readIf, readTail, recentJournal, signature,
+  promptStdin,
 } from "./core";
 import { claudeDisallowed } from "./gates";
 import { channelPrompt } from "./channels";
@@ -266,11 +267,13 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const dir = cwd.replace(/^~/, homedir());
   // before the spawn: a throw after it would leave the agent running with no timeout, stall watch or drained pipes
   mkdirSync(P("logs", "runs"), { recursive: true });
+  const input = promptStdin(prompt);
   const proc = Bun.spawn(cmd, {
-    cwd: existsSync(dir) ? dir : ROOT, stdin: new Blob([prompt]), stdout: "pipe", stderr: "pipe",
+    cwd: existsSync(dir) ? dir : ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe",
     // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
     env: { ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0", ...mcp.env, ...extraEnv, HUB_DATA: ROOT },
   });
+  input.done();
   if (mcp.file) void proc.exited.finally(() => { try { rmSync(mcp.file!, { force: true }); } catch {} });
   const tid = logFile.split("/").pop()!.match(/^([A-Z]-[\w]*?\d{4})-\d{10,}/)?.[1];
   if (tid) agentProcs.set(tid, proc);
@@ -458,7 +461,9 @@ export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promi
     const cmd = r.cli === "claude"
       ? ["claude", "-p", "--output-format", "text", "--tools", "", "--strict-mcp-config", ...(r.model ? ["--model", r.model] : [])]
       : ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", ...(r.model ? ["-m", r.model] : []), "-c", 'model_reasoning_effort="low"', "-"];
-    const proc = Bun.spawn(cmd, { cwd: ROOT, stdin: new Blob([prompt]), stdout: "pipe", stderr: "pipe" });
+    const input = promptStdin(prompt);
+    const proc = Bun.spawn(cmd, { cwd: ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe" });
+    input.done();
     const timer = setTimeout(() => proc.kill("SIGKILL"), (cfg.router?.timeout_seconds ?? 45) * 1000);
     const out = await new Response(proc.stdout).text();
     await proc.exited;
@@ -482,7 +487,9 @@ export async function ask(prompt: string, cfg: Cfg, logFile: string): Promise<an
     const cmd = cli === "claude"
       ? ["claude", "-p", "--output-format", "text", "--model", cfg.judge?.model ?? "claude-opus-5-5", "--tools", "", ...claudeAuthArgs(env)]
       : ["codex", "exec", "--skip-git-repo-check", "-"];
-    const proc = Bun.spawn(cmd, { cwd: ROOT, stdin: new Blob([prompt]), stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
+    const input = promptStdin(prompt);
+    const proc = Bun.spawn(cmd, { cwd: ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
+    input.done();
     const timer = setTimeout(() => proc.kill("SIGKILL"), (cfg.judge?.timeout_minutes ?? 10) * 60_000); // runs inside locked()
     const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
     await proc.exited;

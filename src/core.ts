@@ -648,3 +648,15 @@ export function agentName(agent: string): string {
   const m = existsSync(p) ? readFileSync(p, "utf8").match(/^Name:\s*(.+)$/m) : null;
   return m ? m[1].trim() : agent;
 }
+
+/** A prompt as a child's stdin, through a private file rather than a pipe. Bun writes a `Blob` stdin from the event
+ *  loop, so a daemon busy in synchronous work (a sync scan of the data folder) leaves the pipe empty, and Claude's
+ *  `-p` gives up after 3s without stdin ("Input must be provided ..."). A file is readable at once. Bun opens it during
+ *  `spawn`, so call `done()` right after spawning: the child keeps its descriptor, the path disappears. */
+export function promptStdin(text: string): { stdin: ReturnType<typeof Bun.file>; done: () => void } {
+  const dir = join(HOME_DIR, "run");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = join(dir, `prompt-${crypto.randomUUID()}.txt`);
+  writeFileSync(file, text, { mode: 0o600 });
+  return { stdin: Bun.file(file), done: () => { try { rmSync(file, { force: true }); } catch {} } };
+}
