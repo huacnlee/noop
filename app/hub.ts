@@ -544,6 +544,18 @@ export function updateLine(h: HostInfo, request: string | undefined, now = Date.
   }
 }
 
+/** The owner's own "update all machines" click, from the confirm until the hub reports the request: `prev` is the request the status showed before. */
+export type FleetRequest = { since: number; prev?: string; error?: string };
+
+/** The button's line between the click and the machines' own progress, so it is busy (not clickable again) at once; null once the hub has the request. */
+export function requestLine(req: FleetRequest | null | undefined, s: Status | null | undefined, now = Date.now()): UpdateLine | null {
+  if (!req) return null;
+  if (req.error) return now - req.since < UPDATE_SHOWN_MS ? { text: L(`Couldn't start the update: ${req.error}. Try again.`, `没能发起更新：${req.error}，请重试。`), tone: "bad", busy: false } : null;
+  if (s?.update?.at && s.update.at !== req.prev) return null; // the hub has it: each machine's line takes over
+  if (now - req.since > UPDATE_SILENT_MS) return { text: L("The primary machine hasn't picked up the request yet: check that it is online, then try again.", "主控机还没接到更新请求：请确认它在线后重试。"), tone: "bad", busy: false };
+  return { text: L("Asking every machine to update…", "正在通知所有机器更新…"), tone: "busy", busy: true };
+}
+
 /** The fleet's update as one line: "正在更新 · 1/3 完成", or null when nothing is on the way. */
 export function updateSummary(s: Status | null | undefined, now = Date.now()): { text: string; busy: boolean } | null {
   const lines = (s?.hosts ?? []).map((h) => updateLine(h, s?.update?.at, now)).filter((l): l is UpdateLine => !!l);

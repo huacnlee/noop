@@ -1010,6 +1010,29 @@ describe("channel", () => {
     app.onDialog((d) => (d.title === "Update all machines?" ? "Update" : null));
     await app.press("id:update-fleet");
     await app.waitUntil(() => updates === 1);
+    // busy at once, before any machine reports: a second click sends nothing
+    await app.waitFor("Asking every machine to update…");
+    expect(app.shows("Updating…")).toBe(true);
+    const pressed = await app.press("id:update-fleet").then(() => "pressed", (e: Error) => e.message);
+    expect(pressed).toContain("is disabled");
+    expect(updates).toBe(1);
+  });
+
+  test("a failed update request says so and lets the owner try again", async () => {
+    let updates = 0;
+    const app = await open("./App.tsx", {
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
+      network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 }, [`POST ${URL}/api/fleet/update`]: () => { updates++; return { status: 503, body: {} }; } },
+    });
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.press("id:settings-tab-version");
+    app.onDialog((d) => (d.title === "Update all machines?" ? "Update" : null));
+    await app.press("id:update-fleet");
+    await app.waitFor("id:update-fleet-error");
+    expect(app.shows("Couldn't start the update: the server answered 503. Try again.")).toBe(true);
+    await app.press("id:update-fleet");
+    await app.waitUntil(() => updates === 2);
   });
 
   test("while an update runs, each machine shows its progress and the button waits", async () => {

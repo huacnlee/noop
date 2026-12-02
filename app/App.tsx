@@ -204,6 +204,8 @@ import {
   needsLabel,
   updateLine,
   updateSummary,
+  requestLine,
+  type FleetRequest,
   type UpdateLine,
   isQueued,
   taskConversation,
@@ -3916,8 +3918,14 @@ function RevLink(props: { host: HostInfo }) {
   );
 }
 
+/** The owner's last update request, shared by Settings and the / command so a second click can't send another one. */
+const fleetRequest = signal<FleetRequest | null>(null);
+/** The 更新所有机器 line: our own request until the hub reports it, then the machines' progress. */
+const fleetLine = (hub: Hub, now = Date.now()): { text: string; busy: boolean; tone?: UpdateLine["tone"] } | null => requestLine(fleetRequest(), hub.status(), now) ?? updateSummary(hub.status(), now);
+
 /** Ask every machine to update to the latest code; the primary also redeploys the web app and the Worker. */
 async function updateAllMachines(hub: Hub) {
+  if (fleetLine(hub)?.busy) return;
   const r = await AlertDialog.show({
     title: L("Update all machines?", "更新所有机器？"),
     description: L("Each machine pulls the latest code and restarts. Idle machines update now; busy ones restart when their tasks finish. The primary also redeploys the server.", "每台机器拉取最新代码后重启：空闲的马上更新，有任务在跑的等跑完再重启。主控机同时重新发布线上。"),
@@ -3926,7 +3934,10 @@ async function updateAllMachines(hub: Hub) {
       { id: "update", label: L("Update", "更新") },
     ],
   });
-  if (r.action === "update") await hub.api("POST", "/api/fleet/update").catch(() => {});
+  if (r.action !== "update" || fleetLine(hub)?.busy) return;
+  fleetRequest.set({ since: Date.now(), prev: hub.status()?.update?.at });
+  const res = await hub.api("POST", "/api/fleet/update");
+  if (!res.ok) fleetRequest.set({ since: Date.now(), error: res.status ? L(`the server answered ${res.status}`, `服务器返回 ${res.status}`) : L("couldn't reach the server", "连不上服务器") });
 }
 
 /** One row per online machine with the commit it runs, then the button that updates them all. */
@@ -4584,7 +4595,7 @@ function VersionRows(props: { hub: Hub; onMachine?: (host: string) => void }) {
   const timer = setInterval(() => clock.set(Date.now()), 5000);
   cleanup(() => clearInterval(timer));
   const request = () => props.hub.status()?.update?.at;
-  const summary = () => updateSummary(props.hub.status(), clock());
+  const summary = () => fleetLine(props.hub, clock());
   const toneColor = (t: UpdateLine["tone"]) => (t === "ok" ? colors.up : t === "bad" ? colors.danger : colors.muted);
   // This app's own code: the release it was built for, or the OTA package it runs (nsh/updater).
   const ota = runningPackage();
@@ -4652,7 +4663,8 @@ function VersionRows(props: { hub: Hub; onMachine?: (host: string) => void }) {
       <SetRow
         first={!hosts().length}
         label={summary()?.busy ? L("Updating…", "正在更新…") : L("Update all machines", "更新所有机器")}
-        detail={summary()?.text}
+        detail={summary()?.tone === "bad" ? undefined : summary()?.text}
+        below={<If when={summary()?.tone === "bad"}><Text testID="update-fleet-error" style={{ fontSize: 13, lineHeight: 18, color: colors.danger }}>{summary()!.text}</Text></If>}
         tone="accent"
         disabled={!!summary()?.busy}
         onPress={() => void updateAllMachines(props.hub)}
