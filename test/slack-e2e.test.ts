@@ -99,6 +99,7 @@ test("Slack end to end: connected, DM and @ become one task, one fact reply per 
   expect(posted).toHaveLength(1);
   expect(posted[0]!.text).toContain("PR #12 was merged this morning.");
   expect(posted[0]!.text).toContain("huacnlee.github.io/noop|Noop>");
+  expect(posted[0]!.text).toContain("acting for <@U1>");
   await expect(replyCmd({ slack: { channels: ["C1"], daily_limit: 5 } }, { channel: "D9", thread: dm, kind: "fact", evidence: "#12", text: "Also: CI is green." }, "test-host")).rejects.toThrow("one reply per thread");
   // Noop's own post, echoed back as the owner's message, is not taken for the owner speaking, nor spooled again
   await Bun.sleep(300);
