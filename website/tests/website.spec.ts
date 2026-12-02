@@ -126,6 +126,7 @@ test('tabs switch with mouse and keyboard and copy the chosen command', async ({
   await page.getByRole('tab', { name: 'More machines', exact: true }).focus();
   await page.keyboard.press('End');
   await expect(client).toBeFocused();
+  await expect(page.getByRole('tabpanel').getByRole('link', { name: /App Store/ })).toHaveAttribute('href', 'https://apps.apple.com/app/id6835723652');
   await expect(page.getByRole('tabpanel').getByRole('link', { name: /Android/ })).toHaveAttribute('href', 'https://github.com/huacnlee/noop/releases/latest/download/noop-android.apk');
   await expect(page.getByRole('tabpanel').getByRole('link', { name: /iOS/ })).toHaveAttribute('href', 'https://github.com/huacnlee/noop/releases/latest/download/noop-ios-unsigned.ipa');
   await page.locator('[data-copy="command-client-0"]').click();

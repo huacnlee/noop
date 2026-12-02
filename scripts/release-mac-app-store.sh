@@ -9,6 +9,8 @@
 #   NSH_APP_STORE_KEY_ID=… NSH_APP_STORE_ISSUER_ID=… NSH_APP_STORE_KEY=… \
 #   scripts/release-mac-app-store.sh v1.1.4 [build] [-- extra nsh publish flags, e.g. --submit]
 #
+# NOOP_STORE=<dir> replaces the tag's store/ (the listing, "What's New" and screenshots), for a release whose
+# listing changed after it was tagged.
 # The build defaults to the Release workflow's run number of the tag, the build the other stores got.
 # The tag is packaged from a temporary worktree, so the current checkout is left as it is.
 set -euo pipefail
@@ -37,6 +39,7 @@ cd "$work/noop"
 
 # The Store channel: the App Store bundle ID and the sandbox the Mac App Store requires.
 python3 scripts/prepare-client-release.py --version "$version" --build "$build" --channel store
+if [ -n "${NOOP_STORE:-}" ]; then rm -rf store && cp -R "$NOOP_STORE" store; fi
 nsh package --target macos --arch universal --format pkg --build "$build" --app-version "$version" \
   --sign "$NOOP_MAS_SIGN" --profile "$NOOP_MAS_PROFILE" --installer-sign "$NOOP_MAS_INSTALLER_SIGN" \
   -o "$work/out"
