@@ -1109,6 +1109,7 @@ function SendStatusPill(props: { state: SendState }) {
       <If when={props.state === "sent"}>
         <View style={{ opacity: pop, transform: [{ scale: pop }] }}><Icon name="check" size={14} weight={2.2} tint={colors.text} /></View>
       </If>
+      <If when={props.state === "sending"}><Spinner size={12} tint={colors.muted} /></If>
       <If when={props.state === "failed"}><Icon name="close" size={14} tint={colors.danger} /></If>
       <Text style={{ fontSize: 13, fontWeight: "500", color: tint() }}>
         {props.state === "sending" ? L("Sending…", "发送中…") : props.state === "sent" ? L("Sent", "已发送") : L("Failed to send", "发送失败")}
@@ -5404,8 +5405,11 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   effect(() => { channelFeed(); if (untracked(atEnd) && !jumping) toEnd(); });
   // The list follows its end by itself (alignment="bottom"); scrolled further up than AT_END, it stays put and this counts what came below.
   const AT_END = 24;
+  // Only others' messages count: the owner's own send is followed by the status above the composer, and its
+  // local copy and the hub's echo would otherwise count twice.
+  const incoming = () => shown().reduce((n, e) => n + (e.kind === "owner" ? 0 : 1), 0);
   effect(() => {
-    const n = shown().length;
+    const n = incoming();
     const grew = n > count;
     count = n;
     if (grew && !untracked(atEnd)) unseen.update((u) => u + 1);
@@ -5479,7 +5483,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     built = new Map();
     limit.set(PAGE);
     headPassed.set(false);
-    atEnd.set(true); unseen.set(0); count = untracked(shown).length; toEnd();
+    atEnd.set(true); unseen.set(0); count = untracked(incoming); toEnd();
   });
   // Pages whose head has scrolled under the bar, which then carries a compact title instead; back at the head it unfolds.
   const taskFolds = signal<Record<string, Folded | null>>({});
