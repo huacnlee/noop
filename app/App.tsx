@@ -1560,7 +1560,6 @@ const STEP_OF = (): Record<string, [IconName, string]> => ({
   delegated: ["layers", colors.info], judge: ["sliders", colors.muted], edit: ["document", colors.muted],
 });
 
-/** "11-02 16:34", or "16:34" today. */
 const BRIEF_CURSOR = (hub: Hub) => `hub.briefCursor:${hub.cfg.url}`;
 /** The Briefing: the conclusions worth reading, oldest first, opened where reading stopped. What scrolls into view is
  * read here and in the chat alike (one read state); the cursor keeps the place once everything is read. */
@@ -1625,7 +1624,8 @@ function BriefingPane(props: { hub: Hub; reads: MessageReads; onClose: () => voi
                 <View selectable><Rich text={e().text} /></View>
                 <Each of={e().attachments ?? []}>{(a) => <Media hub={props.hub} path={a()} siblings={e().attachments} />}</Each>
                 <If when={b().tag === "flag" && b().agent}>
-                  <View style={{ flexDirection: "row", gap: 8, marginTop: 2 }}>
+                  {/* the ghost buttons' padding is pulled back so their labels line up with the text */}
+                  <View style={{ flexDirection: "row", gap: 8, marginTop: 2, marginLeft: -9 }}>
                     <Button size="sm" variant="ghost" label={L("Useful", "有用")} checked={rated()[e().id] === true} onPress={() => rate(e(), true)} testID={`brief-useful-${e().id}`} />
                     <Button size="sm" variant="ghost" label={L("Not important", "不重要")} checked={rated()[e().id] === false} onPress={() => rate(e(), false)} testID={`brief-noise-${e().id}`} />
                   </View>
@@ -1639,6 +1639,7 @@ function BriefingPane(props: { hub: Hub; reads: MessageReads; onClose: () => voi
   );
 }
 
+/** "11-02 16:34", or "16:34" today. */
 function clock(iso: string): string {
   const d = new Date(iso);
   const p = (n: number) => String(n).padStart(2, "0");
