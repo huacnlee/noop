@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { batchBody, checkReply, concernsOwner, MARK, parseEvent, type SlackState } from "../src/slack";
+import { batchBody, checkReply, concernsOwner, fromSocket, MARK, parseEvent, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
 
 const st = (threads: SlackState["threads"] = {}, sent: Record<string, number> = {}): SlackState => ({ acked: 0, threads, sent });
 const cfg = { slack: { channels: ["C1"], daily_limit: 2 } };
@@ -50,5 +50,43 @@ test("the batch task tells the agent to post only through noop slack reply", () 
   const b = batchBody([parseEvent("SLACK D9:1.1 thread=- user=U2 dm=1 mention=0 self=0 | when is the release?")!], {});
   expect(b).toContain("noop slack reply");
   expect(b).toContain("D9 thread=1.1");
-  expect(b).toContain("Never post with slackctl yourself");
+  expect(b).toContain("noop slack thread --channel <channel>");
+  expect(b).toContain("Never post to Slack any other way");
+});
+
+test("Socket Mode message events become watch events; edits, joins and bot posts do not", () => {
+  const ev = { type: "message", channel: "C1", channel_type: "channel", user: "U2", ts: "2.2", thread_ts: "1.1", text: "<@U1> can you look?" };
+  expect(fromSocket(ev, "U1")).toEqual({ channel: "C1", ts: "2.2", thread: "1.1", user: "U2", dm: false, mention: true, self: false, text: "<@U1> can you look?" });
+  expect(fromSocket({ ...ev, channel_type: "im", thread_ts: undefined, text: "hi" }, "U1")).toMatchObject({ dm: true, mention: false, thread: "2.2" });
+  expect(fromSocket({ ...ev, user: "U1" }, "U1")?.self).toBe(true);
+  expect(fromSocket({ ...ev, subtype: "message_changed" }, "U1")).toBeNull();
+  expect(fromSocket({ ...ev, subtype: "channel_join" }, "U1")).toBeNull();
+  expect(fromSocket({ type: "message", subtype: "bot_message", channel: "C1", ts: "3", bot_id: "B1" }, "U1")).toBeNull();
+  expect(fromSocket({ type: "reaction_added" }, "U1")).toBeNull();
+});
+
+test("Socket Mode: each envelope is acknowledged after the event was handed over, and disconnect closes", async () => {
+  const order: string[] = [];
+  const server = Bun.serve({
+    port: 0,
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("no", { status: 400 })),
+    websocket: {
+      open(ws) {
+        ws.send(JSON.stringify({ type: "hello" }));
+        ws.send(JSON.stringify({ envelope_id: "e1", type: "events_api", payload: { event: { type: "message", channel: "D9", channel_type: "im", user: "U2", ts: "1.1", text: "ping" } } }));
+        ws.send(JSON.stringify({ envelope_id: "e2", type: "events_api", payload: { event: { type: "message", subtype: "message_deleted", channel: "D9", ts: "1.2" } } }));
+      },
+      message(ws, m) {
+        order.push(`ack ${JSON.parse(String(m)).envelope_id}`);
+        if (order.length === 2) ws.send(JSON.stringify({ type: "disconnect", reason: "refresh_requested" }));
+      },
+    },
+  });
+  try {
+    const got: SlackEvent[] = [];
+    const c = socketOnce(`ws://localhost:${server.port}`, "U1", (e) => { order.push(`event ${e.ts}`); got.push(e); });
+    expect(await c.done).toContain("closed");
+    expect(order).toEqual(["event 1.1", "ack e1", "ack e2"]);
+    expect(got[0]).toMatchObject({ channel: "D9", dm: true, text: "ping" });
+  } finally { server.stop(true); }
 });
