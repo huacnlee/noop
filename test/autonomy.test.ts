@@ -368,6 +368,20 @@ test("built-in routines: every config has security-check (read-only, each machin
   rmSync(P("config.toml"));
 });
 
+test("built-in slack-watch is off until the owner turns it on, then runs without per-copy approval", async () => {
+  const { writeFileSync } = await import("node:fs");
+  mkdirSync(P(), { recursive: true });
+  writeFileSync(P("config.toml"), "");
+  const r = core.loadConfig().routine.find((x: any) => x.name === "slack-watch");
+  expect(r).toMatchObject({ builtin: true, enabled: false, every: "15m", scheduler: "primary" });
+  expect(r.prompt).toContain("needs_decision");
+  writeFileSync(P("settings.json"), JSON.stringify({ routines: { "slack-watch": { enabled: true } } }));
+  const c = core.loadConfig();
+  expect(c.routine.find((x: any) => x.name === "slack-watch").enabled).toBe(true);
+  expect(A.needsApproval(c, "routine:slack-watch")).toBe(false);
+  rmSync(P("settings.json")); rmSync(P("config.toml"));
+});
+
 test("a routine whose copies wait for approval is reported, not silently dead", () => {
   // onboarding lets evolve/daily-report/learn/idle copy run; anything else is batched for the owner
   const first = ago(600);
