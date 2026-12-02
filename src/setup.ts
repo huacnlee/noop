@@ -176,7 +176,42 @@ function hostLoad(cfg: Cfg): string {
   } catch { return "under load"; }
 }
 
-/** Fast-forward framework code if origin has new commits that pass tests. Returns true if updated. */
+/** Move the checkout at `dir` to `target`, whatever is in the way. Uncommitted edits (staged or not) are saved as a
+ *  patch under `backupDir`; commits that `target` lacks stay reachable on a `noop/local-<sha>` branch; then
+ *  `switchTo` (when set) is checked out and reset hard to `target`. `note` says what was set aside, empty when nothing. */
+export async function forceToUpstream(dir: string, switchTo: string | null, target: string, backupDir: string): Promise<{ ok: boolean; note: string; from: string; error?: string }> {
+  const g = (...a: string[]) => $`git ${a}`.cwd(dir).quiet().nothrow();
+  const notes: string[] = [];
+  const head = (await g("rev-parse", "HEAD")).stdout.toString().trim();
+  const dirty = dirtyPaths((await g("status", "--porcelain", "--untracked-files=no")).stdout.toString());
+  if (dirty.length) {
+    const patch = join(backupDir, `${new Date().toISOString().replace(/[:.]/g, "-")}-${head.slice(0, 7)}.patch`);
+    try {
+      mkdirSync(backupDir, { recursive: true });
+      writeFileSync(patch, (await g("diff", "--binary", "HEAD")).stdout);
+      notes.push(`discarded local edits ${dirty.join(", ")} (saved to ${patch})`);
+    } catch { notes.push(`discarded local edits ${dirty.join(", ")} (could not save a patch)`); }
+  }
+  const branch = (await g("rev-parse", "--abbrev-ref", "HEAD")).stdout.toString().trim();
+  if (switchTo && branch !== switchTo) {
+    if ((await g("cherry", target, "HEAD")).stdout.toString().split("\n").some((l) => l.startsWith("+")))
+      notes.push(`left branch ${branch} with commits not on ${target}`);
+    const sw = await g("checkout", "-f", "-q", switchTo);
+    if (sw.exitCode !== 0) return { ok: false, note: notes.join("; "), from: head, error: (sw.stderr.toString() || sw.stdout.toString()).trim().slice(-300) };
+  }
+  if ((await g("cherry", target, "HEAD")).stdout.toString().split("\n").some((l) => l.startsWith("+"))) {
+    // local commits upstream lacks (a history rewrite already contains them as new shas, `cherry` sees through it)
+    const keep = `noop/local-${(await g("rev-parse", "--short=7", "HEAD")).stdout.toString().trim()}`;
+    await g("branch", "-f", keep, "HEAD");
+    notes.push(`kept local commits on branch ${keep}`);
+  }
+  const from = (await g("rev-parse", "HEAD")).stdout.toString().trim(); // what a failed release rolls back to
+  const reset = await g("reset", "--hard", "-q", target);
+  if (reset.exitCode !== 0) return { ok: false, note: notes.join("; "), from, error: (reset.stderr.toString() || reset.stdout.toString()).trim().slice(-300) };
+  return { ok: true, note: notes.join("; "), from };
+}
+
+/** Move framework code to origin's new commits if they pass tests, overriding local changes. Returns true if updated. */
 export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?: boolean } = {}): Promise<boolean> {
   // never swap code (and then restart) under running work: defer until this host is idle
   if ((opts.busy ?? 0) > 0 && !opts.force) return false;
@@ -184,48 +219,33 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
   if (!existsSync(join(CODE, ".git"))) return false;
   await g("fetch", "-q", "origin");
   // The install must track main. A task that branched inside it (e.g. an evolve PR) leaves it following that
-  // branch, which reads as "already current" forever. Go back to main once main has all of the branch's work.
+  // branch, which reads as "already current" forever. Go back to main; the branch keeps its commits.
   const branch = (await g("rev-parse", "--abbrev-ref", "HEAD")).stdout.toString().trim();
-  if (branch && branch !== "main" && (await g("rev-parse", "--verify", "-q", "origin/main")).exitCode === 0) {
-    const unmerged = (await g("cherry", "origin/main", "HEAD")).stdout.toString().split("\n").some((l) => l.startsWith("+"));
-    const dirtyNow = dirtyPaths((await g("status", "--porcelain", "--untracked-files=no")).stdout.toString()).length > 0;
-    if (unmerged || dirtyNow || (await g("checkout", "-q", "main")).exitCode !== 0) {
-      if (updateBlocked(`on branch ${branch}`)) {
-        try {
-          const { loadConfig, hostName, journal } = await import("./core");
-          journal(hostName(loadConfig()), `⏸ self-update blocked — the install is on branch ${branch} (unmerged work or local edits), not main.`);
-        } catch {}
-      }
-      return false;
-    }
-  }
-  const head =(await g("rev-parse", "HEAD")).stdout.toString().trim();
-  const up = (await g("rev-parse", "@{u}")).stdout.toString().trim();
-  if (!up || head === up) return false;
+  const onOtherBranch = !!branch && branch !== "main" && (await g("rev-parse", "--verify", "-q", "origin/main")).exitCode === 0;
+  let head = (await g("rev-parse", "HEAD")).stdout.toString().trim();
+  const target = onOtherBranch ? "origin/main" : "@{u}";
+  const up = (await g("rev-parse", target)).stdout.toString().trim();
+  if (!up || (head === up && !onOtherBranch)) return false;
   if (!opts.force && updateRejected(up)) return false; // already failed its tests here; wait for the next release
-  const reportBlocked = async (detail: string) => {
-    if (!updateBlocked(detail)) return;
+  // Updating always wins over local changes (owner, 2026-12-02): a hand edit or a medic fix left in the install
+  // froze a host for days ("self-update blocked — local edits"). Save them first, then follow origin.
+  const forced = await forceToUpstream(CODE, onOtherBranch ? "main" : null, target, join(HOME_DIR, "update-discarded"));
+  if (!forced.ok) { // never test, report and restart on code that was not actually switched
+    if (updateBlocked(`git could not move to ${up.slice(0, 7)}: ${forced.error}`)) {
+      try {
+        const { loadConfig, hostName, journal } = await import("./core");
+        journal(hostName(loadConfig()), `⏸ self-update blocked — git could not move to ${up.slice(0, 7)}: ${forced.error}`);
+      } catch {} // a CLI run without a hub still must not fail on the notice
+    }
+    return false;
+  }
+  const prev = head;
+  head = forced.from; // a failed release rolls back to where this branch was, not to the branch it left
+  if (forced.note) {
     try {
       const { loadConfig, hostName, journal } = await import("./core");
-      journal(hostName(loadConfig()), `⏸ self-update blocked — ${detail}. Commit, revert or merge the change to resume.`);
-    } catch {} // a CLI run without a hub still must not fail on the notice
-  };
-  const dirty = dirtyPaths((await g("status", "--porcelain", "--untracked-files=no")).stdout.toString());
-  if (dirty.length) { // local edits → skip (they would be lost), but never silently
-    await reportBlocked(`local edits: ${dirty.join(", ")} (HEAD ${head.slice(0, 7)}, origin ${up.slice(0, 7)})`);
-    return false;
-  }
-  // upstream history may have been rewritten (e.g. scrubbed); with no local edits, follow it — tests below still guard the switch
-  let applied;
-  if ((await g("merge-base", "--is-ancestor", "HEAD", "@{u}")).exitCode !== 0) {
-    // diverged: follow upstream only when it already has every local commit's change (a rewrite); unpushed work stays
-    if ((await g("cherry", "@{u}", "HEAD")).stdout.toString().split("\n").some((l) => l.startsWith("+"))) return false;
-    applied = await g("reset", "--hard", "-q", "@{u}");
-  }
-  else applied = await g("merge", "--ff-only", "-q", "@{u}");
-  if (applied.exitCode !== 0) { // never test, report and restart on code that was not actually switched
-    await reportBlocked(`git could not move to ${up.slice(0, 7)}: ${(applied.stderr.toString() || applied.stdout.toString()).trim().slice(-300)}`);
-    return false;
+      journal(hostName(loadConfig()), `♻️ self-update ${prev.slice(0, 7)} → ${up.slice(0, 7)} overrode local changes: ${forced.note}`);
+    } catch {}
   }
   const deps = await $`bun install --frozen-lockfile`.cwd(CODE).quiet().nothrow();
   // A sleeping Mac can exhaust test timeouts during maintenance wakes. Keep it awake only for validation

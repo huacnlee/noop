@@ -1099,3 +1099,50 @@ test("a parked run reports progress to the chat once per new summary", () => {
   expect(waitProgressIsNew({}, { summary: "", waiting_on: "CI" })).toBe(false);
   expect(waitProgressIsNew({}, checkpointFallback("T-1", "/tmp/r.log"))).toBe(false);
 });
+
+test("an update overrides local edits, commits and branches, keeping a copy of each", async () => {
+  const { $ } = await import("bun");
+  const { existsSync, readdirSync, readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { forceToUpstream } = await import("../src/setup");
+  const root = mkdtempSync(join(tmpdir(), "noop-force-"));
+  const origin = join(root, "origin.git"), dev = join(root, "dev"), install = join(root, "install"), backup = join(root, "backup");
+  const git = (dir: string, ...a: string[]) => $`git -c user.name=t -c user.email=t@t -c init.defaultBranch=main ${a}`.cwd(dir).quiet();
+  await $`git init -q --bare -b main ${origin}`.quiet();
+  await $`git clone -q ${origin} ${dev}`.quiet();
+  writeFileSync(join(dev, "a.ts"), "v1\n");
+  await git(dev, "add", "."); await git(dev, "commit", "-qm", "v1"); await git(dev, "push", "-q", "origin", "HEAD:main");
+  await $`git clone -q ${origin} ${install}`.quiet();
+  writeFileSync(join(dev, "a.ts"), "v2\n");
+  await git(dev, "commit", "-qam", "v2"); await git(dev, "push", "-q", "origin", "HEAD:main");
+  await git(install, "fetch", "-q");
+
+  // an uncommitted edit on main: saved as a patch, then origin wins
+  writeFileSync(join(install, "a.ts"), "hand edit\n");
+  let r = await forceToUpstream(install, null, "@{u}", backup);
+  expect(r.ok).toBe(true);
+  expect(readFileSync(join(install, "a.ts"), "utf8")).toBe("v2\n");
+  expect(r.note).toContain("a.ts");
+  expect(readFileSync(join(backup, readdirSync(backup)[0]), "utf8")).toContain("+hand edit");
+
+  // a branch with its own commit and an edit: back on main at origin, the branch keeps its commit
+  await git(install, "checkout", "-qb", "agent/x");
+  writeFileSync(join(install, "a.ts"), "branch work\n");
+  await git(install, "commit", "-qam", "branch work");
+  writeFileSync(join(install, "a.ts"), "more\n");
+  r = await forceToUpstream(install, "main", "origin/main", backup);
+  expect(r.ok).toBe(true);
+  expect((await git(install, "rev-parse", "--abbrev-ref", "HEAD")).stdout.toString().trim()).toBe("main");
+  expect(readFileSync(join(install, "a.ts"), "utf8")).toBe("v2\n");
+  expect((await git(install, "log", "-1", "--format=%s", "agent/x")).stdout.toString().trim()).toBe("branch work");
+
+  // an unpushed commit on main: kept on a noop/local-* branch
+  writeFileSync(join(install, "a.ts"), "local commit\n");
+  await git(install, "commit", "-qam", "local");
+  const sha = (await git(install, "rev-parse", "--short=7", "HEAD")).stdout.toString().trim();
+  r = await forceToUpstream(install, null, "@{u}", backup);
+  expect(r.ok).toBe(true);
+  expect(readFileSync(join(install, "a.ts"), "utf8")).toBe("v2\n");
+  expect(r.note).toContain(`noop/local-${sha}`);
+  expect(existsSync(join(install, ".git", "refs", "heads", "noop", `local-${sha}`))).toBe(true);
+});
