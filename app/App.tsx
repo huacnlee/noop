@@ -2411,7 +2411,8 @@ function MachineDetail(props: { hub: Hub; host: string; wide: boolean; onTask: (
             <If when={h()!.lan}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Text style={{ fontSize: 14, color: colors.muted }}>{L("LAN IP", "局域网 IP")}</Text>
-                <Text testID={`lan-${h()!.host}`} style={{ userSelect: "text", fontFamily: MONO, fontSize: 13, color: colors.text }}>{h()!.lan}</Text>
+                <Text testID={`lan-${h()!.host}`} style={{ userSelect: "text", fontFamily: MONO, fontSize: 13, color: colors.text }}>{priv(h()!.lan!, maskIp)}</Text>
+                <RevealButton testID={`lan-reveal-${h()!.host}`} />
               </View>
             </If>
           </View>
@@ -2889,7 +2890,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; reads: MessageReads
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <Text style={{ fontSize: 20, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{account() || L("Account", "账户")}</Text>
                 <If when={email()}>
-                  <Text style={{ fontSize: 14, color: colors.muted, numberOfLines: 1 }}>{email()}</Text>
+                  <Text style={{ fontSize: 14, color: colors.muted, numberOfLines: 1 }}>{priv(email(), maskEmail)}</Text>
                 </If>
               </View>
             </View>
@@ -2951,7 +2952,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; reads: MessageReads
         <View style={{ flex: 1, minWidth: 0, gap: touch ? 4 : 1 }}>
           <Text style={{ fontSize: m.name, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{account() || L("Account", "账户")}</Text>
           <If when={email()}>
-            <Text style={{ fontSize: m.mail, color: colors.muted, numberOfLines: 1 }}>{email()}</Text>
+            <Text style={{ fontSize: m.mail, color: colors.muted, numberOfLines: 1 }}>{priv(email(), maskEmail)}</Text>
           </If>
         </View>
       </View>
@@ -3596,6 +3597,49 @@ const matchTabs = (q: string): Set<SettingsTab> => {
   }).map((t) => t[0]));
 };
 
+/**
+ * The server address, the sign-in email and IP addresses stay masked until an eye button shows them, so a screenshot or
+ * someone looking over the shoulder does not leak them. Never stored: every launch starts hidden.
+ */
+const revealed = signal(false);
+const MASK = "•••";
+const maskIp = (v: string) => {
+  const [ip, bits] = v.split("/");
+  const parts = ip.split(".");
+  const masked = parts.length === 4 ? `${parts[0]}.${MASK}.${MASK}.${parts[3]}` : `${ip.split(":")[0]}:${MASK}`;
+  return bits === undefined ? masked : `${masked}/${bits}`;
+};
+const maskHost = (url: string) => {
+  const host = url.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  if (isDemo(url)) return host;
+  const name = host.replace(/:\d+$/, "");
+  if (/^[\d.]+$/.test(name) || name.includes(":")) return maskIp(name);
+  const labels = name.split(".");
+  return labels.length >= 3 ? `${labels[0]}.${MASK}.${labels.at(-1)}` : labels.length === 2 ? `${MASK}.${labels[1]}` : MASK;
+};
+const maskEmail = (email: string) => {
+  const [user, domain = ""] = email.split("@");
+  const tld = domain.includes(".") ? domain.slice(domain.lastIndexOf(".")) : "";
+  return `${user}@${MASK}${tld}`;
+};
+/** `value` as it is when revealed, else masked. */
+const priv = (value: string, mask: (v: string) => string) => revealed() ? value : mask(value);
+/** The server as a title: its host without the scheme, masked unless revealed. */
+const hostText = (url: string) => revealed() ? url.replace(/^https?:\/\//, "") : maskHost(url);
+/** The eye that shows or hides every masked address at once. */
+function RevealButton(props: { testID?: string }) {
+  return (
+    <IconButton
+      testID={props.testID ?? "reveal"}
+      icon={revealed() ? "eye-off" : "eye"}
+      label={revealed() ? L("Hide addresses", "隐藏地址") : L("Show addresses", "显示地址")}
+      size="sm"
+      selected={revealed()}
+      onPress={() => revealed.set(!revealed())}
+    />
+  );
+}
+
 /** What the connection to the server is doing, for the settings' account card. */
 const connLabel = (c: string) => c === "live" ? L("Connected", "已连接") : c === "unauthorized" ? L("Signed out", "登录已过期") : c === "blocked" ? L("Blocked", "已拦截") : L("Reconnecting…", "重连中…");
 const connStatus = (c: string): IndicatorStatus => c === "live" ? "online" : c === "unauthorized" || c === "blocked" ? "error" : "waiting";
@@ -3638,12 +3682,13 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
               >
                 <Mark size={34} />
                 <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                  <Text style={{ fontSize: 14, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.hub.cfg.url.replace(/^https?:\/\//, "")}</Text>
+                  <Text testID="settings-host" style={{ fontSize: 14, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{hostText(props.hub.cfg.url)}</Text>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
                     <Indicator status={connStatus(props.hub.conn())} />
                     <Text testID="settings-conn" style={{ fontSize: 12, color: colors.muted, numberOfLines: 1 }}>{connLabel(props.hub.conn())}</Text>
                   </View>
                 </View>
+                <RevealButton testID="settings-reveal" />
               </View>
             </If>
             <Each of={SETTINGS_GROUPS.map((g) => g.filter((k) => found().has(k))).filter((g) => g.length > 0)}>
@@ -3836,7 +3881,8 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
           <View style={{ flexDirection: props.wide ? "row" : "column", alignItems: props.wide ? "center" : "stretch", gap: 10, paddingHorizontal: 14, paddingVertical: 11 }}>
             <View style={{ flex: props.wide ? 1 : undefined, flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Indicator status={props.hub.conn() === "live" ? "online" : props.hub.conn() === "unauthorized" || props.hub.conn() === "blocked" ? "error" : "waiting"} />
-              <Text style={{ flex: 1, fontSize: 14, color: colors.text, numberOfLines: 1 }}>{props.hub.cfg.url}</Text>
+              <Text testID="account-url" style={{ flex: 1, fontSize: 14, color: colors.text, numberOfLines: 1 }}>{priv(props.hub.cfg.url, maskHost)}</Text>
+              <RevealButton testID="account-reveal" />
             </View>
             <View style={{ flexDirection: "row", gap: 8 }}>
               <Button label={demoLabel(props.hub.cfg)} variant="outline" onPress={() => void toggleDemo(props.hub.cfg)} testID="switch-demo" />
@@ -4271,11 +4317,11 @@ function AllowIpRows(props: { hub: Hub }) {
       <Each of={list()} key={(v) => v}>
         {(v, i) => (
           <SettingsItem first={i() === 0} testID={`allow-row-${v()}`} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <Text style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{v()}</Text>
+            <Text style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{priv(v(), maskIp)}</Text>
             <If when={mine(v())}>
               <Badge label={L("This device", "本设备")} variant="info" />
             </If>
-            <IconButton testID={`allow-remove-${v()}`} icon="close" label={L(`Remove ${v()}`, `移除 ${v()}`)} size="sm" disabled={busy()} onPress={() => remove(v())} />
+            <IconButton testID={`allow-remove-${v()}`} icon="close" label={L(`Remove ${priv(v(), maskIp)}`, `移除 ${priv(v(), maskIp)}`)} size="sm" disabled={busy()} onPress={() => remove(v())} />
           </SettingsItem>
         )}
       </Each>
@@ -4954,14 +5000,14 @@ function PhoneSettings(props: { hub: Hub; push: Push; settings: Settings; onOpen
         <View
           role="button"
           testID="settings-section-account"
-          accessibilityLabel={`${phoneSectionTitle("account")}，${props.hub.cfg.url.replace(/^https?:\/\//, "")}，${connLabel(props.hub.conn())}`}
+          accessibilityLabel={`${phoneSectionTitle("account")}，${hostText(props.hub.cfg.url)}，${connLabel(props.hub.conn())}`}
           onPress={() => props.onOpen({ name: "settings", section: "account" })}
           class="active:bg-raised"
           style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingLeft: 16, paddingRight: 14, paddingVertical: 12 }}
         >
           <Mark size={52} />
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text style={{ fontSize: 19, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.hub.cfg.url.replace(/^https?:\/\//, "")}</Text>
+            <Text style={{ fontSize: 19, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{hostText(props.hub.cfg.url)}</Text>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               <Indicator status={connStatus(props.hub.conn())} />
               <Text testID="settings-conn" style={{ fontSize: 14, color: colors.muted, numberOfLines: 1 }}>{connLabel(props.hub.conn())}{L(" · Account & connection", " · 账号与连接")}</Text>
@@ -5129,7 +5175,8 @@ function PhoneSettingsSection(props: { section: PhoneSection; hub: Hub; push: Pu
           <SetRow
             first
             leading={<Indicator status={props.hub.conn() === "live" ? "online" : props.hub.conn() === "unauthorized" || props.hub.conn() === "blocked" ? "error" : "waiting"} />}
-            label={props.hub.cfg.url.replace(/^https?:\/\//, "")}
+            label={hostText(props.hub.cfg.url)}
+            trailing={<RevealButton testID="account-reveal" />}
           />
           <SetRow label={demoLabel(props.hub.cfg)} onPress={() => void toggleDemo(props.hub.cfg)} testID="switch-demo" inset={0} />
         </Section>
