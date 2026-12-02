@@ -862,6 +862,38 @@ function FileAttachment(props: { src: string; name: string }) {
 }
 
 /**
+ * A message's attachments on one line: a single one as is; several in NSH's `Carousel`, a row that scrolls (touchpad,
+ * swipe) and pages with the side arrows on hover instead of wrapping onto more lines and stretching the timeline.
+ */
+function MediaRow(props: { hub: Hub; paths: string[]; gap: number }) {
+  if (props.paths.length <= 1) return <Each of={props.paths}>{(a) => <Media hub={props.hub} path={a()} siblings={props.paths} />}</Each>;
+  const over = signal(false);
+  const side = (left: boolean): ViewStyle => ({
+    position: "absolute", top: "50%", marginTop: -14, [left ? "left" : "right"]: 6, width: 28, height: 28, borderRadius: 14,
+    alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.5), cursor: "pointer",
+  });
+  // as wide as its tiles (144 each), never wider than the column; past that the row scrolls
+  const natural = props.paths.length * 144 + (props.paths.length - 1) * props.gap;
+  return (
+    <Carousel testID="media-row" accessibilityLabel={L("Attachments", "附件")} onMouseEnter={() => over.set(true)} onMouseLeave={() => over.set(false)} style={{ width: natural, maxWidth: "100%", minWidth: 0 }}>
+      <CarouselContent style={{ gap: props.gap, alignItems: "flex-start" }}>
+        <Each of={props.paths}>
+          {(a, i) => (
+            <CarouselItem accessibilityLabel={`${i() + 1} / ${props.paths.length}`}>
+              <Media hub={props.hub} path={a()} siblings={props.paths} />
+            </CarouselItem>
+          )}
+        </Each>
+      </CarouselContent>
+      <If when={over()}>
+        <CarouselPrevious testID="media-row-prev" accessibilityLabel={L("Previous", "上一个")} style={side(true)}><Icon name="back" size={14} tint="#ffffff" /></CarouselPrevious>
+        <CarouselNext testID="media-row-next" accessibilityLabel={L("Next", "下一个")} style={side(false)}><Icon name="chevron" size={14} tint="#ffffff" /></CarouselNext>
+      </If>
+    </Carousel>
+  );
+}
+
+/**
  * Images full size, paged in a loop (NSH's `Carousel`): swipe, the arrow keys or the side buttons move on, past the
  * last back to the first; a press on the image closes it. A message's attachments and the composer's own thumbnails
  * both open it, so it takes ready URLs rather than hub paths.
@@ -1508,8 +1540,8 @@ function OwnerBubble(props: { hub: Hub; event: HubEvent; out?: Outgoing; onRetry
           </Popover>
         </If>
         <If when={e.attachments?.length}>
-          <View testID="owner-images" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "flex-end", gap: 6, opacity: props.out ? 0.65 : 1 }}>
-            <Each of={e.attachments ?? []}>{(a) => <Media hub={props.hub} path={a()} siblings={e.attachments} />}</Each>
+          <View testID="owner-images" style={{ flexDirection: "row", justifyContent: "flex-end", alignSelf: "stretch", opacity: props.out ? 0.65 : 1 }}>
+            <MediaRow hub={props.hub} paths={e.attachments ?? []} gap={6} />
           </View>
         </If>
         <If when={e.text.trim() || e.ref}>
@@ -1573,8 +1605,8 @@ function Message(props: {
     <View selectable style={{ gap: 10 }}>
       <Rich text={ask ? e.text.replace(/\n*^(?:建议：|Recommended: ).*$/m, "").trimEnd() : e.text} muted={e.kind === "system" && isHub(e.from)} context={about()} />
       <If when={e.attachments?.length}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 10 }}>
-          <Each of={e.attachments ?? []}>{(a) => <Media hub={props.hub} path={a()} siblings={e.attachments} />}</Each>
+        <View style={{ flexDirection: "row" }}>
+          <MediaRow hub={props.hub} paths={e.attachments ?? []} gap={10} />
         </View>
       </If>
     </View>

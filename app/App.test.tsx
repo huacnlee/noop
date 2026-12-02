@@ -1235,6 +1235,13 @@ describe("images", () => {
     expect(posts[0]).toMatchObject({ text: "看这个报错", attachments: ["/media/shot-1.png"] });
   });
 
+  test("several images in a message stay on one line in a pageable row", async () => {
+    const shots = { id: "m6", ts: ts(8), from: "lead@mac", kind: "notice", text: "六张截图", attachments: ["a", "b", "c", "d", "e", "f"].map((n) => `/media/1762650000000-${n}.png`) };
+    const app = await open("./App.tsx", { ...desk, network: { ...hub([], [shots]), [`GET ${URL}/media/*`]: { body: PNG, headers: { "content-type": "image/png" } } } });
+    await app.waitFor("id:media-row", { timeout: 10000 });
+    expect(app.count("id:media-row")).toBe(1); // one carousel, not wrapped rows
+  });
+
   test("a composer thumbnail opens the full-size viewer, pages through the attached images, and still removes", async () => {
     const app = await open("./App.tsx", { ...desk, network: withUploads([], []) });
     await app.waitFor("id:composer");
