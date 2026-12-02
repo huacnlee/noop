@@ -3635,10 +3635,7 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
         </Scroll>
       </View>
     <Scroll style={{ flex: 1 }}>
-      <View style={{ width: "100%", maxWidth: 720, alignSelf: "center", gap: 28, paddingHorizontal: props.wide ? 36 : 16, paddingTop: props.wide ? 24 : 18, paddingBottom: 48 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, marginBottom: -8 }}>
-          <Text testID="settings-title" style={{ flex: 1, fontSize: 22, fontWeight: "700", letterSpacing: -0.2, color: colors.text, numberOfLines: 1 }}>{SETTINGS_TABS().find((t) => t[0] === tab())?.[1]}</Text>
-        </View>
+      <View style={{ width: "100%", maxWidth: 720, alignSelf: "center", gap: 28, paddingHorizontal: props.wide ? 36 : 16, paddingTop: props.wide ? 28 : 18, paddingBottom: 48 }}>
         <If when={error()}>
           <Text testID="settings-note" style={{ alignSelf: "flex-end", fontSize: 13.5, color: error() ? colors.danger : colors.up }}>{error()}</Text>
         </If>

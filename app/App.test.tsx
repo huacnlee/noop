@@ -186,7 +186,7 @@ describe("login", () => {
     await app.waitFor("id:settings-tab-routines");
     expect(app.shows("id:settings-tab-account")).toBe(false);
     await app.press("id:settings-tab-routines");
-    await app.waitFor("id:settings-title >> text:Routines");
+    expect(app.accessibility("id:settings-tab-routines")?.selected).toBe(true);
     await app.clear("id:settings-search");
     await app.type("id:settings-search", "nothing-like-this");
     await app.waitFor("id:settings-search-empty");
@@ -2038,7 +2038,9 @@ describe("phones", () => {
       await app.waitFor("id:composer");
       await app.press("id:settings-top");
       await app.waitFor("id:phone-settings");
-      for (const t of ["Notifications", "Members", "Routines", "Parallelism", "Commands", "MCP", "Claude", "Storage", "Version", "Rules & memory", "Account"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
+      for (const t of ["Notifications", "Members", "Routines", "Parallelism", "Commands", "MCP", "Claude", "Storage", "Version", "Rules & memory"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
+      // The connection opens the index as a card: the server and its status.
+      expect(app.shows("id:phone-settings >> id:settings-section-account >> text:hub.test:8787")).toBe(true);
       // The index lists sections only; their rows live on the pages they push.
       expect(app.shows("id:phone-settings >> text:Sign out")).toBe(false);
       expect(app.shows("id:member-reporter")).toBe(false);
