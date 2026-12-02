@@ -979,6 +979,8 @@ function DocAttachment(props: { src: string; name: string }) {
 const releaseKeyboard = () => { if (platform.os === "macos") Keyboard.dismiss(); };
 
 const DOC_SCALES = [0.875, 1, 1.125, 1.25, 1.4];
+/** The narrowest reader that also lists recent reports: a 220pt list plus room for the text. */
+const DOC_LIST_MIN_PANE = 600;
 /** A report's day in the switcher: "12-01 14:05". */
 const docDay = (ts: string) => { const d = new Date(ts); const p = (n: number) => String(n).padStart(2, "0"); return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 /** The report sheet, with independent text zoom and panel maximization. */
@@ -986,8 +988,10 @@ const docDay = (ts: string) => { const d = new Date(ts); const p = (n: number) =
  * The report reader. Beside the chat (`wide`) it runs to the window's top edge: its header is part of the window's
  * title bar (drags the window, and leaves room for the window buttons Linux and Windows draw at the right).
  */
-function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpand: () => void; onClose: () => void; /** The last 7 days' reports, newest first, to switch between. */ docs?: (DocRef & { ts: string })[]; onPick?: (d: DocRef) => void }) {
+function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpand: () => void; onClose: () => void; /** The last 7 days' reports, newest first, to switch between. */ docs?: (DocRef & { ts: string })[]; onPick?: (d: DocRef) => void; /** The pane's width beside the chat. */ width?: number }) {
   const others = () => props.docs ?? [];
+  // the list beside the text only while the text keeps a reading width; narrower, the title switches reports
+  const listed = () => props.wide && others().length > 1 && (props.width ?? Infinity) >= DOC_LIST_MIN_PANE;
   const at = () => others().findIndex((d) => d.src === props.doc.src);
   // older is further down the list; the buttons wrap at neither end
   const go = (by: number) => { const i = at() + by; const d = others()[i]; if (i >= 0 && d) props.onPick?.(d); };
@@ -1005,7 +1009,7 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
         style={{ flexDirection: "row", alignItems: "center", gap: 2, height: size.bar, paddingLeft: 14, paddingRight: (props.wide && hasWindow ? titleBar().right : 0) + 8, borderBottomWidth: 0.5, borderColor: surfaceEdge(), backgroundColor: colors.background }}
       >
         <Icon name="document" size={16} tint={colors.muted} />
-        <If when={!props.wide && others().length > 1} else={
+        <If when={!listed() && others().length > 1} else={
           <Text testID="doc-title" style={{ flex: 1, minWidth: 0, marginLeft: 8, marginRight: 6, fontSize: 13.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.doc.name}</Text>
         }>
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", marginLeft: 4, marginRight: 6 }}>
@@ -1049,7 +1053,7 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
         {btn({ id: "doc-close", icon: "close", label: L("Close reader", "关闭阅读栏"), onPress: props.onClose })}
       </View>
       <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
-      <If when={props.wide && others().length > 1}>
+      <If when={listed()}>
         {/* every recent report stays listed beside the text, so switching is one click */}
         <Scroll testID="doc-list" style={{ width: 220, flexShrink: 0, borderRightWidth: 0.5, borderColor: surfaceEdge() }}>
           <View style={{ padding: 6, gap: 1 }}>
@@ -5111,7 +5115,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     const d = shownDoc();
     if (!d) return null;
     return <DocPane doc={d} wide={!touch} expanded={readerWide()} onExpand={toggleReaderWide} onClose={() => reading.set(null)}
-      docs={recentReports()} onPick={(r) => reading.set({ src: r.src, name: r.name, at: readerAt() })} />;
+      docs={recentReports()} width={readerWide() ? chatRoom() : readerWidth()} onPick={(r) => reading.set({ src: r.src, name: r.name, at: readerAt() })} />;
   };
   /** The messages on screen, as the list last reported them, and the view they were in. */
   const visibleMessages = signal<{ scope: string | null; events: HubEvent[] }>({ scope: null, events: [] });

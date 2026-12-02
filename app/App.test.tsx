@@ -1118,6 +1118,10 @@ describe("images", () => {
     await app.waitFor("label:Restore reader");
     await app.keyboard.press("Shift+Escape");
     await app.waitFor("label:Maximize reader");
+    // narrowed to its minimum, the reader drops the list so the text keeps its width; the title switches instead
+    for (let i = 0; i < 12; i++) await app.keyboard.press("Control+Alt+ArrowRight");
+    await app.waitUntil(() => !app.shows("id:doc-list"));
+    await app.waitFor("id:doc-switch");
   });
 
   test("a report on a task page opens in that page's reader and stays there", async () => {
