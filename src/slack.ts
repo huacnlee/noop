@@ -315,16 +315,35 @@ export type SlackStatus = {
   /** workspace and the owner's Slack name, once signed in */
   team?: string; user?: string;
   error?: string;
+  /** names of the allowed channels, by ID, as far as Slack told them (needs `channels:read`/`groups:read`) */
+  names?: Record<string, string>;
   /** today's messages that reached Noop, replies sent, and messages waiting for the next batch */
   received: number; replied: number; waiting: number;
 };
-let live: Omit<SlackStatus, "received" | "replied" | "waiting"> = { state: "off" };
+let live: Omit<SlackStatus, "received" | "replied" | "waiting" | "names"> = { state: "off" };
+/** Channel ID → name, looked up once per ID; IDs Slack would not name are retried after an hour. */
+const names: Record<string, string> = {};
+const unnamed = new Map<string, number>();
+let allowedNow: string[] = []; // the allowed channels as of the supervisor's last tick
+
+/** Looks up the names of the allowed channels not named yet (one conversations.info per new ID, so a few calls when a
+ *  channel is added and none after). An app created before `channels:read` was in the manifest gets `missing_scope`;
+ *  the settings page then shows the ID alone. */
+export async function nameChannels(user: string, ids: string[], at = Date.now()): Promise<void> {
+  allowedNow = ids;
+  for (const id of ids) {
+    if (names[id] || at - (unnamed.get(id) ?? -Infinity) < 3_600_000) continue;
+    try { const r = await slackApi(user, "conversations.info", { channel: id }); if (r.channel?.name) names[id] = r.channel.name; else unnamed.set(id, at); }
+    catch { unnamed.set(id, at); }
+  }
+}
 
 /** The connection's state plus today's counters (read from the local state file). */
 export function slackStatus(): SlackStatus {
   const s = readState();
   const day = new Date().toISOString().slice(0, 10);
-  return { ...live, received: s.received?.[day] ?? 0, replied: s.replies?.[day] ?? 0, waiting: live.state === "off" ? 0 : pending(s).events.length };
+  const known = Object.fromEntries(allowedNow.filter((c) => names[c]).map((c) => [c, names[c]!]));
+  return { ...live, ...(Object.keys(known).length ? { names: known } : {}), received: s.received?.[day] ?? 0, replied: s.replies?.[day] ?? 0, waiting: live.state === "off" ? 0 : pending(s).events.length };
 }
 
 /** Turns a Slack API error into a sentence the owner can act on. */
@@ -394,6 +413,7 @@ export function superviseSlack(host: string, hub: (fn: () => void) => Promise<un
     if (!on) { live = { state: "off" }; return; }
     if (!sig) { live = { state: "setup" }; return; }
     if (!running) running = { sig, stop: connectLoop(cfg, host, { app: tok.app!, user: tok.user! }) };
+    if (live.state === "connected") await nameChannels(tok.user!, cfg.slack?.channels ?? []);
     if (pending(readState()).events.length) await hub(() => flush(cfg, host)).catch((e) => journal(host, `⚠️ Slack batch: ${e}`));
   };
   void tick();
@@ -405,7 +425,7 @@ export function superviseSlack(host: string, hub: (fn: () => void) => Promise<un
  *  message events, and no bot user. */
 export const SLACK_MANIFEST = {
   display_information: { name: "Noop", description: "Brings Slack messages that need you to your Noop team" },
-  oauth_config: { scopes: { user: ["channels:history", "groups:history", "im:history", "mpim:history", "chat:write"] } },
+  oauth_config: { scopes: { user: ["channels:history", "groups:history", "im:history", "mpim:history", "chat:write", "channels:read", "groups:read"] } },
   settings: {
     event_subscriptions: { user_events: ["message.channels", "message.groups", "message.im", "message.mpim"] },
     socket_mode_enabled: true, org_deploy_enabled: false, token_rotation_enabled: false,

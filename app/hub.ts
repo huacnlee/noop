@@ -401,6 +401,8 @@ export type SlackRules = { enabled: boolean; channels: string[]; daily_limit: nu
 export type SlackView = {
   state: "off" | "setup" | "connecting" | "connected" | "error";
   team?: string; user?: string; error?: string;
+  /** allowed channels' names by ID, when the Slack app may read them */
+  names?: Record<string, string>;
   received: number; replied: number; waiting: number;
   rules: SlackRules;
   manifest: unknown;

@@ -2559,7 +2559,7 @@ describe("commands", () => {
     const puts: any[] = [], sent: any[] = [];
     let keys: { name: string; updated: string }[] = [];
     const manifest = { display_information: { name: "Noop" }, settings: { socket_mode_enabled: true } };
-    let slack = { state: "off", received: 0, replied: 0, waiting: 0, rules: { enabled: false, channels: [] as string[], daily_limit: 10, signature: "" }, manifest };
+    let slack = { state: "off", received: 0, replied: 0, waiting: 0, names: { C0456EFGH: "eng-release" } as Record<string, string>, rules: { enabled: false, channels: [] as string[], daily_limit: 10, signature: "" }, manifest };
     const view = () => ({ current: {}, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2, slack }, options: { clis: [], autonomy: [] } });
     const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
       ...hub([]),
@@ -2618,6 +2618,9 @@ describe("commands", () => {
     await app.waitUntil(() => puts.length === 3);
     expect(puts[2]).toEqual({ slack: { channels: ["C0123ABCD", "C0456EFGH"] } });
     await app.waitFor("id:slack-channel-C0456EFGH");
+    // a channel the primary could name shows its name over the ID; one it could not shows the ID
+    await app.waitFor("text:#eng-release");
+    await app.waitFor("text:#C0123ABCD");
     await app.press("id:slack-channel-remove-C0123ABCD");
     await app.waitUntil(() => puts.length === 4);
     expect(puts[3]).toEqual({ slack: { channels: ["C0456EFGH"] } });

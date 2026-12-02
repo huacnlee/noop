@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Cfg } from "../src/core";
-import { batchBody, checkReply, concernsOwner, explain, fromSocket, isOurs, MARK, modelLabel, replyBlocks, signature, SLACK_MANIFEST, slackOn, slackTokens, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
+import { batchBody, checkReply, concernsOwner, explain, fromSocket, isOurs, MARK, modelLabel, nameChannels, replyBlocks, signature, SLACK_MANIFEST, slackOn, slackTokens, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
 
 const ev = (o: Record<string, unknown> = {}) => fromSocket({ type: "message", channel: "C1", channel_type: "channel", ts: "2.2", thread_ts: "1.1", user: "U2", text: "fyi", ...o }, "U1") as SlackEvent;
 
@@ -137,4 +137,25 @@ test("replies are signed like Noop's GitHub comments, in muted text under the re
   // the fallback text carries the mark, so the reply coming back over the socket is known as Noop's
   expect(isOurs({ acked: 0, threads: {}, sent: {} }, { ts: "7.7", text: m.text })).toBe(true);
   expect(replyBlocks("x".repeat(3001), "").blocks.length).toBe(2);
+});
+
+test("nameChannels: one conversations.info per new ID; an ID Slack will not name waits an hour", async () => {
+  const calls: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (_u: string, init: RequestInit) => {
+    const id = new URLSearchParams(String(init.body)).get("channel")!;
+    calls.push(id);
+    return Response.json(id === "CNAMED1" ? { ok: true, channel: { id, name: "eng-release" } } : { ok: false, error: "missing_scope" });
+  }) as typeof fetch;
+  try {
+    await nameChannels("xoxp-1", ["CNAMED1", "CSECRET1"], 1_000);
+    await nameChannels("xoxp-1", ["CNAMED1", "CSECRET1"], 60_000);
+    expect(calls).toEqual(["CNAMED1", "CSECRET1"]);
+    await nameChannels("xoxp-1", ["CNAMED1", "CSECRET1"], 3_700_000);
+    expect(calls).toEqual(["CNAMED1", "CSECRET1", "CSECRET1"]);
+  } finally { globalThis.fetch = real; }
+});
+
+test("the manifest asks to read channel names", () => {
+  expect(SLACK_MANIFEST.oauth_config.scopes.user).toEqual(expect.arrayContaining(["channels:read", "groups:read"]));
 });

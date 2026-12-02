@@ -4833,7 +4833,7 @@ const SLACK_LIMITS = [0, 5, 10, 20];
 const slackLimitLabel = (n: number) => n === 0 ? L("Never, ask me", "不代答，全部问我") : L(`${n} replies`, `${n} 条`);
 
 /** The channels Noop may answer in: DMs first (always), one row per channel with Remove, then Add. Each change saves. */
-function SlackChannelRows(props: { channels: string[]; save: (list: string[]) => Promise<void> | void }) {
+function SlackChannelRows(props: { channels: string[]; names?: Record<string, string>; save: (list: string[]) => Promise<void> | void }) {
   const adding = signal(false), entry = signal(""), note = signal("");
   const parsed = () => slackChannels(entry());
   const openAdd = () => { entry.set(""); note.set(""); adding.set(true); };
@@ -4856,8 +4856,15 @@ function SlackChannelRows(props: { channels: string[]; save: (list: string[]) =>
       <Each of={props.channels} key={(c) => c}>
         {(c) => (
           <SettingsItem testID={`slack-channel-${c()}`} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <Text style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{`#${c()}`}</Text>
-            <IconButton testID={`slack-channel-remove-${c()}`} icon="close" label={L(`Remove ${c()}`, `移除 ${c()}`)} size="sm" onPress={() => void props.save(props.channels.filter((x) => x !== c()))} />
+            <If when={props.names?.[c()]} else={
+              <Text testID={`slack-channel-name-${c()}`} style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{`#${c()}`}</Text>
+            }>
+              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                <Text testID={`slack-channel-name-${c()}`} style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{`#${props.names![c()]}`}</Text>
+                <Text style={{ fontFamily: MONO, fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{c()}</Text>
+              </View>
+            </If>
+            <IconButton testID={`slack-channel-remove-${c()}`} icon="close" label={L(`Remove #${props.names?.[c()] ?? c()}`, `移除 #${props.names?.[c()] ?? c()}`)} size="sm" onPress={() => void props.save(props.channels.filter((x) => x !== c()))} />
           </SettingsItem>
         )}
       </Each>
@@ -4988,7 +4995,7 @@ function SlackSettings(props: { settings: Settings; Wrap: (p: { title: string; h
             "DMs are always allowed. Add the channels where Noop may also answer for you; anywhere else it only brings you a decision.",
             "私信始终允许。再添加允许 Noop 代答的频道；其他地方只整理成决策卡交给你。",
           )}>
-            <SlackChannelRows channels={v().rules.channels} save={(list) => save(patches.slack({ channels: list }))} />
+            <SlackChannelRows channels={v().rules.channels} names={v().names} save={(list) => save(patches.slack({ channels: list }))} />
           </W>
           <W title={L("Signature", "署名")}>
             <View style={{ gap: 12, paddingHorizontal: 14, paddingVertical: 12 }}>
