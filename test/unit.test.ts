@@ -913,7 +913,7 @@ test("agent memory over budget moves its oldest entries verbatim to a dated arch
   writeFileSync(f, `# archive-test memory\n\n## standing rule\nkeep me\n- curated rule without a remember() tag (T-1)\n\n${entries.join("\n")}\n`);
   remember("archive-test", ["newest lesson"], "T-9");
   const kept = readFileSync(f, "utf8");
-  expect(Buffer.byteLength(kept)).toBeLessThanOrEqual(AGENT_MEMORY_KEEP);
+  expect(kept.length).toBeLessThanOrEqual(AGENT_MEMORY_KEEP);
   expect(kept).toContain("## standing rule\nkeep me"); // non-entry lines stay
   expect(kept).toContain("- curated rule without a remember() tag (T-1)\n"); // a hand-written rule is not a lesson
   expect(kept).toContain("- newest lesson _(T-9");
@@ -928,8 +928,29 @@ test("agent memory over budget moves its oldest entries verbatim to a dated arch
   // under budget: untouched
   writeFileSync(f, "# small\n\n- one\n");
   remember("archive-test", ["two"], "T-10");
-  expect(Buffer.byteLength(readFileSync(f, "utf8"))).toBeLessThan(AGENT_MEMORY_BUDGET);
+  expect(readFileSync(f, "utf8").length).toBeLessThan(AGENT_MEMORY_BUDGET);
   expect(readFileSync(f, "utf8")).toContain("- one\n- two");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("CJK memory is measured in characters, the unit of the prompt tail", async () => {
+  const { remember, P } = await import("../src/core");
+  const dir = P("agents", "archive-cjk-test");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const f = join(dir, "memory.md");
+  // 250 entries ≈ 6.5k characters but ≈ 11 KB of UTF-8: over a byte budget, under the 8000-character prompt tail
+  const entries = Array.from({ length: 250 }, (_, i) => `- 经验 ${i} ${"字".repeat(6)} _(T-${i})_`);
+  const text = `# archive-cjk-test memory\n\n${entries.join("\n")}\n`;
+  expect(text.length).toBeLessThan(7500);
+  expect(Buffer.byteLength(text)).toBeGreaterThan(9000);
+  writeFileSync(f, text);
+  remember("archive-cjk-test", ["newest"], "T-1");
+  const kept = readFileSync(f, "utf8");
+  expect(kept.length).toBeLessThanOrEqual(8000); // still fits readTail(…, 8000) whole
+  expect(kept).toContain(entries[0]); // nothing moved: the bytes are irrelevant to the prompt
+  expect(kept).toContain("- newest _(T-1");
+  expect(readdirSync(dir).filter((n) => n.startsWith("memory-archive-"))).toHaveLength(0);
   rmSync(dir, { recursive: true, force: true });
 });
 

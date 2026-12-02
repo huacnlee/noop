@@ -24,6 +24,7 @@ import { readable, validPath } from "../cloud/src/files";
 import { channelDigest, channelsView, parseTaskBody, taskHistory, taskInfo } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
+import { type Brief, briefFeedback } from "./briefing";
 import { ensureWebClient } from "./webclient";
 import { localSecretList, localSecretPut } from "./secrets";
 import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
@@ -35,6 +36,8 @@ export type Event = {
   thread?: boolean;
   /** Said in a channel (its slug): shown in that channel only, never in the main chat. */
   channel?: string;
+  /** In the owner's Briefing (src/briefing.ts): why this conclusion is worth reading. */
+  brief?: Brief;
 };
 
 export const MEDIA = join(DATA, "..", "media");
@@ -602,6 +605,12 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         const { slug, ...patch } = (await req.json().catch(() => ({}))) as { slug?: string; name?: unknown; goal?: unknown; archived?: unknown };
         const r = await locked(async () => { const r = updateChannel(String(slug ?? ""), patch); if (typeof r !== "string") await _commitPush(`channel ${slug}`); return r; });
         return typeof r === "string" ? json({ error: r }, 404) : json({ ok: true, channel: r });
+      }
+      if (url.pathname === "/api/briefing/feedback" && req.method === "POST") {
+        const { agent, useful } = (await req.json().catch(() => ({}))) as { agent?: unknown; useful?: unknown };
+        if (typeof agent !== "string" || typeof useful !== "boolean") return json({ error: "agent and useful required" }, 400);
+        await locked(async () => { briefFeedback(agent, useful); await _commitPush(`briefing feedback ${agent}`); });
+        return json({ ok: true });
       }
       if (url.pathname === "/api/fleet/update" && req.method === "POST") return json({ ok: true, result: await updateFleet() });
       if (url.pathname === "/api/fleet/auth" && req.method === "POST") {
