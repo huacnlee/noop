@@ -512,6 +512,22 @@ const themeTitle = (pref: ThemePref) => pref === "system" ? L("Auto", "自动") 
 
 /** Shared edge for controls and grouped settings surfaces. */
 const surfaceEdge = () => colors.line;
+/**
+ * The chat as a floating pane on the window's glass (macOS, sidebar shown): inset from the window's top, right and
+ * bottom edges as far as the sidebar's header is from the top, with corners nested in the window's. Its fill is
+ * mostly the page's, so text stays crisp, with a little of the glass coming through; a hairline rim, a touch lighter
+ * than the glass in the dark, marks its edge.
+ */
+const paneGlass = (): ViewStyle => {
+  const rim = alpha(colors.text, isDark() ? 0.12 : 0.08);
+  return {
+    marginTop: sidebarInset, marginRight: sidebarInset, marginBottom: sidebarInset,
+    borderRadius: 12, borderTopLeftRadius: 12, borderBottomLeftRadius: 12, borderTopRightRadius: 12, borderBottomRightRadius: 12,
+    borderWidth: 1, borderLeftWidth: 1, borderColor: rim, borderLeftColor: rim,
+    backgroundColor: alpha(colors.background, isDark() ? 0.78 : 0.82),
+    boxShadow: undefined,
+  };
+};
 /** The report reader's width when it first opens. */
 const READER_WIDTH = 760;
 
@@ -5104,6 +5120,12 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const resizedReaderWidth = signal<number | null>(null);
   /** The sheet covers only the conversation, keeping the navigation sidebar accessible. */
   const chatRoom = () => windowSize().width - (wide() && sidebarOpen() ? size.sidebar : 0);
+  /**
+   * macOS with the sidebar beside it: the chat floats as a pane inset from the window's edges, on the window's glass
+   * (the sidebar material). Its fill lets a little of that glass through, and a hairline rim draws its edge, with no
+   * shadow (a shadow under a see-through fill is a mask the window server redraws on every frame of a resize).
+   */
+  const floating = () => platform.os === "macos" && hasWindow && wide() && sidebarOpen();
   const readerSide = () => wide() && chatRoom() >= 860;
   // It opens at a reading width (about 70 characters of report text), leaving a strip of the chat to click back to.
   const readerWidth = () => Math.min(chatRoom(), resizedReaderWidth() ?? Math.max(360, Math.min(READER_WIDTH, chatRoom() - 200)));
@@ -5782,7 +5804,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       <View testID="channel-swipe" pan={swipeDrawer() ? { x: drawerX } : undefined}
         onPanStart={swipeDrawer() ? () => { Keyboard.dismiss(); drawerDragging.set(true); } : undefined}
         onPanEnd={swipeDrawer() ? finishDrawerPan : undefined}
-        style={{ flex: 1, backgroundColor: colors.background, paddingBottom: keyboardFrame().height }}>
+        style={{ flex: 1, backgroundColor: floating() ? "transparent" : colors.background, paddingBottom: keyboardFrame().height }}>
           <View
             testID="composer-area"
             style={{ flex: 1 }}
@@ -6239,7 +6261,9 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       desktop={{ windowDrag: true }}
       onTouchStartCapture={() => { if (platform.os === "macos" && focused()) composer?.blur(); }}
       style={{
-        height: size.bar,
+        // in the floating pane, the bar starts a pane inset below the window's top; its row stays on the sidebar header's
+        height: floating() ? size.bar - sidebarInset : size.bar,
+        paddingBottom: floating() ? sidebarInset : 0,
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
@@ -6248,7 +6272,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         paddingRight: (hasWindow ? titleBar().right : 0) + (wide() ? 16 : 8),
         borderBottomWidth: 0.5,
         borderBottomColor: surfaceEdge(),
-        backgroundColor: colors.background,
+        backgroundColor: floating() && p.route === CHANNEL ? "transparent" : colors.background,
       }}
     >
       <If when={!wide() && p.route === CHANNEL}>
@@ -6319,18 +6343,17 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         if (!onChannel()) nav.popToRoot();
         void attachUris(uris);
       }}
-      style={{ flex: 1, flexDirection: "row", backgroundColor: colors.sidebar, overflow: "hidden" }}
+      // macOS: a tint over the window's sidebar material, which shows through around the floating pane
+      style={{ flex: 1, flexDirection: "row", backgroundColor: platform.os === "macos" && hasWindow ? alpha(colors.sidebar, 0.6) : colors.sidebar, overflow: "hidden" }}
     >
-      <If when={platform.os === "macos" && wide() && sidebarOpen()}>
-        <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, width: size.sidebar + 20, ...glass(colors.sidebar, 0), backgroundColor: alpha(colors.sidebar, 0.25), borderWidth: 0, boxShadow: "none", pointerEvents: "none" }} />
-      </If>
       <If when={wide() && sidebarOpen()}>
         <View onTouchStartCapture={() => { if (platform.os === "macos" && focused()) composer?.blur(); }} style={{ width: size.sidebar, paddingTop: sidebarInset }}>{sidebar(false)}</View>
       </If>
       <If when={!wide() && !touch}>
         <View testID="drawer" pan={drawer() ? { x: drawerX } : undefined} onPanStart={() => { Keyboard.dismiss(); drawerDragging.set(true); }} onPanEnd={finishDrawerPan} style={{ position: "absolute", top: 0, bottom: 0, left: 0, width: drawerWidth(), paddingTop: touch ? safeArea().top : 0, visibility: drawerVisible() || drawerDragging() ? "visible" : "hidden", pointerEvents: drawer() ? "auto" : "none" }}>{sidebar(true)}</View>
       </If>
-      <View style={{ flex: 1, minWidth: 0, backgroundColor: colors.background, borderTopLeftRadius: wide() && sidebarOpen() ? 20 : 0, borderBottomLeftRadius: wide() && sidebarOpen() ? 20 : 0, borderCurve: "continuous", borderLeftWidth: !wide() && !touch && (drawer() || drawerDragging()) ? 1 : 0, borderLeftColor: colors.line, overflow: "hidden", translate: [wide() || touch ? 0 : drawerTranslate(), 0], boxShadow: wide() && sidebarOpen() ? "-3px 0 18px rgba(0,0,0,0.08)" : undefined }}>
+      <View testID="chat-pane" style={{ flex: 1, minWidth: 0, backgroundColor: colors.background, borderTopLeftRadius: wide() && sidebarOpen() ? 20 : 0, borderBottomLeftRadius: wide() && sidebarOpen() ? 20 : 0, borderCurve: "continuous", borderLeftWidth: !wide() && !touch && (drawer() || drawerDragging()) ? 1 : 0, borderLeftColor: colors.line, overflow: "hidden", translate: [wide() || touch ? 0 : drawerTranslate(), 0], boxShadow: wide() && sidebarOpen() ? "-3px 0 18px rgba(0,0,0,0.08)" : undefined,
+        ...(floating() ? paneGlass() : {}) }}>
       <NavStack state={nav} testID="pages" style={{ flex: 1, minWidth: 0 }}>
         {(route, index) => (
           <NavPage
@@ -6347,7 +6370,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
               systemHeader && folded(route) ? <FoldedTitle folded={folded(route)!} stacked /> : undefined
             }
             headerRight={systemHeader && route === CHANNEL ? <IconButton icon="sliders" label={L("Settings", "设置")} onPress={openTeam} testID="settings-top" /> : undefined}
-            style={{ backgroundColor: colors.background }}
+            style={{ backgroundColor: floating() && route === CHANNEL ? "transparent" : colors.background }}
           >
             {content(route)}
           </NavPage>
@@ -6865,6 +6888,8 @@ function Connected(props: { config: Config; openRef: string | null; onExpired: (
 function App() {
   if (hasWindow) {
     currentWindow().set({ title: "Noop", titleBar: { style: "hidden", height: size.bar } });
+    // macOS: the window's background is the system's sidebar material, the desktop blurred through it (`floatingPane`).
+    if (platform.os === "macos") currentWindow().set({ backdrop: "sidebar" });
     keepMainWindow();
   }
   Scrollbar.setTheme(scrollbarTheme);
