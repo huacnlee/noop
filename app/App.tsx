@@ -1057,6 +1057,63 @@ function SentCheck() {
   );
 }
 
+type SendState = "sending" | "sent" | "failed";
+/** How long the floating status stays once the message is sent (or failed), fade-out included. */
+const SEND_STATUS_MS = 1600;
+/**
+ * Above the composer while the reader is up in the history: 发送中… turns into 已发送, then fades away.
+ * Glass like the back-to-bottom pill; it rises in, and the check pops in when the hub confirms.
+ */
+function SendStatusPill(props: { state: SendState }) {
+  const still = reduceMotion();
+  const show = createAnimatedValue(still ? 1 : 0);
+  const rise = createAnimatedValue(still ? 0 : 8);
+  if (!still) {
+    show.timing(1, { duration: 180, easing: "easeOut" });
+    rise.timing(0, { duration: 220, easing: "easeOut" });
+  }
+  const pop = createAnimatedValue(0);
+  let fadeTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(fadeTimer));
+  effect(() => {
+    const st = props.state;
+    if (st === "sending") return;
+    untracked(() => {
+      if (st === "sent") pop.timing(1, { duration: still ? 0 : 200, easing: "easeOut" });
+      clearTimeout(fadeTimer);
+      fadeTimer = setTimeout(() => show.timing(0, { duration: still ? 0 : 260, easing: "easeIn" }), SEND_STATUS_MS - 300);
+    });
+  });
+  const tint = () => (props.state === "failed" ? colors.danger : colors.text);
+  return (
+    <View
+      testID="send-status"
+      accessibilityLabel={props.state === "sending" ? L("Sending…", "发送中…") : props.state === "sent" ? L("Sent", "已发送") : L("Failed to send", "发送失败")}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        height: 32,
+        paddingHorizontal: 14,
+        ...glass(colors.surface, 16),
+        backgroundColor: platform.os === "linux" || (platform.os === "android" && Number(platform.version) < 31) ? colors.surface : alpha(colors.surface, 0.25),
+        borderWidth: platform.os === "ios" || platform.os === "macos" ? 0 : 1,
+        boxShadow: "0 4px 16px rgba(0,0,0,0.08)",
+        opacity: show,
+        transform: [{ translateY: rise }],
+      }}
+    >
+      <If when={props.state === "sent"}>
+        <View style={{ opacity: pop, transform: [{ scale: pop }] }}><Icon name="check" size={14} weight={2.2} tint={colors.text} /></View>
+      </If>
+      <If when={props.state === "failed"}><Icon name="close" size={14} tint={colors.danger} /></If>
+      <Text style={{ fontSize: 13, fontWeight: "500", color: tint() }}>
+        {props.state === "sending" ? L("Sending…", "发送中…") : props.state === "sent" ? L("Sent", "已发送") : L("Failed to send", "发送失败")}
+      </Text>
+    </View>
+  );
+}
+
 /** A message the owner sent that the hub has not confirmed yet: it reads as sent unless delivery fails. */
 type Outgoing = { id: string; ts: string; text: string; ref: string | null; files: Attachment[]; state: "held" | "sending" | "failed"; channel?: string };
 
@@ -5326,12 +5383,36 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   // A message reads as sent at once but leaves a few seconds later, so 撤回 (or Mod+Z) can still take it back.
   const UNDO_MS = 5000;
   const holds = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The message the floating send status follows, sent while the reader was up in the history. */
+  const statusId = signal<string | null>(null);
+  let statusTimer: ReturnType<typeof setTimeout>;
+  cleanup(() => clearTimeout(statusTimer));
+  const sendStatus = computed((): SendState | null => {
+    const id = statusId();
+    if (!id) return null;
+    const o = outbox().find((x) => x.id === id);
+    return !o ? "sent" : o.state === "failed" ? "failed" : "sending";
+  });
+  effect(() => {
+    const st = sendStatus();
+    if (st === "sent" || st === "failed") {
+      const id = untracked(statusId);
+      clearTimeout(statusTimer);
+      statusTimer = setTimeout(() => { if (untracked(statusId) === id) statusId.set(null); }, SEND_STATUS_MS);
+    }
+  });
+  // Back at the end, the message itself is in sight.
+  effect(() => { if (atEnd()) untracked(() => statusId.set(null)); });
   function send(text: string, ref: string | null, id = `local:${crypto.randomUUID()}`, files: Attachment[] = [], silent = false) {
     const ts = new Date().toISOString();
     const channel = untracked(scope) ?? undefined;
     outbox.update((o) => [...o.filter((x) => x.id !== id), { id, ts, text, ref, files, state: "held", channel }]);
-    // answering a card is a quiet act: the reader stays where the card is
-    if (!silent) jumpToEnd();
+    // answering a card is a quiet act: the reader stays where the card is. Reading further up, the
+    // reader stays too, and a status above the composer follows the message from sending to sent.
+    if (!silent) {
+      if (untracked(atEnd)) jumpToEnd();
+      else { clearTimeout(statusTimer); statusId.set(id); }
+    }
     holds.set(id, setTimeout(() => { holds.delete(id); void deliver(id); }, UNDO_MS));
   }
   function deliverHeld() {
@@ -5360,6 +5441,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   function undo(id?: string) {
     const o = id ? outbox().find((x) => x.id === id) : [...outbox()].reverse().find((x) => x.state === "held");
     if (!o || !holds.has(o.id)) return false;
+    if (untracked(statusId) === o.id) statusId.set(null);
     clearTimeout(holds.get(o.id));
     holds.delete(o.id);
     outbox.update((list) => list.filter((x) => x.id !== o.id));
@@ -5950,6 +6032,12 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                     <Text style={{ fontSize: 12, color: unseen() ? alpha(colors.onAccent, 0.7) : colors.faint }}>G</Text>
                   </If>
                 </View>
+              </View>
+            </If>
+
+            <If when={sendStatus()}>
+              <View style={{ position: "absolute", left: 0, right: 0, bottom: composerHeight() + (!atEnd() && shown().length > 0 ? 50 : 4), paddingVertical: 4, alignItems: "center", pointerEvents: "none" }}>
+                <SendStatusPill state={sendStatus()!} />
               </View>
             </If>
 

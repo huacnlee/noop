@@ -256,6 +256,25 @@ describe("channel", () => {
     await app.waitFor("text:/Jump message 499/", { timeout: 2000 });
     await app.waitUntil(() => !app.shows("label:Back to bottom"), { timeout: 2000 });
   });
+  test("sending while reading history keeps the place and shows a floating send status", async () => {
+    const posts: { text: string; reply_to?: string }[] = [];
+    const many = Array.from({ length: 120 }, (_, i) => ({ id: `read-${i}`, ts: ts(10 + i / 100), from: "agent", kind: "notice", text: `Read message ${i}` }));
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: hub(posts, many) });
+    await app.waitFor("Read message 119");
+    await app.wait(300);
+    await app.scroll("id:timeline", -2500);
+    await app.waitFor("label:Back to bottom");
+    const onScreen = () => app.texts().filter((t) => t.startsWith("Read message"));
+    const before = onScreen();
+    await app.type("id:composer", "顺带一句");
+    await app.keyboard.press("mod+enter");
+    await app.waitFor("id:send-status >> text:Sending…");
+    await app.waitUntil(() => posts.length === 1, { timeout: 10000 });
+    await app.waitFor("id:send-status >> text:Sent", { timeout: 8000 });
+    expect(app.shows("label:Back to bottom")).toBe(true); // still reading where it was
+    expect(onScreen().filter((t) => !before.includes(t))).toEqual([]);
+    await app.waitUntil(() => !app.shows("id:send-status"), { timeout: 4000 });
+  });
   test("the channel shows the newest 200 messages; older ones load on request", async () => {
     const many = Array.from({ length: 250 }, (_, i) => ({ id: `page-${i}`, ts: ts(i / 5), from: "agent", kind: "notice", text: `Paged message ${i}` }));
     const app = await open("./App.tsx", { storage: STORAGE, width: 390, height: 800, platform: "ios", network: hub([], many) });
