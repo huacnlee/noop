@@ -1095,6 +1095,33 @@ describe("images", () => {
     await app.waitFor("id:doc-reader");
   });
 
+  test("the reader switches between the last 7 days' reports, and Shift+Esc toggles its zoom", async () => {
+    const old = { id: "r0", ts: new Date(Date.now() - 8 * 86_400_000).toISOString(), from: "lead@mac", kind: "notice", text: "旧报告", attachments: ["/media/1762000000000-stale.md"] };
+    const first = { id: "r1", ts: ts(6), from: "lead@mac", kind: "notice", text: "第一份", attachments: ["/media/1762650000000-alpha.md"] };
+    const second = { id: "r2", ts: ts(8), from: "lead@mac", kind: "notice", text: "第二份", attachments: ["/media/1762650000001-beta.md"] };
+    const app = await open("./App.tsx", {
+      ...desk,
+      network: { ...hub([], [old, first, second]), [`GET ${URL}/media/*`]: (req: { url: string }) => ({ body: req.url.includes("alpha") ? "# Alpha body" : "# Beta body" }) },
+    });
+    await app.waitFor("id:doc-attachment");
+    await app.press("id:doc-reopen");
+    await app.waitUntil(() => app.shows("text:Beta body"));
+    await app.press("id:doc-older");
+    await app.waitUntil(() => app.shows("text:Alpha body"));
+    await app.press("id:doc-newer");
+    await app.waitUntil(() => app.shows("text:Beta body"));
+    await app.press("id:doc-switch");
+    await app.waitFor("id:doc-switch-item");
+    expect(app.count("id:doc-switch-item")).toBe(2);
+    expect(app.shows("text:stale.md")).toBe(false);
+    await app.press("id:doc-switch-item >> nth=1");
+    await app.waitUntil(() => app.shows("text:Alpha body"));
+    await app.keyboard.press("Shift+Escape");
+    await app.waitFor("label:Restore reader");
+    await app.keyboard.press("Shift+Escape");
+    await app.waitFor("label:Maximize reader");
+  });
+
   test("a report on a task page opens in that page's reader and stays there", async () => {
     const report = { id: "r9", ts: ts(9), from: "dev@linux-box", kind: "notice", ref: "T-0005", thread: true, text: "调研完成", attachments: ["/media/1762650000000-task-report.md"] };
     const app = await open("./App.tsx", {

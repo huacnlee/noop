@@ -65,7 +65,7 @@ const SegmentedControl = (nshMobile as { SegmentedControl?: (props: SegmentedCon
 import { createSettingsToast, SettingsToast } from "./settings-toast";
 import { agentDisplayName, avatarOf } from "./avatars";
 import { badgeCount } from "./badge";
-import { attachmentName, isDoc, isImage } from "./files";
+import { attachmentName, isDoc, isImage, recentDocs } from "./files";
 import { parseHubMarkdown } from "./markdown";
 import { messageTags, taskTagId } from "./message-tags";
 import { type Channel, channelDigest, sortChannels } from "./channels";
@@ -114,6 +114,7 @@ import {
   popupSurface,
   menuBox,
   menuEnter,
+  menuPopup,
   menuRowHover,
   SidebarRow,
   SettingsGroup,
@@ -978,12 +979,18 @@ function DocAttachment(props: { src: string; name: string }) {
 const releaseKeyboard = () => { if (platform.os === "macos") Keyboard.dismiss(); };
 
 const DOC_SCALES = [0.875, 1, 1.125, 1.25, 1.4];
+/** A report's day in the switcher: "12-01 14:05". */
+const docDay = (ts: string) => { const d = new Date(ts); const p = (n: number) => String(n).padStart(2, "0"); return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 /** The report sheet, with independent text zoom and panel maximization. */
 /**
  * The report reader. Beside the chat (`wide`) it runs to the window's top edge: its header is part of the window's
  * title bar (drags the window, and leaves room for the window buttons Linux and Windows draw at the right).
  */
-function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpand: () => void; onClose: () => void }) {
+function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpand: () => void; onClose: () => void; /** The last 7 days' reports, newest first, to switch between. */ docs?: (DocRef & { ts: string })[]; onPick?: (d: DocRef) => void }) {
+  const others = () => props.docs ?? [];
+  const at = () => others().findIndex((d) => d.src === props.doc.src);
+  // older is further down the list; the buttons wrap at neither end
+  const go = (by: number) => { const i = at() + by; const d = others()[i]; if (i >= 0 && d) props.onPick?.(d); };
   const step = signal(1);
   // looked up once per report, so a re-render never fetches again by itself
   const cell = computed(() => { const src = props.doc.src; return untracked(() => docBody(src)); });
@@ -998,7 +1005,37 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
         style={{ flexDirection: "row", alignItems: "center", gap: 2, height: size.bar, paddingLeft: 14, paddingRight: (props.wide && hasWindow ? titleBar().right : 0) + 8, borderBottomWidth: 0.5, borderColor: surfaceEdge(), backgroundColor: colors.background }}
       >
         <Icon name="document" size={16} tint={colors.muted} />
-        <Text testID="doc-title" style={{ flex: 1, minWidth: 0, marginLeft: 8, marginRight: 6, fontSize: 13.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.doc.name}</Text>
+        <If when={others().length > 1} else={
+          <Text testID="doc-title" style={{ flex: 1, minWidth: 0, marginLeft: 8, marginRight: 6, fontSize: 13.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.doc.name}</Text>
+        }>
+          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", marginLeft: 4, marginRight: 6 }}>
+            <Menu
+              align="start"
+              offset={4}
+              margin={8}
+              popupStyle={touch ? menuPopup() : { ...menuBox(), maxWidth: 420, maxHeight: 420 }}
+              popupStartingStyle={touch ? undefined : menuEnter("bottom")}
+              trigger={
+                <View role="button" testID="doc-switch" accessibilityLabel={L("Recent reports", "最近的报告")} hoverStyle={{ backgroundColor: alpha(colors.text, 0.05) }}
+                  style={{ flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4, height: 28, paddingHorizontal: 6, borderRadius: radius.control, cursor: "pointer" }}>
+                  <Text testID="doc-title" style={{ flexShrink: 1, minWidth: 0, fontSize: 13.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.doc.name}</Text>
+                  <Icon name="chevron-down" size={13} tint={colors.faint} />
+                </View>
+              }
+            >
+              <MenuPanel>
+                {others().map((r) => { const d = () => r; return (
+                    <MenuRow testID="doc-switch-item" icon={d().src === props.doc.src ? "check" : "document"} onSelect={() => props.onPick?.(d())}>
+                      <Text style={{ flex: 1, minWidth: 0, numberOfLines: 1, fontSize: 13.5, color: colors.text, fontWeight: d().src === props.doc.src ? "600" : "400" }}>{d().name}</Text>
+                      <Text style={{ fontSize: 12, color: colors.faint, fontVariant: ["tabular-nums"] }}>{docDay(d().ts)}</Text>
+                    </MenuRow>
+                ); })}
+              </MenuPanel>
+            </Menu>
+          </View>
+          {btn({ id: "doc-newer", icon: "chevron-up", label: L("Newer report", "较新的报告"), disabled: at() <= 0, onPress: () => go(-1) })}
+          {btn({ id: "doc-older", icon: "chevron-down", label: L("Older report", "较早的报告"), disabled: at() < 0 || at() >= others().length - 1, onPress: () => go(1) })}
+        </If>
         {btn({ id: "doc-zoom-out", icon: "zoom-out", label: L("Smaller text", "缩小文字"), disabled: step() === 0, onPress: () => step.set(Math.max(0, step() - 1)) })}
         <Text testID="doc-scale" style={{ width: 36, textAlign: "center", fontSize: 11.5, fontVariant: ["tabular-nums"], color: colors.faint }}>{`${Math.round(DOC_SCALES[step()] * 100)}%`}</Text>
         {btn({ id: "doc-zoom-in", icon: "zoom-in", label: L("Larger text", "放大文字"), disabled: step() === DOC_SCALES.length - 1, onPress: () => step.set(Math.min(DOC_SCALES.length - 1, step() + 1)) })}
@@ -4812,6 +4849,7 @@ const SHORTCUTS = (): [string, string][] => [
   [`R  ·  ${keymap.label("alt+r")}`, L("Reply to the current decision (other instructions)", "回复当前决策（其他指示）")],
   [`G  ·  ${keymap.label("alt+g")}`, L("Back to bottom", "回到底部")],
   ["Esc", L("Cancel reply / leave the message box / close", "取消回复 / 离开输入框 / 关闭")],
+  [keymap.label("shift+escape"), L("Maximize / restore report reader", "放大 / 还原阅读栏")],
   [`${keymap.label("mod+alt+left")} / ${keymap.label("mod+alt+right")}`, L("Resize report reader", "调整阅读栏宽度")],
   [keymap.label("mod+,"), L("Team settings", "团队设置")],
   [keymap.label("mod+b"), L("Show / hide sidebar", "显示 / 隐藏侧栏")],
@@ -5045,10 +5083,16 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     if (!d || d.ts <= enteredAt || touch || !untracked(readerSide)) return;
     untracked(() => reading.set({ src: d.src, name: d.name, at: `channel:${scope() ?? ""}` }));
   });
+  /** The conversation's reports from the last 7 days, for the reader's switcher. */
+  const recentReports = computed(() => recentDocs(shown()).map((d) => ({ src: mediaUrl(hub.cfg.url, hub.cfg.token, d.path), name: d.name, ts: d.ts })));
+  const toggleReaderWide = () => { if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut")); readerWide.set(!untracked(readerWide)); };
+  // Shift+Esc maximizes or restores the open reader beside the chat
+  keymap.bind("shift+escape", () => { if (!touch && untracked(shownDoc)) toggleReaderWide(); }, { when: "always" });
   const readerPane = () => {
     const d = shownDoc();
     if (!d) return null;
-    return <DocPane doc={d} wide={!touch} expanded={readerWide()} onExpand={() => { if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut")); readerWide.set(!readerWide()); }} onClose={() => reading.set(null)} />;
+    return <DocPane doc={d} wide={!touch} expanded={readerWide()} onExpand={toggleReaderWide} onClose={() => reading.set(null)}
+      docs={recentReports()} onPick={(r) => reading.set({ src: r.src, name: r.name, at: readerAt() })} />;
   };
   /** The messages on screen, as the list last reported them, and the view they were in. */
   const visibleMessages = signal<{ scope: string | null; events: HubEvent[] }>({ scope: null, events: [] });
