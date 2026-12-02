@@ -38,7 +38,7 @@ import { CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState,
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode } from "./accounts";
 import { channelPrompt, channels, resolveChannels, updateChannel } from "./channels";
 import { shellBash } from "./shell";
-import { replyCmd, startSlack, threadCmd } from "./slack";
+import { replyCmd, superviseSlack, threadCmd } from "./slack";
 import { strayWorkspaces, taskWorkspace, workspaceRoot } from "./workspaces";
 
 // ------------------------------------------------------------------ routines (scheduled task generators)
@@ -1069,8 +1069,8 @@ async function daemon(cfg: Cfg) {
     await _commitPush(`[${host}] settings: ${summary.slice(0, 60)}`);
   }));
   if (isPrimary(cfg, host)) startCloudBridge(cfg);
-  // optional Slack watch: a listener process, no AI until a message concerns the owner (src/slack.ts)
-  if (isPrimary(cfg, host)) startSlack(cfg, host, (fn) => locked(async () => { await _pull(); if (fn() !== null) await _commitPush(`[${host}] slack batch`); }));
+  // optional Slack watch (Settings → Slack): one Socket Mode connection, no AI until a message concerns the owner (src/slack.ts)
+  if (isPrimary(cfg, host)) superviseSlack(host, (fn) => locked(async () => { await _pull(); if (fn() !== null) await _commitPush(`[${host}] slack batch`); }));
   const appendFollowUp = (tid: string, text: string) => locked(async () => {
     await _pull();
     for (const dir of ["inbox", "active", "waiting", "blocked", "done", "failed"]) {

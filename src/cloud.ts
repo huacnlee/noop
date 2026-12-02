@@ -14,6 +14,7 @@ import { briefFeedback } from "./briefing";
 import { writeHubToml } from "./sync";
 import { build as telemetryBuild, telemetryEnabled } from "./telemetry";
 import { ensureWebClient } from "./webclient";
+import { slackStatus } from "./slack";
 import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettings, setMirror, settingsView, status, cancelTask, setHostAuth, updateFleet } from "./server";
 
 const base = (cfg: Cfg) => String(cfg.cloud?.url ?? "").replace(/\/$/, "");
@@ -77,7 +78,7 @@ export function startCloudBridge(cfg: Cfg) {
   const sameHub = saved.url === base(cfg);
   const seen: string[] = Array.isArray(saved.seen) ? saved.seen : [];
   const saveCursor = () => { try { writeFileSync(cursorFile, JSON.stringify({ url: base(cfg), after, seen: seen.slice(-500) })); } catch {} };
-  let after = sameHub ? Number(saved.after) || 0 : 0, n = 0, busy = false, lastStatus = "", lastShape = "", lastPush = 0;
+  let after = sameHub ? Number(saved.after) || 0 : 0, n = 0, busy = false, lastStatus = "", lastShape = "", lastPush = 0, lastSlack = "";
   let watchers = 1; // owner clients connected (the Worker reports it); until it says otherwise, assume someone looks
   // push the dashboard at once when its shape changes (an answered decision must leave "待你决定" at once); live agent
   // activity alone is pushed at most once a minute and only while an owner client is open; an unchanged dashboard
@@ -96,7 +97,10 @@ export function startCloudBridge(cfg: Cfg) {
     if (busy) return; busy = true;
     try {
       await flush();
-      await pushStatus(n++ % 300 === 0); // a forced re-push every ~15 min; the Worker skips unchanged writes
+      // the Slack connection's state is in the settings view: push it when it changes (connect/disconnect, a batch)
+      const sk = JSON.stringify(slackStatus());
+      await pushStatus(n++ % 300 === 0 || sk !== lastSlack); // a forced re-push every ~15 min; the Worker skips unchanged writes
+      lastSlack = sk;
       if (!live && Date.now() - lastDrain > 60_000) void drain(); // no socket: poll the inbox once a minute
     } catch (err) { console.error(`cloud bridge: ${err}`); }
     busy = false;

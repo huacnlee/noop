@@ -1,22 +1,35 @@
 import { expect, test } from "bun:test";
-import { batchBody, checkReply, concernsOwner, fromListen, fromSocket, isOurs, MARK, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
+import { batchBody, checkReply, concernsOwner, explain, fromSocket, isOurs, MARK, SLACK_MANIFEST, slackOn, slackTokens, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
 
-const ev = (o: Record<string, unknown> = {}) => fromListen(JSON.stringify({ type: "message", channel: "C1", ts: "2.2", thread_ts: "1.1", user: "U2", text: "fyi", from_self: false, is_mention: false, is_dm: false, ...o })) as SlackEvent;
+const ev = (o: Record<string, unknown> = {}) => fromSocket({ type: "message", channel: "C1", channel_type: "channel", ts: "2.2", thread_ts: "1.1", user: "U2", text: "fyi", ...o }, "U1") as SlackEvent;
 
 const st = (threads: SlackState["threads"] = {}, sent: Record<string, number> = {}): SlackState => ({ acked: 0, threads, sent });
 const cfg = { slack: { channels: ["C1"], daily_limit: 2 } };
 const today = "2026-12-02";
 
-test("reads slackctl listen's JSON Lines; a top-level message is its own thread", () => {
-  expect(fromListen(JSON.stringify({ type: "message", channel: "D9", ts: "171.1", user: "U2", text: "hi", from_self: false, is_mention: false, is_dm: true, event_ts: "171.1" }))).toEqual(
-    { channel: "D9", ts: "171.1", thread: "171.1", user: "U2", dm: true, mention: false, self: false, text: "hi" });
-  expect(ev({ is_mention: true }).thread).toBe("1.1");
-  expect(fromListen('{"type":"_auth_error","error":"Slack API error: invalid_auth"}')).toEqual({ control: "_auth_error", error: "Slack API error: invalid_auth" });
-  expect(fromListen('{"type":"_connected","self":{"id":"U1"}}')).toMatchObject({ control: "_connected" });
-  expect(fromListen(JSON.stringify({ type: "message", subtype: "message_changed", channel: "C1", ts: "1", user: "U2" }))).toBeNull();
-  expect(fromListen(JSON.stringify({ type: "message", channel: "C1", ts: "1", user: "U2", bot_id: "B1" }))).toBeNull();
-  expect(fromListen('{"type":"reaction_added","user":"U2"}')).toBeNull();
-  expect(fromListen("garbage")).toBeNull();
+test("Slack is on when the app turned it on, or when config.toml has a token and it is not turned off", () => {
+  expect(slackOn(undefined)).toBe(false);
+  expect(slackOn({ channels: ["C1"] })).toBe(false);
+  expect(slackOn({ enabled: true })).toBe(true);
+  expect(slackOn({ app_token: "xapp-1" })).toBe(true);
+  expect(slackOn({ app_token: "xapp-1", enabled: false })).toBe(false);
+});
+
+test("tokens come from the team's shared keys the app stores, then config.toml", () => {
+  expect(slackTokens({}, { SLACK_APP_TOKEN: "xapp-1", SLACK_USER_TOKEN: "xoxp-1" })).toEqual({ app: "xapp-1", user: "xoxp-1" });
+  expect(slackTokens({ slack: { app_token: "xapp-2", user_token: "xoxp-2" } }, {})).toEqual({ app: "xapp-2", user: "xoxp-2" });
+});
+
+test("Slack errors the owner can fix become codes the app explains", () => {
+  expect(explain(new Error("slack auth.test: invalid_auth"))).toBe("token_rejected");
+  expect(explain(new Error("slack apps.connections.open: not_allowed_token_type"))).toBe("token_type");
+  expect(explain(new Error("slack conversations.replies: missing_scope"))).toBe("missing_scope");
+});
+
+test("the app manifest asks only for the owner's own message scopes, over Socket Mode", () => {
+  expect(SLACK_MANIFEST.settings.socket_mode_enabled).toBe(true);
+  expect(SLACK_MANIFEST.oauth_config.scopes.user).toContain("chat:write");
+  expect(JSON.stringify(SLACK_MANIFEST)).not.toContain("bot");
 });
 
 test("Noop's own posts are recognised by their ts, so an empty signature still works", () => {
@@ -61,7 +74,7 @@ test("a reply the owner chose on a card goes out only after the answer, from tha
 });
 
 test("the batch task tells the agent to post only through noop slack reply", () => {
-  const b = batchBody([{ ...ev({ is_dm: true, text: "when is the release?" }), channel: "D9", thread: "1.1" }], {});
+  const b = batchBody([{ ...ev({ channel_type: "im", text: "when is the release?" }), channel: "D9", thread: "1.1" }], {});
   expect(b).toContain("noop slack reply");
   expect(b).toContain("D9 thread=1.1");
   expect(b).toContain("noop slack thread --channel <channel>");

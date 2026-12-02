@@ -2027,7 +2027,7 @@ describe("phones", () => {
 
   test("iOS settings allows logout", async () => {
     const log = newLog();
-    const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, platform: "ios", network: { ...settingsServer([]), ...auth(log) } });
+    const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, network: { ...settingsServer([]), ...auth(log) } });
     await app.waitFor("id:composer");
     await app.press("id:settings-top");
     await app.waitFor("id:phone-settings");
@@ -2117,7 +2117,7 @@ describe("phones", () => {
   });
 
   test("a horizontal swipe opens the phone sidebar", async () => {
-    const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, platform: "ios", network: settingsServer([]) });
+    const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, network: settingsServer([]) });
     await app.waitFor("id:composer");
     await app.drag("id:channel-swipe", { x: 0, y: -100 });
     expect(app.shows("id:drawer")).toBe(false);
@@ -2130,7 +2130,7 @@ describe("phones", () => {
   });
 
   test("the sidebar opens from the left; a machine opens its page and back returns to the channel", async () => {
-    const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, platform: "ios", network: hub([]) });
+    const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, network: hub([]) });
     await app.waitFor("id:composer");
     expect(app.shows("Needs your decision")).toBe(false);
     await app.press("label:Menu");
@@ -2457,6 +2457,62 @@ describe("commands", () => {
     await app.waitFor("text:Replace API Key");
   });
 
+  test("settings connects Slack: turn it on, paste the two tokens, and set what Noop may answer", async () => {
+    const puts: any[] = [], sent: any[] = [];
+    let keys: { name: string; updated: string }[] = [];
+    const manifest = { display_information: { name: "Noop" }, settings: { socket_mode_enabled: true } };
+    let slack = { state: "off", received: 0, replied: 0, waiting: 0, rules: { enabled: false, channels: [] as string[], daily_limit: 10, signature: "— sent by Noop for the owner" }, manifest };
+    const view = () => ({ current: {}, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2, slack }, options: { clis: [], autonomy: [] } });
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+      ...hub([]),
+      [`GET ${URL}/api/settings`]: () => ({ body: view() }),
+      [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => {
+        const p = JSON.parse(r.body!); puts.push(p);
+        slack = { ...slack, rules: { ...slack.rules, ...p.slack }, state: p.slack?.enabled ? "setup" : slack.state };
+        return { body: view() };
+      },
+      [`GET ${URL}/api/secrets`]: () => ({ body: { secrets: keys } }),
+      [`PUT ${URL}/api/secrets`]: (r: { body?: string | null }) => {
+        const b = JSON.parse(r.body!); sent.push(b);
+        keys = keys.filter((k) => k.name !== b.name);
+        if (b.value) keys.push({ name: b.name, updated: "2026-12-02T00:00:00Z" });
+        return { body: { secrets: keys } };
+      },
+    } });
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.press("id:settings-tab-slack");
+    await app.waitFor("id:slack-status");
+    await app.press("id:slack-enabled");
+    await app.waitUntil(() => puts.length === 1);
+    expect(puts[0]).toEqual({ slack: { enabled: true } });
+    await app.waitFor("text:Waiting for the two tokens");
+    // a token pasted into the wrong row is caught before it is stored
+    await app.press("id:slack-key-set-SLACK_APP_TOKEN");
+    await app.waitFor("id:secret-editor");
+    await app.type("id:secret-value", "xoxp-wrong-row");
+    await app.press("id:secret-save");
+    await app.waitFor("text:This token starts with xapp-");
+    expect(sent.length).toBe(0);
+    await app.press("id:secret-cancel");
+    await app.press("id:slack-key-set-SLACK_APP_TOKEN");
+    await app.waitFor("id:secret-editor");
+    await app.type("id:secret-value", "xapp-1-A0-live");
+    await app.press("id:secret-save");
+    await app.waitUntil(() => sent.length === 1);
+    expect(sent[0]).toEqual({ name: "SLACK_APP_TOKEN", value: "xapp-1-A0-live" });
+    await app.waitUntil(() => app.count("id:slack-key-set-SLACK_APP_TOKEN") === 0);
+    expect(app.shows("text:xapp-1-A0-live")).toBe(false);
+    // the rules
+    await app.press("id:slack-limit-0");
+    await app.waitUntil(() => puts.length === 2);
+    expect(puts[1]).toEqual({ slack: { daily_limit: 0 } });
+    await app.type("id:slack-channels", "https://acme.slack.com/archives/C0123ABCD, c0456efgh");
+    await app.press("id:slack-save");
+    await app.waitUntil(() => puts.length === 3);
+    expect(puts[2]).toEqual({ slack: { channels: ["C0123ABCD", "C0456EFGH"] } });
+  });
+
   test("settings edits the IP allow-list as a draft and saves it once", async () => {
     const posts: { text: string; reply_to?: string }[] = [], puts: any[] = [], updates = { n: 0 };
     const sent: any[] = [];
@@ -2740,7 +2796,7 @@ describe("briefing", () => {
   });
 
   test("on a phone the Briefing opens as a sheet", async () => {
-    const app = await open("./App.tsx", { storage: STORAGE, width: 390, height: 844, platform: "ios", network: hub([], briefs) });
+    const app = await open("./App.tsx", { storage: STORAGE, width: 390, height: 844, network: hub([], briefs) });
     await app.waitFor("id:briefing-open");
     await app.press("id:briefing-open");
     await app.waitFor("id:doc-sheet");

@@ -175,6 +175,9 @@ import {
   activityLine,
   everyLabel,
   patches,
+  slackChannels,
+  slackCreateUrl,
+  type SlackView,
   MEDIA_DAYS,
   mediaDaysOf,
   type SettingsView,
@@ -3548,6 +3551,7 @@ const SETTINGS_TABS = () => [
   ["commands", L("Commands", "常用指令"), "terminal"],
   ["mcp", "MCP", "components"],
   ["claude", "Claude", "lock"],
+  ["slack", "Slack", "reply"],
   ["storage", L("Storage", "存储"), "photos"],
   ["version", L("Version", "版本"), "github"],
   ["rules", L("Rules & memory", "规则与记忆"), "scroll"],
@@ -3558,11 +3562,11 @@ type SettingsTab = ReturnType<typeof SETTINGS_TABS>[number][0];
 /** Each section's icon tile color, as the system's Settings colors its sections. */
 const TAB_TILE: Record<SettingsTab | "general", TileColor> = {
   notify: "red", members: "purple", routines: "orange", parallel: "teal", commands: "gray", mcp: "indigo",
-  claude: "clay", storage: "pink", version: "green", rules: "brown", account: "blue", general: "blue",
+  claude: "clay", slack: "blue", storage: "pink", version: "green", rules: "brown", account: "blue", general: "blue",
 };
 
 /** The sidebar's groups of sections (the account sits above them, as the connection card). */
-const SETTINGS_GROUPS: SettingsTab[][] = [["notify"], ["members", "routines", "parallel"], ["commands", "mcp", "claude"], ["storage", "version", "rules"]];
+const SETTINGS_GROUPS: SettingsTab[][] = [["notify"], ["members", "routines", "parallel"], ["commands", "mcp", "claude", "slack"], ["storage", "version", "rules"]];
 
 /** Words that find a section in the settings search besides its name (what is on its page), in both languages. */
 const TAB_WORDS: Record<SettingsTab, string> = {
@@ -3573,6 +3577,7 @@ const TAB_WORDS: Record<SettingsTab, string> = {
   commands: "slash prompts 指令 斜杠",
   mcp: "servers tools keys secrets oauth 服务 工具 密钥",
   claude: "token api key subscription account 令牌 订阅 账号",
+  slack: "messages reply mentions dm token workspace 消息 回复 提及 私信 令牌 工作区",
   storage: "images media retention 图片 保留 媒体",
   version: "update upgrade machines code 更新 升级 代码",
   rules: "memory preferences decisions 记忆 偏好 决策",
@@ -3796,6 +3801,9 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
         <Group title="Claude" hint={CLAUDE_HINT()}>
           <ClaudeKeyRows settings={props.settings} editor />
         </Group>
+        </If>
+        <If when={on("slack")}>
+          <SlackSettings settings={props.settings} Wrap={Group} />
         </If>
         <If when={on("mcp")}>
         <Group title={L("Keys", "密钥")} hint={SECRETS_HINT()}>
@@ -4519,12 +4527,14 @@ function SecretEditor(props: { settings: Settings }) {
     const name = d.name().trim();
     if (!NAME.test(name)) return d.note.set(L("Name: letters, digits and _, not starting with a digit", "名称只能用字母、数字和 _，不能以数字开头"));
     if (isNew() && (st.secrets() ?? []).some((k) => k.name === name)) return d.note.set(L(`“${name}” already exists`, `已经有「${name}」了`));
-    if (await st.putSecret(name, d.value())) { d.value.set(""); close(); }
+    const want = SLACK_KEYS.find((k) => k.name === name)?.prefix;
+    if (want && !d.value().trim().startsWith(want)) return d.note.set(L(`This token starts with ${want}`, `这个令牌以 ${want} 开头`));
+    if (await st.putSecret(name, want ? d.value().trim() : d.value())) { d.value.set(""); close(); }
   };
   const remove = async () => { const n = d.editing()!; close(); await st.putSecret(n, null); };
   const edit = (f: (v: string) => void) => (v: string) => { f(v); d.note.set(""); };
   // a Claude credential is edited under its friendly name, with the variable it sets underneath
-  const known = () => CLAUDE_KEYS.find((k) => k.name === d.editing());
+  const known = () => [...CLAUDE_KEYS, ...SLACK_KEYS].find((k) => k.name === d.editing());
   // a Claude credential row opens this editor before anything is stored under its name
   const stored = () => (st.secrets() ?? []).some((k) => k.name === d.editing());
   return (
@@ -4717,6 +4727,137 @@ function SetRow(props: {
   );
 }
 
+/** The two tokens Slack gives, stored as the team's shared keys (src/slack.ts reads them on the primary). */
+const SLACK_KEYS = [
+  { name: "SLACK_APP_TOKEN", prefix: "xapp-", label: () => L("App token", "App 令牌"), hint: () => L("Basic Information → App-Level Tokens, scope connections:write", "Basic Information → App-Level Tokens，权限选 connections:write") },
+  { name: "SLACK_USER_TOKEN", prefix: "xoxp-", label: () => L("User token", "用户令牌"), hint: () => L("Install App → User OAuth Token", "Install App → User OAuth Token") },
+];
+const SLACK_STATE = (v: SlackView | undefined): { status: IndicatorStatus; label: string } => {
+  switch (v?.state) {
+    case "connected": return { status: "online", label: L("Connected", "已连接") };
+    case "connecting": return { status: "waiting", label: L("Connecting…", "连接中…") };
+    case "setup": return { status: "waiting", label: L("Waiting for the two tokens", "等待填写两个令牌") };
+    case "error": return { status: "error", label: L("Can’t connect", "连接失败") };
+    default: return { status: "idle", label: L("Off", "未开启") };
+  }
+};
+/** What a failed connection means, in words the owner can act on. */
+const slackError = (code?: string) =>
+  code === "token_rejected" ? L("Slack rejected a token. Paste a new one below.", "Slack 拒绝了令牌，请在下方重新粘贴。")
+  : code === "token_type" ? L("A token is in the wrong place: the App token starts with xapp-, the User token with xoxp-.", "令牌填反了：App 令牌以 xapp- 开头，用户令牌以 xoxp- 开头。")
+  : code === "missing_scope" ? L("The app is missing a permission. Create it again from step 1.", "App 缺少权限，请按第 1 步重新创建。")
+  : code ?? "";
+const slackShort = (v: SlackView | undefined) => v ? SLACK_STATE(v).label : undefined;
+const SLACK_LIMITS = [0, 5, 10, 20];
+
+/** Settings → Slack: turn it on, connect the workspace in three steps, and set what Noop may answer by itself.
+ *  `Wrap` is the page's section (Group on wide pages, Section on phones). */
+function SlackSettings(props: { settings: Settings; Wrap: (p: { title: string; hint?: string; children: JSX.Element }) => JSX.Element }) {
+  const st = props.settings;
+  const { view, save } = st;
+  void st.loadSecrets();
+  const W = props.Wrap;
+  const sv = () => view()?.effective.slack;
+  const rules = () => sv()?.rules;
+  const has = (name: string) => (st.secrets() ?? []).find((k) => k.name === name);
+  const d = st.secretDraft;
+  const openKey = (name: string) => { d.name.set(name); d.value.set(""); d.note.set(""); d.editing.set(name); };
+  const channels = signal<string | undefined>(undefined);
+  const signature = signal<string | undefined>(undefined);
+  const saveChannels = () => { if (channels() === undefined) return; void save(patches.slack({ channels: slackChannels(channels()!) })); channels.set(undefined); };
+  const saveSignature = () => { if (signature() === undefined) return; void save(patches.slack({ signature: signature()! })); signature.set(undefined); };
+  const create = () => { const m = sv()?.manifest; if (m) void openUrl(slackCreateUrl(m)).catch(() => st.error.set(L("Could not open the browser", "无法打开浏览器"))); };
+  return (
+    <If when={sv()} else={<W title="Slack"><Text style={{ padding: 14, fontSize: 14, color: colors.faint }}>{view() ? L("The primary machine runs an older Noop: update it to use Slack.", "主控机的 Noop 版本较旧，更新后才能使用 Slack。") : L("Loading…", "读取中…")}</Text></W>}>
+      {(v) => (
+        <>
+          <W title="Slack" hint={L(
+            "Noop watches your DMs, @mentions and threads you replied in. It answers facts it can check by itself and brings everything else to you as a decision with a drafted reply. No AI runs while Slack is quiet.",
+            "Noop 关注你的私信、@你的消息和你回复过的讨论串。能查证的事实它直接代答，其余的整理成决策卡，附上建议回复交给你选。Slack 没有新消息时不运行 AI。",
+          )}>
+            <SettingsItem first testID="slack-status" style={{ flexDirection: "row", alignItems: "center" }}>
+              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                  <Indicator status={SLACK_STATE(v()).status} />
+                  <Text testID="slack-state" style={{ fontSize: 14.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{SLACK_STATE(v()).label}</Text>
+                </View>
+                <Text style={{ fontSize: 12.5, color: v().state === "error" ? colors.danger : colors.faint, numberOfLines: 2 }}>
+                  {v().state === "connected" ? L(`${v().team} · @${v().user} · today ${v().received} messages, ${v().replied} replies`, `${v().team} · @${v().user} · 今天 ${v().received} 条消息，代答 ${v().replied} 条`)
+                    : v().state === "error" ? slackError(v().error)
+                    : v().state === "setup" ? L("Finish steps 1–3 below", "完成下方第 1–3 步")
+                    : L("Turn it on, then connect your workspace below", "开启后，在下方连接你的工作区")}
+                </Text>
+              </View>
+              <Switch testID="slack-enabled" label={L("Watch Slack", "关注 Slack")} checked={v().rules.enabled} onChange={(on) => void save(patches.slack({ enabled: on }))} />
+            </SettingsItem>
+          </W>
+          <W title={L("Connect your workspace", "连接工作区")} hint={L(
+            "A Slack app of your own, created from Noop's template. It reads and replies as you and only sees conversations you are in. The tokens are sealed and stay with your machines; Noop never shows them again.",
+            "用 Noop 的模板在你的工作区创建一个专属 Slack App，以你的身份读消息和回复，只能看到你所在的对话。令牌加密保存，只给你的机器使用，保存后不再显示。",
+          )}>
+            <SettingsItem first testID="slack-step-create" onPress={create} style={{ flexDirection: "row", alignItems: "center" }}>
+              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{L("1. Create the Slack app", "1. 创建 Slack App")}</Text>
+                <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 2 }}>{L("Opens Slack with everything filled in: pick your workspace, then Create", "打开 Slack，配置已填好：选择工作区，点 Create")}</Text>
+              </View>
+              <Button label={L("Open Slack", "打开 Slack")} size="sm" variant="secondary" onPress={create} testID="slack-create" />
+            </SettingsItem>
+            <Each of={SLACK_KEYS} key={(k) => k.name}>
+              {(k, i) => (
+                <SettingsItem testID={`slack-key-${k().name}`} onPress={() => openKey(k().name)} style={{ flexDirection: "row", alignItems: "center" }}>
+                  <View accessibilityLabel={k().label()} style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                    <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{`${i() + 2}. ${k().label()}`}</Text>
+                    <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 2 }}>{has(k().name) ? L(`Set ${new Date(has(k().name)!.updated).toLocaleDateString()}`, `设置于 ${new Date(has(k().name)!.updated).toLocaleDateString()}`) : k().hint()}</Text>
+                  </View>
+                  <If when={has(k().name)} else={<Button label={L("Paste", "粘贴")} size="sm" variant="secondary" onPress={() => openKey(k().name)} testID={`slack-key-set-${k().name}`} />}>
+                    <SetSecretMark />
+                  </If>
+                </SettingsItem>
+              )}
+            </Each>
+            <SecretEditor settings={st} />
+          </W>
+          <W title={L("Automatic replies", "自动代答")} hint={L(
+            "Noop answers by itself only with facts it checked or decisions you already made, never agreeing, promising, naming dates or money for you, once per thread, and not after you replied. These rules are enforced in code. Everything else waits for you.",
+            "只有查证过的事实或你已有的决策先例才会代答；不替你同意、承诺，不提日期和金额；每个讨论串最多一次，你回复过就不再代答。这些规则由程序强制执行，其余一律等你决定。",
+          )}>
+            <Choices
+              label={L("Per day", "每天最多")}
+              choices={SLACK_LIMITS.map((n) => ({ id: String(n), label: n === 0 ? L("Never, always ask me", "不代答，全部问我") : L(`Up to ${n} replies a day`, `每天最多 ${n} 条`), testID: `slack-limit-${n}` }))}
+              selected={String(v().rules.daily_limit)}
+              onPick={(id) => void save(patches.slack({ daily_limit: Number(id) }))}
+            />
+            <View style={{ gap: 12, paddingHorizontal: 14, paddingVertical: 12 }}>
+              <Field
+                label={L("Channels it may answer in", "允许代答的频道")}
+                value={channels() ?? v().rules.channels.join(", ")}
+                onChange={channels.set}
+                onSubmit={saveChannels}
+                placeholder="C0123ABCD, C0456EFGH"
+                hint={L("DMs are always allowed. Channel IDs or links, separated by commas; empty = DMs only.", "私信始终允许。填频道 ID 或链接，用逗号分隔；留空则只代答私信。")}
+                testID="slack-channels"
+              />
+              <Field
+                label={L("Signature", "署名")}
+                value={signature() ?? v().rules.signature}
+                onChange={signature.set}
+                onSubmit={saveSignature}
+                hint={L("Added under every reply Noop sends for you; empty for none.", "附在 Noop 代你发出的每条回复下面；留空则不加。")}
+                testID="slack-signature"
+              />
+              <If when={channels() !== undefined || signature() !== undefined}>
+                <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+                  <Button label={L("Save", "保存")} size="sm" variant="primary" onPress={() => { saveChannels(); saveSignature(); }} testID="slack-save" />
+                </View>
+              </If>
+            </View>
+          </W>
+        </>
+      )}
+    </If>
+  );
+}
+
 const MEDIA_HINT = () => L("How long screenshots and images in the chat are kept. They’re deleted when they expire.", "聊天里的截图和图片保存多久，过期后自动删除。");
 
 /** How long images are kept: 7, 14, 30 or 90 days. */
@@ -4824,6 +4965,7 @@ function PhoneSettings(props: { hub: Hub; push: Push; settings: Settings; onOpen
         {row("commands", true)}
         {row("mcp", false)}
         {row("claude", false)}
+        {row("slack", false, () => slackShort(eff()?.slack))}
       </Section>
       <Section title={L("System", "系统")}>
         {row("storage", true, () => view() ? L(`${mediaDaysOf(view())} days`, `${mediaDaysOf(view())} 天`) : undefined)}
@@ -4950,6 +5092,9 @@ function PhoneSettingsSection(props: { section: PhoneSection; hub: Hub; push: Pu
         <Section hint={CLAUDE_HINT()}>
           <ClaudeKeyRows settings={props.settings} />
         </Section>
+      </If>
+      <If when={is("slack")}>
+        <SlackSettings settings={props.settings} Wrap={Section} />
       </If>
       <If when={is("storage")}>
         <Section title={L("Image retention", "图片保留")} hint={MEDIA_HINT()}>

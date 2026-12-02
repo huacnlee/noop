@@ -326,6 +326,8 @@ export type SettingsView = {
     media_days?: number;
     /** Machines and their task priority (higher takes tasks first; 0 by default). */
     hosts?: { host: string; priority: number; primary?: boolean }[];
+    /** The primary's Slack connection and rules (src/slack.ts); absent on an older primary. */
+    slack?: SlackView;
   };
   options: { clis: string[][]; autonomy: string[] };
 };
@@ -366,7 +368,21 @@ export const mediaDaysOf = (v: SettingsView | null | undefined): number => {
   return MEDIA_DAYS.includes(d) ? d : 7;
 };
 
+export type SlackRules = { enabled: boolean; channels: string[]; daily_limit: number; signature: string };
+export type SlackView = {
+  state: "off" | "setup" | "connecting" | "connected" | "error";
+  team?: string; user?: string; error?: string;
+  received: number; replied: number; waiting: number;
+  rules: SlackRules;
+  manifest: unknown;
+};
+/** The page on api.slack.com that creates the Noop app from its manifest, filled in. */
+export const slackCreateUrl = (manifest: unknown) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(manifest))}`;
+/** Channel IDs typed by the owner ("C0123ABCD, C0456" or links to them) → the IDs. */
+export const slackChannels = (text: string): string[] => [...new Set((text.toUpperCase().match(/\b[CGD][A-Z0-9]{6,14}\b/g) ?? []))];
+
 export const patches = {
+  slack: (rules: Partial<SlackRules>) => ({ slack: rules }),
   clis: (agent: string, clis: string[]) => ({ clis: { agents: { [agent]: clis } } }),
   autonomy: (agent: string, level: string) => ({ autonomy: { agents: { [agent]: level } } }),
   routine: (name: string, change: { enabled?: boolean; every?: string }) => ({ routines: { [name]: change } }),

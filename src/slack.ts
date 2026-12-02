@@ -1,47 +1,26 @@
-// Optional Slack watch, modelled on openvigil (github.com/genkin-he/openvigil).
+// Optional Slack watch, modelled on openvigil (github.com/genkin-he/openvigil), built into Noop: nothing to install.
 //
-// No AI runs while Slack is quiet. The primary holds one push connection to Slack and writes the messages that concern
-// the owner to a local spool; only then does it start one task for a batch of them. The agent never talks to Slack
-// itself: it reads threads with `noop slack thread` and asks `noop slack reply`, and the rules in `checkReply` decide
-// in code whether that reply may go out.
+// No AI runs while Slack is quiet. The primary holds one Socket Mode websocket to Slack (official, push, no public URL)
+// and writes the messages that concern the owner to a local spool; only then does it start one task for a batch of
+// them. The agent never talks to Slack itself: it reads threads with `noop slack thread` and asks `noop slack reply`,
+// and the rules in `checkReply` decide in code whether that reply may go out.
 //
-// Two ways to connect, both push (no polling):
-// - Socket Mode (default, official): the owner creates a Slack app from docs/slack.md's manifest and gives Noop its
-//   app-level token (xapp-, connections:write) and the owner's user token (xoxp-). Noop opens the websocket itself;
-//   no public URL, no extra tool.
-// - slackctl (github.com/Cluas/slackctl, what openvigil uses): `slackctl listen` holds Slack's real-time websocket
-//   with the owner's own Slack sign-in (`slackctl auth import-desktop`), no Slack app needed; reads and posts then go
-//   through `slackctl` too. Used when no tokens are configured and `slackctl` is on PATH.
+// Everything is set up from the app (Settings → Slack): the owner creates a Slack app from the manifest the app opens
+// (SLACK_MANIFEST), and pastes two tokens that are stored as the team's sealed shared keys (src/secrets.ts), never in
+// the synced data: SLACK_APP_TOKEN (xapp-, connections:write) and SLACK_USER_TOKEN (xoxp-, reads and posts as the
+// owner). The rules live in settings.json (`slack`): enabled, channels, daily_limit, signature. The primary picks up
+// changes by itself within a minute, and reports its connection in the settings view (`effective.slack`).
 // Posts never go through a Slack connector of Claude/Codex (the official Slack MCP appends its own footer to every
-// message); `noop slack reply` sends the text as given, plus `[slack] signature`.
+// message); `noop slack reply` sends the text as given, plus the signature.
 //
-// Config, machine-local in noop.toml (or config.toml); tokens may come from NOOP_SLACK_APP_TOKEN / NOOP_SLACK_USER_TOKEN:
-//   [slack]
-//   app_token = "xapp-…"           # Socket Mode
-//   user_token = "xoxp-…"          # reads threads and posts as the owner
-//   bin = "slackctl"               # without tokens: listens, reads threads and posts as the owner
-//   stream = "slackctl listen"     # without tokens: the listener command (slackctl listen's JSON Lines)
-//   signature = "— sent by Noop for the owner"   # appended to every reply; "" for none
-//   channels = ["C01", "D02"]      # where automatic replies may go; empty = DMs only
-//   daily_limit = 10               # automatic replies per day
-//   batch_seconds = 60             # how often to look for waiting messages
+// noop.toml / config.toml [slack] and NOOP_SLACK_APP_TOKEN / NOOP_SLACK_USER_TOKEN still work for headless setups.
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Cfg, HOME_DIR, journal, newTask, P, readDoc } from "./core";
+import { type Cfg, HOME_DIR, journal, loadConfig, newTask, P, readDoc } from "./core";
+import { cachedSecrets, sharedSecrets } from "./secrets";
 
 export type SlackEvent = { channel: string; ts: string; thread: string; user: string; dm: boolean; mention: boolean; self: boolean; text: string };
-
-/** One line of `slackctl listen`: a message event, a control line (`_connected`, `_auth_error`, …), or null for
- *  anything else (other event types, edits and deletions, bot posts, garbage). */
-export function fromListen(line: string): SlackEvent | { control: string; error?: string } | null {
-  let d: any;
-  try { d = JSON.parse(line); } catch { return null; }
-  if (typeof d?.type === "string" && d.type.startsWith("_")) return { control: d.type, error: d.error };
-  if (d?.type !== "message" || !d.user || !d.channel || !d.ts || d.bot_id) return null;
-  if (d.subtype && d.subtype !== "thread_broadcast" && d.subtype !== "file_share") return null;
-  return { channel: d.channel, ts: d.ts, thread: d.thread_ts || d.ts, user: d.user, dm: !!d.is_dm, mention: !!d.is_mention, self: !!d.from_self, text: String(d.text ?? "") };
-}
 
 /** The default signature on Noop's replies. */
 export const MARK = "— sent by Noop for the owner";
@@ -72,6 +51,9 @@ export type SlackState = {
   /** automatic replies per day, "YYYY-MM-DD" → count */
   sent: Record<string, number>;
   task?: string;
+  /** messages that reached the spool, and replies Noop sent (automatic or chosen on a card), per day */
+  received?: Record<string, number>;
+  replies?: Record<string, number>;
   /** ts of the messages Noop posted (as the owner), so they are never taken for the owner's own replies */
   ours?: string[];
 };
@@ -92,6 +74,8 @@ export function spool(e: SlackEvent, s: SlackState) {
   mkdirSync(slackDir(), { recursive: true });
   appendFileSync(SPOOL(), JSON.stringify(e) + "\n");
   s.threads[key(e)] ??= {};
+  const day = new Date().toISOString().slice(0, 10);
+  s.received = { [day]: (s.received?.[day] ?? 0) + 1 };
 }
 
 function pending(s: SlackState): { events: SlackEvent[]; total: number } {
@@ -177,8 +161,11 @@ type Msg = { ts: string; user: string; text: string };
 // ------------------------------------------------------------------ talking to Slack
 const API = "https://slack.com/api";
 
-export function slackTokens(cfg: Cfg): { app?: string; user?: string } {
-  return { app: process.env.NOOP_SLACK_APP_TOKEN || cfg.slack?.app_token, user: process.env.NOOP_SLACK_USER_TOKEN || cfg.slack?.user_token };
+/** The team's shared keys the app stores the two tokens under. */
+export const APP_KEY = "SLACK_APP_TOKEN", USER_KEY = "SLACK_USER_TOKEN";
+
+export function slackTokens(cfg: Cfg, keys: Record<string, string> = cachedSecrets()): { app?: string; user?: string } {
+  return { app: process.env.NOOP_SLACK_APP_TOKEN || keys[APP_KEY] || cfg.slack?.app_token, user: process.env.NOOP_SLACK_USER_TOKEN || keys[USER_KEY] || cfg.slack?.user_token };
 }
 
 /** One Web API call, form-encoded (every method accepts that; read methods do not take JSON). */
@@ -191,38 +178,28 @@ export async function slackApi(token: string, method: string, params: Record<str
   return j;
 }
 
-async function slackctl(cfg: Cfg, args: string[]): Promise<string> {
-  const p = Bun.spawn([cfg.slack?.bin ?? "slackctl", ...args], { stdout: "pipe", stderr: "pipe" });
-  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  if (code !== 0) throw new Error(`slackctl ${args.slice(0, 2).join(" ")}: ${err.trim().slice(0, 300)}`);
-  return out;
-}
-
-/** Who the owner is, a thread's messages, and posting in a thread: through the owner's user token when configured,
- *  else through slackctl. */
+/** Who the owner is, a thread's messages, and posting in a thread, with the owner's user token. */
 function client(cfg: Cfg) {
   const user = slackTokens(cfg).user;
-  if (user) return {
+  if (!user) throw new Error("Slack is not connected: add the user token in Settings → Slack");
+  return {
     self: async () => (await slackApi(user, "auth.test")).user_id as string,
     thread: async (channel: string, ts: string): Promise<Msg[]> =>
       ((await slackApi(user, "conversations.replies", { channel, ts, limit: 200 })).messages ?? []).map((m: any) => ({ ts: m.ts, user: m.user ?? m.bot_id ?? "", text: m.text ?? "" })),
     send: async (channel: string, text: string, thread: string) => (await slackApi(user, "chat.postMessage", { channel, text, thread_ts: thread })).ts as string,
   };
-  return {
-    self: async () => JSON.parse(await slackctl(cfg, ["auth", "test"])).user_id as string,
-    thread: async (channel: string, ts: string) => JSON.parse(await slackctl(cfg, ["message", "list", channel, "--thread-ts", ts, "--limit", "200"])) as Msg[],
-    send: async (channel: string, text: string, thread: string) => { const o = JSON.parse(await slackctl(cfg, ["message", "send", channel, text, "--thread-ts", thread])); return (o.ts ?? o.message?.ts ?? "?") as string; },
-  };
 }
 
 /** `noop slack thread`: read-only, for the agent deciding what to do. */
 export async function threadCmd(cfg: Cfg, channel: string, thread: string): Promise<string> {
+  await sharedSecrets(cfg);
   const msgs = await client(cfg).thread(channel, thread);
   return msgs.map((m) => `${m.ts} ${m.user}: ${m.text}`).join("\n");
 }
 
 /** `noop slack reply`: the only way an agent posts to Slack. */
 export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<string> {
+  await sharedSecrets(cfg);
   const s = readState();
   const today = new Date().toISOString().slice(0, 10);
   let decision: { answer?: string; task?: string } | undefined;
@@ -245,6 +222,7 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
   s.ours = [...(s.ours ?? []), ts].slice(-500);
   s.threads[`${r.channel}:${r.thread}`] = { ...s.threads[`${r.channel}:${r.thread}`], replied: ts };
   if (!r.decision) s.sent[today] = (s.sent[today] ?? 0) + 1;
+  s.replies = { [today]: (s.replies?.[today] ?? 0) + 1 };
   writeState(s);
   journal(host, `💬 Slack reply sent in ${r.channel}:${r.thread}${r.decision ? ` (${r.decision})` : ` (${r.kind})`}`);
   return ts;
@@ -278,18 +256,39 @@ export function socketOnce(url: string, self: string, onEvent: (e: SlackEvent) =
   return { done, stop: () => ws.close() };
 }
 
-/** Keeps the push connection up on the primary (reconnects with backoff) and starts a task per batch. Off without
- *  [slack], or when neither Socket Mode tokens nor a listener command are there. */
-export function startSlack(cfg: Cfg, host: string, hub: (fn: () => void) => Promise<unknown>): (() => void) | undefined {
-  const sc = cfg.slack;
-  const tok = slackTokens(cfg);
-  if (!sc || sc.enabled === false) return;
-  const socket = !!(tok.app && tok.user);
-  if (!socket && !(sc.stream || Bun.which(sc.bin ?? "slackctl"))) return;
-  const batchMs = Number(sc.batch_seconds ?? 60) * 1000;
-  let stopped = false, authFailed = false, stopConn: (() => void) | undefined;
-  // a cheap file check; it starts a task only when lines are waiting and the previous batch's task is closed
-  const timer = setInterval(() => void hub(() => flush(cfg, host)).catch((e) => journal(host, `⚠️ Slack batch: ${e}`)), batchMs);
+/** Turned on in the app, or set up by hand in config.toml (a token there) and not turned off. */
+export const slackOn = (v: any): boolean => v?.enabled === true || (!!v?.app_token && v?.enabled !== false);
+
+/** What the settings page shows about Slack (machine-local; the primary puts it in `effective.slack`). */
+export type SlackStatus = {
+  state: "off" | "setup" | "connecting" | "connected" | "error";
+  /** workspace and the owner's Slack name, once signed in */
+  team?: string; user?: string;
+  error?: string;
+  /** today's messages that reached Noop, replies sent, and messages waiting for the next batch */
+  received: number; replied: number; waiting: number;
+};
+let live: Omit<SlackStatus, "received" | "replied" | "waiting"> = { state: "off" };
+
+/** The connection's state plus today's counters (read from the local state file). */
+export function slackStatus(): SlackStatus {
+  const s = readState();
+  const day = new Date().toISOString().slice(0, 10);
+  return { ...live, received: s.received?.[day] ?? 0, replied: s.replies?.[day] ?? 0, waiting: live.state === "off" ? 0 : pending(s).events.length };
+}
+
+/** Turns a Slack API error into a sentence the owner can act on. */
+export function explain(e: unknown): string {
+  const m = String((e as Error)?.message ?? e);
+  if (/invalid_auth|not_authed|token_revoked|account_inactive/.test(m)) return "token_rejected";
+  if (/not_allowed_token_type/.test(m)) return "token_type";
+  if (/missing_scope/.test(m)) return "missing_scope";
+  return m.slice(0, 200);
+}
+
+/** One connection attempt cycle with the given tokens, reconnecting with backoff until stopped. */
+function connectLoop(cfg: Cfg, host: string, tok: { app: string; user: string }): () => void {
+  let stopped = false, stopConn: (() => void) | undefined;
   const seen = new Set<string>(); // Slack redelivers an envelope it did not see acknowledged in time
   const onEvent = (e: SlackEvent) => {
     const id = `${e.channel}:${e.ts}`;
@@ -303,47 +302,62 @@ export function startSlack(cfg: Cfg, host: string, hub: (fn: () => void) => Prom
     if (!concernsOwner(e, mine)) return;
     spool(e, s); writeState(s);
   };
-  const connect = async (): Promise<string> => {
-    if (socket) {
-      const self = (await slackApi(tok.user!, "auth.test")).user_id as string;
-      const { url } = await slackApi(tok.app!, "apps.connections.open");
-      const c = socketOnce(url, self, onEvent);
-      stopConn = c.stop;
-      return c.done;
-    }
-    // slackctl reconnects by itself; it exits only on bad credentials (_auth_error) or an unsupported workspace
-    const proc = Bun.spawn(["/bin/bash", "-c", sc.stream ?? `${sc.bin ?? "slackctl"} listen`], { stdout: "pipe", stderr: "ignore" });
-    stopConn = () => proc.kill();
-    let buf = "", last = "";
-    const dec = new TextDecoder();
-    for await (const chunk of proc.stdout as ReadableStream<Uint8Array>) {
-      buf += dec.decode(chunk, { stream: true });
-      let i;
-      while ((i = buf.indexOf("\n")) >= 0) {
-        const e = fromListen(buf.slice(0, i)); buf = buf.slice(i + 1);
-        if (e && "control" in e) { if (e.control === "_auth_error" || e.control === "_connect_error") last = `${e.control}: ${e.error ?? ""}`; }
-        else if (e) onEvent(e);
-      }
-    }
-    const code = await proc.exited;
-    if (last.startsWith("_connect_error")) { stopped = true; return `stopped, Slack refused the listener (${last}); see docs/slack.md`; }
-    if (last.startsWith("_auth_error")) { authFailed = true; return `${last}; run \`slackctl auth import-desktop\` on this machine`; }
-    return `exited ${code}`;
-  };
   (async () => {
     let backoff = 1000;
     while (!stopped) {
       const started = Date.now();
-      const why = await connect().catch((e) => String((e as Error).message ?? e));
-      if (stopped) { if (why.startsWith("stopped")) journal(host, `⚠️ Slack listener ${why}`); break; }
+      let bad = false;
+      const why = await (async () => {
+        live = { ...live, state: live.state === "connected" ? "connected" : "connecting" };
+        const me = await slackApi(tok.user, "auth.test");
+        const { url } = await slackApi(tok.app, "apps.connections.open");
+        const c = socketOnce(url, me.user_id, onEvent);
+        stopConn = c.stop;
+        live = { state: "connected", team: me.team, user: me.user };
+        return c.done;
+      })().catch((e) => { const x = explain(e); bad = x === "token_rejected" || x === "token_type" || x === "missing_scope"; live = { state: "error", error: x }; return x; });
+      if (stopped) break;
       if (Date.now() - started > 60_000) backoff = 1000;
-      // bad credentials do not heal in seconds: retry every 10 minutes instead of hammering Slack
-      const wait = authFailed ? 600_000 : backoff;
-      authFailed = false;
-      journal(host, `⚠️ Slack ${socket ? "connection" : "listener"} ${why}; reconnecting in ${wait / 1000}s`);
-      await Bun.sleep(wait);
+      // a rejected token does not heal in seconds: retry every 10 minutes (or as soon as the owner pastes a new one)
+      const wait = bad ? 600_000 : backoff;
+      journal(host, `⚠️ Slack connection ${why}; reconnecting in ${wait / 1000}s`);
+      for (let t = 0; t < wait && !stopped; t += 1000) await Bun.sleep(1000);
       backoff = Math.min(backoff * 2, 60_000);
     }
   })();
-  return () => { stopped = true; stopConn?.(); clearInterval(timer); };
+  return () => { stopped = true; stopConn?.(); };
 }
+
+/** Runs on the primary for the daemon's lifetime. Every minute (a local file check, no AI and no Slack call) it reads
+ *  the settings again, (re)connects when Slack was turned on or the tokens changed, disconnects when turned off, and
+ *  starts a task when messages are waiting. Shared keys are fetched only while Slack is on and not connected. */
+export function superviseSlack(host: string, hub: (fn: () => void) => Promise<unknown>, every = 60_000): () => void {
+  let running: { sig: string; stop: () => void } | undefined;
+  let lastFetch = 0;
+  const tick = async () => {
+    const cfg = loadConfig();
+    const on = slackOn(cfg.slack);
+    if (on && live.state !== "connected" && Date.now() - lastFetch > 5 * 60_000) { lastFetch = Date.now(); await sharedSecrets(cfg).catch(() => {}); }
+    const tok = slackTokens(cfg);
+    const sig = on && tok.app && tok.user ? `${tok.app}\n${tok.user}` : "";
+    if (running && running.sig !== sig) { running.stop(); running = undefined; live = { state: "off" }; }
+    if (!on) { live = { state: "off" }; return; }
+    if (!sig) { live = { state: "setup" }; return; }
+    if (!running) running = { sig, stop: connectLoop(cfg, host, { app: tok.app!, user: tok.user! }) };
+    if (pending(readState()).events.length) await hub(() => flush(cfg, host)).catch((e) => journal(host, `⚠️ Slack batch: ${e}`));
+  };
+  void tick();
+  const timer = setInterval(() => void tick(), every);
+  return () => { clearInterval(timer); running?.stop(); };
+}
+
+/** Opens the "create app" page on api.slack.com with this manifest filled in: socket mode, the owner's own scopes and
+ *  message events, and no bot user. */
+export const SLACK_MANIFEST = {
+  display_information: { name: "Noop", description: "Brings Slack messages that need you to your Noop team" },
+  oauth_config: { scopes: { user: ["channels:history", "groups:history", "im:history", "mpim:history", "chat:write"] } },
+  settings: {
+    event_subscriptions: { user_events: ["message.channels", "message.groups", "message.im", "message.mpim"] },
+    socket_mode_enabled: true, org_deploy_enabled: false, token_rotation_enabled: false,
+  },
+};

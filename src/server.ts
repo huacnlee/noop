@@ -27,6 +27,7 @@ import { localStore } from "./brain";
 import { type Brief, briefFeedback } from "./briefing";
 import { ensureWebClient } from "./webclient";
 import { localSecretList, localSecretPut } from "./secrets";
+import { MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
 import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
 
 export type Event = {
@@ -249,7 +250,7 @@ export function status() {
 }
 
 // ---------------------------------------------------------------- settings (UI-adjustable, shared via data repo)
-const SETTABLE = ["clis", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet"]; // whitelisted (fleet: only host_priority) top-level keys
+const SETTABLE = ["clis", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack"]; // whitelisted (fleet: only host_priority; slack: only its rules, never a token) top-level keys
 
 /** What an agent is for, from its profile's first line: "# Name (中文名) — what it does". */
 /** Chinese titles and one-liners for the built-in roles (a profile's own Chinese "(标题)" and text still win where present). */
@@ -303,6 +304,21 @@ const ROUTINE_DESC: Record<string, string> = {
 const routineDesc = (r: any) =>
   String((isEnglish() ? (r.builtin ? undefined : r.desc) : r.desc ?? ROUTINE_DESC[r.name]) ?? String(r.prompt ?? "").split(/(?<=[.。])\s/)[0].slice(0, 120)).trim() || undefined;
 
+/** The Slack rules the app may set: tokens are shared keys (Settings → Slack), never settings that sync. `full` fills
+ *  in the defaults for the view. */
+function slackRules(v: any, full = false) {
+  const o: Record<string, unknown> = {};
+  if (full) o.enabled = slackOn(v);
+  else if (typeof v?.enabled === "boolean") o.enabled = v.enabled;
+  if (Array.isArray(v?.channels)) o.channels = v.channels.map(String).filter((c: string) => /^[A-Z0-9]{6,15}$/.test(c)).slice(0, 50);
+  else if (full) o.channels = [];
+  if (Number.isFinite(Number(v?.daily_limit)) && v?.daily_limit !== undefined) o.daily_limit = Math.max(0, Math.min(50, Math.round(Number(v.daily_limit))));
+  else if (full) o.daily_limit = 10;
+  if (typeof v?.signature === "string") o.signature = v.signature.slice(0, 120);
+  else if (full) o.signature = MARK;
+  return o;
+}
+
 export function settingsView() {
   const cfg = loadConfig();
   const agents = readdirSync(P("agents"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
@@ -314,6 +330,7 @@ export function settingsView() {
       routines: (cfg.routine ?? []).map((r: any) => ({ name: r.name, desc: routineDesc(r), every: r.every, agent: r.agent, enabled: r.enabled !== false })),
       max_parallel: cfg.host?.max_parallel ?? null,
       media_days: mediaDays(cfg),
+      slack: { ...slackStatus(), rules: slackRules(cfg.slack ?? {}, true), manifest: SLACK_MANIFEST },
       hosts: knownHosts().map((host) => ({ host, priority: hostPriority(cfg, host), primary: host === primaryHost(cfg) })),
     },
     options: { clis: [["claude"], ["codex", "claude"], ["claude", "codex"], ["codex"]], autonomy: ["onboarding", "assisted", "autonomous"] },
@@ -341,6 +358,7 @@ export async function saveSettings(patch: Record<string, unknown>) {
     for (const [h, v] of Object.entries(table && typeof table === "object" ? table : {})) if (/^[\w.-]+$/.test(h) && Number.isFinite(Number(v))) prio[h] = Math.max(-99, Math.min(99, Math.round(Number(v))));
     if (Object.keys(prio).length) clean.fleet = { host_priority: prio }; else delete clean.fleet;
   }
+  if ("slack" in clean) clean.slack = slackRules(clean.slack);
   if ("mcp_servers" in clean) {
     // the whole list replaces the saved one. The app checks each entry first; here an entry that still fails
     // (a literal secret above all: the data repo syncs through the cloud) is left out rather than failing the save,
