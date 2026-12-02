@@ -11,7 +11,7 @@ jobs:
       - run: bunx tsc --noEmit
       - run: bun test
       - run: git config --global user.name ci && git config --global user.email ci@ci && ./test/e2e.sh
-  # The client's `nsh test` on the current NSH nightly (the same commit `release.yml` packages with), so
+  # The client's `nsh test` on the NSH that `release.yml` packages with (repository variable NSH_VERSION), so
   # an nsh change that breaks the app shows up here instead of at release time. Same image as the release
   # Linux job, so the runtime it builds and caches links the same glibc.
   app:
@@ -20,6 +20,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-nsh
         with:
-          ref: nightly
+          ref: ${{ vars.NSH_VERSION || 'nightly' }}
           target: linux
       - run: nsh test

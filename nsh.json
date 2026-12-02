@@ -25,6 +25,12 @@
     "application": true,
     "clipboard": true,
     "statusBar": true,
+    "windows": {
+      "kinds": [
+        "normal"
+      ],
+      "max": 2
+    },
     "network": {
       "hosts": [
         "*"

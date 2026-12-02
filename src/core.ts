@@ -361,13 +361,15 @@ let beatAccounts: ((cfg: Cfg) => unknown[]) | null = null;
 /** accounts.ts imports core, so it hands its reporter in instead of being imported here. */
 export const setBeatAccounts = (fn: (cfg: Cfg) => unknown[]) => { beatAccounts = fn; };
 
+/** The heartbeat's `seen` is stamped in the server's time: other machines judge "online" by it, and a machine with a
+ *  wrong clock otherwise drops off the fleet while it runs (T-12561). */
 export function heartbeat(cfg: Cfg, busy: number, stats?: unknown) {
   let accounts: unknown[] | undefined;
   try { accounts = beatAccounts?.(cfg); } catch {}
   const host = hostName(cfg);
   const f = P("fleet", "hosts", `${host}.json`);
   mkdirSync(dirname(f), { recursive: true });
-  writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), seen: now(), busy, version: "1", stats, ...runningRev(), lan: lanAddress(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined, accounts } satisfies HostBeat, null, 2));
+  writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), seen: new Date(Date.now() + sync.clockSkewMs()).toISOString().replace(/\.\d+Z$/, "Z"), busy, version: "1", stats, ...runningRev(), lan: lanAddress(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined, accounts } satisfies HostBeat, null, 2));
 }
 
 /** Caps of every machine that has ever written a heartbeat. Offline hosts stay listed, so a routine pinned to a

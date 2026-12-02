@@ -55,14 +55,30 @@ export type Transport = ((path: string, init?: { method?: string; body?: unknown
 let transport: Transport | null | undefined;
 export function setTransport(t: Transport | null) { transport = t; }
 
+/** How far the server's clock is ahead of this machine's (ms), from the Date header of the last reply; 0 until one
+ *  arrives. A machine whose clock is hours off (a dual-boot PC whose Windows reads the hardware clock as local time)
+ *  stamped heartbeats hours in the past, so every other machine counted it offline while it ran fine (T-12561). */
+let skewMs = 0;
+export const clockSkewMs = () => skewMs;
+/** Record the server's clock from a reply. The header has 1s resolution and the round trip adds its own delay,
+ *  so small differences are noise and stay 0. */
+export function noteServerDate(date: string | null | undefined, sentAt: number, receivedAt: number) {
+  const server = date ? Date.parse(date) : NaN;
+  if (!Number.isFinite(server)) return;
+  const d = server - (sentAt + receivedAt) / 2;
+  skewMs = Math.abs(d) < 60_000 ? 0 : d;
+}
+
 function httpTransport(url: string, token: string): Transport {
   const base = url.replace(/\/$/, "");
   return async (path, init = {}) => {
     try {
+      const sentAt = Date.now();
       const r = await fetch(base + path, {
         method: init.method ?? "GET", body: init.body === undefined ? undefined : JSON.stringify(init.body),
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "X-Noop-Host": process.env.HUB_HOST || machineName() }, signal: AbortSignal.timeout(60_000),
       });
+      noteServerDate(r.headers.get("date"), sentAt, Date.now());
       return { status: r.status, json: await r.json().catch(() => ({})) };
     } catch { return null; }
   };

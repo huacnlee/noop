@@ -1185,6 +1185,7 @@ function SendStatusPill(props: { state: SendState }) {
       <If when={props.state === "sent"}>
         <View style={{ opacity: pop, transform: [{ scale: pop }] }}><Icon name="check" size={14} weight={2.2} tint={colors.text} /></View>
       </If>
+      <If when={props.state === "sending"}><Spinner size={12} tint={colors.muted} /></If>
       <If when={props.state === "failed"}><Icon name="close" size={14} tint={colors.danger} /></If>
       <Text style={{ fontSize: 13, fontWeight: "500", color: tint() }}>
         {props.state === "sending" ? L("Sending…", "发送中…") : props.state === "sent" ? L("Sent", "已发送") : L("Failed to send", "发送失败")}
@@ -2962,11 +2963,27 @@ const updates = createUpdates(
   },
   (state) => appUpdate.set(state),
 );
+/**
+ * NSH's built-in update window (Sparkle-style): the new app version, its release notes, Skip This Version, Remind Me
+ * Later and Install Update, then the download and Install and Relaunch. It keeps the owner's skip and "install
+ * automatically" choices itself. Desktop only: phones get new code by OTA and never a store prompt. Shells built before
+ * NSH had it still run this code (OTA), so it is looked up rather than imported, and they keep the Settings button.
+ */
+const promptForUpdate = platform.os === "macos" || platform.os === "windows" || platform.os === "linux"
+  ? (nshUpdater as { promptForUpdate?: (options?: { quiet?: boolean; locale?: string }) => Promise<void> }).promptForUpdate
+  : undefined;
+/** Remind Me Later waits a day, as Sparkle's default schedule does; the hourly OTA check stays silent. */
+const PROMPT_EVERY_MS = 24 * 60 * 60 * 1000;
+const askForUpdate = (quiet: boolean) => Promise.resolve(promptForUpdate?.({ quiet, locale: lang() === "zh" ? "zh-CN" : "en" })).catch(() => {});
+
 /** The first check waits for the app to settle; nsh/updater answers null where apps do not update (the web, a dev run). */
 function watchUpdates() {
   const first = setTimeout(() => void updates.check(), 5000);
   const timer = setInterval(() => void updates.check(), CHECK_EVERY_MS);
-  cleanup(() => { clearTimeout(first); clearInterval(timer); });
+  // The window asks after the OTA check, so a release it covers is already downloaded behind it.
+  const prompt = promptForUpdate ? setTimeout(() => void askForUpdate(true), 15000) : undefined;
+  const daily = promptForUpdate ? setInterval(() => void askForUpdate(true), PROMPT_EVERY_MS) : undefined;
+  cleanup(() => { clearTimeout(first); clearInterval(timer); clearTimeout(prompt); clearInterval(daily); });
 }
 
 /** Above the sidebar's footer, only when there is something to press. */
@@ -4479,7 +4496,7 @@ function VersionRows(props: { hub: Hub; onMachine?: (host: string) => void }) {
         trailing={<Button label={checking() ? L("Checking…", "检查中…") : L("Check for updates", "检查更新")} size="sm" variant="secondary" loading={checking()} disabled={checking()} onPress={() => void checkNow()} testID="check-update" />}
         below={<If when={checked()}><Text testID="check-update-result" style={{ fontSize: 13, lineHeight: 18, color: checked() === "failed" ? colors.danger : colors.muted }}>{checkedText()}</Text></If>} />
       <If when={shell}>
-        <SetRow label={L("App shell", "外壳")} value={shell?.tone === "ok" ? shellText : undefined} detail={shell?.tone === "bad" ? shellText : undefined} tone={shell?.tone === "bad" ? "danger" : undefined} testID="version-shell" below={<ShellUpdate state={appUpdate()} onUpdate={() => void updates.installShell()} />} />
+        <SetRow label={L("App shell", "外壳")} value={shell?.tone === "ok" ? shellText : undefined} detail={shell?.tone === "bad" ? shellText : undefined} tone={shell?.tone === "bad" ? "danger" : undefined} testID="version-shell" below={<ShellUpdate state={appUpdate()} onUpdate={() => void (promptForUpdate ? askForUpdate(false) : updates.installShell())} />} />
       </If>
       <Each of={hosts()} key={(h) => h.host}>
         {(h) => {
@@ -5493,8 +5510,11 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   effect(() => { channelFeed(); if (untracked(atEnd) && !jumping) toEnd(); });
   // The list follows its end by itself (alignment="bottom"); scrolled further up than AT_END, it stays put and this counts what came below.
   const AT_END = 24;
+  // Only others' messages count: the owner's own send is followed by the status above the composer, and its
+  // local copy and the hub's echo would otherwise count twice.
+  const incoming = () => shown().reduce((n, e) => n + (e.kind === "owner" ? 0 : 1), 0);
   effect(() => {
-    const n = shown().length;
+    const n = incoming();
     const grew = n > count;
     count = n;
     if (grew && !untracked(atEnd)) unseen.update((u) => u + 1);
@@ -5568,7 +5588,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     built = new Map();
     limit.set(PAGE);
     headPassed.set(false);
-    atEnd.set(true); unseen.set(0); count = untracked(shown).length; toEnd();
+    atEnd.set(true); unseen.set(0); count = untracked(incoming); toEnd();
   });
   // Pages whose head has scrolled under the bar, which then carries a compact title instead; back at the head it unfolds.
   const taskFolds = signal<Record<string, Folded | null>>({});

@@ -369,6 +369,9 @@ export function supervise(cfg: Cfg, host: string, t = Date.now(), readPrState = 
     cards.push({ supervisor_cause: cause, tasks: fresh.join(",") });
   }
   counts.merged = merged;
-  journal(host, `🧭 supervisor ran: resumed ${merged} with merged PRs, ${tasks.length} waiting/blocked, rerouted ${counts.reroute}, resumed ${counts.resume}, requeued ${counts.requeue}, parked ${counts.parked}, cards ${counts.cards}`);
+  // A pass that changed nothing stays out of the journal: it runs every 30 minutes, and on one fleet 237 of 238 summary
+  // lines in a week said "resumed 0 … cards 0" — 30-40% of a workday's journal and ~90% of a weekend's, crowding real
+  // events out of the journal tail every agent reads. Each action above also journals its own line.
+  if (Object.values(counts).some((n) => n > 0)) journal(host, `🧭 supervisor ran: resumed ${merged} with merged PRs, ${tasks.length} waiting/blocked, rerouted ${counts.reroute}, resumed ${counts.resume}, requeued ${counts.requeue}, parked ${counts.parked}, cards ${counts.cards}`);
   return counts;
 }
