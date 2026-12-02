@@ -297,6 +297,19 @@ test("a release whose tests failed here is not installed again until origin move
   expect(updateRejected("d23c0de", f)).toBe(false); // a newer release is tried again
 });
 
+test("a run refused only on timeouts is the host's load, anything else is the code", async () => {
+  const { rejectionKind } = await import("../src/setup");
+  const out = (...lines: string[]) => lines.join("\n");
+  // 2026-12-02: two timeouts under swap pressure, plus bun's "1 error" for the timed-out test's unfinished afterAll
+  const loaded = out("(fail) a fleet day stays under the free-plan target [1236835.08ms]", "  ^ this test timed out after 1200000ms.", "(fail) a work-limit run hands off [15765.93ms]", "  ^ this test timed out after 15000ms.", " 508 pass", " 2 fail", " 1 error");
+  expect(rejectionKind(0, loaded)).toEqual({ kind: "timeout", failed: 2, timedOut: 2 });
+  // one real assertion beside a timeout: the code is suspect, the medic looks
+  expect(rejectionKind(0, out("(fail) x", "  ^ this test timed out after 5000ms.", "(fail) y", "error: expect(received).toBe(expected)")).kind).toBe("failure");
+  expect(rejectionKind(0, out("(fail) y", "error: expect(received).toBe(expected)")).kind).toBe("failure");
+  expect(rejectionKind(1, loaded).kind).toBe("failure"); // bun install failed: not a load problem
+  expect(rejectionKind(0, "").kind).toBe("failure"); // no test ran at all
+});
+
 test("a release refused only on timeouts is retried after a cooldown", async () => {
   const { mkdtempSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

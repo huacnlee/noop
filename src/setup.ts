@@ -3,8 +3,9 @@ import { $ } from "bun";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
-import { CODE, DATA, HOME_DIR, P, isCloudDeployHost } from "./core";
+import { type Cfg, CODE, DATA, HOME_DIR, P, isCloudDeployHost } from "./core";
 import { machineName } from "./machine";
+import { sample } from "./resources";
 
 const STATE_DIRS = [
   "tasks/proposed", "tasks/rejected", "tasks/waiting", "tasks/inbox", "tasks/active", "tasks/blocked", "tasks/failed", "tasks/done",
@@ -159,6 +160,22 @@ export function dirtyPaths(porcelain: string): string[] {
   return porcelain.split("\n").filter((l) => l.length > 3).map((l) => l.replace(/^.. /, ""));
 }
 
+/** Why a release was refused: a timeout depends on the host's load, a failed assertion (or a dependency install
+ *  that failed) on the code. Only a run whose every failure is a timeout counts as "timeout". */
+export function rejectionKind(depsExit: number, testOutput: string): { kind: "timeout" | "failure"; failed: number; timedOut: number } {
+  const failed = (testOutput.match(/^\(fail\)/gm) ?? []).length;
+  const timedOut = (testOutput.match(/timed out after \d+ms/g) ?? []).length;
+  return { kind: depsExit === 0 && failed > 0 && timedOut >= failed ? "timeout" : "failure", failed, timedOut };
+}
+
+/** The host's load for the owner's eyes, e.g. "under load 18/8 cores, CPU 68% busy, 16% memory free". */
+function hostLoad(cfg: Cfg): string {
+  try {
+    const s = sample(cfg);
+    return `under load ${s.load1}/${s.cores} cores${s.cpuBusyPct == null ? "" : `, CPU ${s.cpuBusyPct}% busy`}, ${s.memFreePct}% memory free`;
+  } catch { return "under load"; }
+}
+
 /** Fast-forward framework code if origin has new commits that pass tests. Returns true if updated. */
 export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?: boolean } = {}): Promise<boolean> {
   // never swap code (and then restart) under running work: defer until this host is idle
@@ -218,17 +235,21 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
   if (deps.exitCode !== 0 || test.exitCode !== 0) {
     await g("reset", "--hard", "-q", head); // roll back a bad release
     await $`bun install --frozen-lockfile`.cwd(CODE).quiet().nothrow();
-    // Record why it was refused: a timeout depends on the host's load, a failed assertion on the code.
-    const output = `${test.stdout.toString()}\n${test.stderr.toString()}`;
-    const failed = (output.match(/^\(fail\)/gm) ?? []).length;
-    const timedOut = (output.match(/timed out after \d+ms/g) ?? []).length;
-    const kind = failed > 0 && timedOut >= failed ? "timeout" : "failure";
+    const { kind, timedOut } = rejectionKind(deps.exitCode, `${test.stdout.toString()}\n${test.stderr.toString()}`);
     try { mkdirSync(HOME_DIR, { recursive: true }); writeFileSync(REJECTED(), `${up} ${Date.now()} ${kind}`); } catch {}
     console.error(`self-update to ${up.slice(0, 7)} failed tests → rolled back to ${head.slice(0, 7)}`);
+    const { hostName, journal, loadConfig } = await import("./core");
+    const cfg = loadConfig();
+    if (kind === "timeout") {
+      // Nothing for the medic to fix: the same suite passed CI, and the timeouts measure this host, not the code
+      // (2026-12-02: a Mac with 600 MB of swap left took 20 min over the budget simulation's 2; each attempt woke
+      // the medic, which only confirmed the load). Tell the owner, who can free the machine, and retry later.
+      try { journal(hostName(cfg), `⏳ self-update to ${up.slice(0, 7)} deferred — ${timedOut} test${timedOut === 1 ? "" : "s"} timed out ${hostLoad(cfg)}, which measures this machine, not the release. Retrying in ${TIMEOUT_RETRY_MS / 3600_000} h, or run \`noop update\` once the machine is free.`); } catch {}
+      return false;
+    }
     const { medic } = await import("./medic");
-    const { loadConfig } = await import("./core");
     void medic(`self-update ${head.slice(0, 7)} → ${up.slice(0, 7)} failed (deps exit ${deps.exitCode}, tests exit ${test.exitCode}); rolled back.\n${test.stdout.toString().slice(-3000)}${test.stderr.toString().slice(-3000)}`,
-      loadConfig(), { auto: true, kind: "update" });
+      cfg, { auto: true, kind: "update" });
     return false;
   }
   seedTemplates(); // new template agents/policies appear; existing ones untouched
