@@ -1290,7 +1290,7 @@ describe("images", () => {
     expect(posts[0].attachments?.length).toBe(1);
   });
 
-  test("in a channel a pasted image sends there, and sending lands on the newest message", async () => {
+  test("in a channel a pasted image sends there without leaving the reading place", async () => {
     const chans = [{ slug: "nsh-i18n", name: "NSH i18n", goal: "NSH 多语言", status: "active", created: ts(-900), last_activity: ts(60), stale: false, count: 0, refs: [], items: [] }];
     const talk = Array.from({ length: 60 }, (_, i) => ({ id: `c${i}`, ts: ts(i), from: "lead@primary", kind: "notice", text: `Channel line ${i}\n${"Some longer content. ".repeat(6)}`, channel: "nsh-i18n" }));
     const posts: { text: string; attachments?: string[]; channel?: string }[] = [];
@@ -1305,8 +1305,8 @@ describe("images", () => {
     await app.waitFor("id:attachment");
     await app.type("id:composer", "see this");
     await app.submit("id:composer");
-    await app.waitFor("text:see this");
-    await app.waitUntil(() => !app.shows("label:Back to bottom"), { timeout: 2000 });
+    await app.waitFor("id:send-status");
+    expect(app.shows("text:/Channel line 59/")).toBe(false);
     await app.waitUntil(() => posts.length === 1, { timeout: 8000 });
     expect(posts[0]).toMatchObject({ text: "see this", channel: "nsh-i18n", attachments: ["/media/shot-1.png"] });
   });
