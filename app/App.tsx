@@ -4788,14 +4788,18 @@ function SlackSettings(props: { settings: Settings; Wrap: (p: { title: string; h
             "Noop watches your DMs, @mentions and threads you replied in. It answers facts it can check by itself and brings everything else to you as a decision with a drafted reply. No AI runs while Slack is quiet.",
             "Noop 关注你的私信、@你的消息和你回复过的讨论串。能查证的事实它直接代答，其余的整理成决策卡，附上建议回复交给你选。Slack 没有新消息时不运行 AI。",
           )}>
-            <SettingsItem first testID="slack-status" style={{ flexDirection: "row", alignItems: "center" }}>
+            <SettingsItem first testID="slack-status" style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
                   <Indicator status={SLACK_STATE(v()).status} />
                   <Text testID="slack-state" style={{ fontSize: 14.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{SLACK_STATE(v()).label}</Text>
                 </View>
+                {/* Connected: who on one line (the handle first, a long workspace name truncates), today's count on the next, so neither wraps mid-phrase. */}
+                <If when={v().state === "connected"}>
+                  <Text testID="slack-account" style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{`@${v().user} · ${v().team}`}</Text>
+                </If>
                 <Text style={{ fontSize: 12.5, color: v().state === "error" ? colors.danger : colors.faint, numberOfLines: 2 }}>
-                  {v().state === "connected" ? L(`${v().team} · @${v().user} · today ${v().received} messages, ${v().replied} replies`, `${v().team} · @${v().user} · 今天 ${v().received} 条消息，代答 ${v().replied} 条`)
+                  {v().state === "connected" ? L(`Today: ${v().received} messages, ${v().replied} answered`, `今天 ${v().received} 条消息，代答 ${v().replied} 条`)
                     : v().state === "error" ? slackError(v().error)
                     : v().state === "setup" ? L("Finish steps 1–3 below", "完成下方第 1–3 步")
                     : L("Turn it on, then connect your workspace below", "开启后，在下方连接你的工作区")}
