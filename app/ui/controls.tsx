@@ -188,6 +188,11 @@ export function IconButton(props: {
   disabled?: boolean;
   /** Show `label` as a tooltip on hover (default on with a pointer). */
   tooltip?: boolean;
+  /**
+   * A swapped icon pops in (default). Off for a toggle whose press also resizes the layout around it (maximize ⇄ restore):
+   * the pop's transform transition ran alongside the layout animation, so that one glyph slid on its own path.
+   */
+  pop?: boolean;
   onPress: () => void;
   testID?: string;
 }) {
@@ -232,7 +237,7 @@ export function IconButton(props: {
         ...(props.selected && !primary() ? wash(fill.selected) : {}),
       }}
     >
-      <If when={primary()} else={<Glyph name={props.icon} size={glyph()} tint={tint()} />}>
+      <If when={primary()} else={<Glyph name={props.icon} size={glyph()} tint={tint()} pop={props.pop !== false} />}>
         <View style={{ width: touch ? 32 : 28, height: touch ? 32 : 28, borderRadius: touch ? 16 : 14, alignItems: "center", justifyContent: "center", backgroundColor: colors.accentFill }}>
           <Icon name={props.icon} size={touch ? 18 : 16} tint={colors.onAccent} />
         </View>
@@ -245,7 +250,7 @@ export function IconButton(props: {
  * An icon button's glyph: when it swaps (copy → check), the new one pops in from a little smaller. A single icon is kept and re-scaled
  * in place: swapping keyed children let the outgoing glyph linger beside the incoming one, so copy and check showed overlapped.
  */
-function Glyph(props: { name: IconName; size: number; tint: string }) {
+function Glyph(props: { name: IconName; size: number; tint: string; pop: boolean }) {
   const pop = signal(false);
   let last = props.name;
   let t: ReturnType<typeof setTimeout> | undefined;
@@ -253,6 +258,7 @@ function Glyph(props: { name: IconName; size: number; tint: string }) {
     const n = props.name;
     if (n !== last) {
       last = n;
+      if (!props.pop) return n;
       pop.set(true);
       clearTimeout(t);
       t = setTimeout(() => pop.set(false), 16);
