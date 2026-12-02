@@ -1,8 +1,8 @@
 import { describe, expect, test } from "nsh/test";
-import { briefItems, briefLabel, briefStart, briefUnread } from "./briefing";
+import { type Brief, briefItems, briefLabel, briefStart, briefUnread } from "./briefing";
 
 const L = (en: string) => en;
-const ev = (id: string, ts: string, brief?: object) => ({ id, ts, kind: "notice", text: id, from: "lead@x", ...(brief ? { brief } : {}) });
+const ev = (id: string, ts: string, brief?: Brief) => ({ id, ts, kind: "notice", text: id, from: "lead@x", ...(brief ? { brief } : {}) });
 const items = briefItems([ev("c", "3", { tag: "asked" }), ev("a", "1", { tag: "decide" }), ev("x", "2"), ev("b", "2", { tag: "flag", reason: "risk", why: "w" })]);
 
 describe("briefing", () => {
