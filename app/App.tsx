@@ -2432,9 +2432,13 @@ function MachineDetail(props: { hub: Hub; host: string; wide: boolean; onTask: (
               <Each of={clisWithAccounts()} key={(c) => c}>
                 {(c) => {
                   const list = () => (h()!.accounts ?? []).filter((a) => a.cli === c());
-                  const mode = () => list()[0]?.mode ?? "auto";
+                  // show the owner's click at once: until the machine reports it, the pin they asked for is the one shown
+                  const mode = () => (pending() === c() ? wanted()!.mode : list()[0]?.mode) ?? "auto";
                   // the built-in pair is pinned by kind (subscription login / settings.json key), named accounts by name
                   const pinOf = (a: { name: string; auth?: string }) => a.name === "default" || a.name === "api" ? (a.auth ?? "oauth") : a.name;
+                  const pinned = (a: { name: string; auth?: string }) => mode() !== "auto" && pinOf(a) === mode();
+                  // a pin on an account that cannot run leaves the machine without this CLI: say so instead of looking idle
+                  const stuck = () => mode() !== "auto" && pending() !== c() && !list().some((a) => a.active);
                   return (
                     <View testID={`auth-${c()}`} style={{ gap: 6, marginTop: 4 }}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
@@ -2454,15 +2458,18 @@ function MachineDetail(props: { hub: Hub; host: string; wide: boolean; onTask: (
                               </Text>
                               <Text style={{ userSelect: "text", fontSize: 12.5, color: colors.muted, numberOfLines: 1 }}>{a().identity ?? L("Account unknown", "账号未知")}</Text>
                             </View>
-                            <If when={a().active} else={<If when={list().length > 1}>
-                              <Button size="sm" variant="secondary" label={L("Use", "使用")} onPress={() => void switchAuth(c(), pinOf(a()))} testID={`auth-use-${c()}-${a().name}`} />
-                            </If>}><Badge label={mode() === "auto" ? L("In use", "使用中") : L("Pinned", "已固定")} variant="info" /></If>
+                            <If when={a().active || pinned(a())} else={<If when={list().length > 1}>
+                              <Button size="sm" variant="secondary" label={L("Use", "使用")} disabled={pending() === c()} onPress={() => void switchAuth(c(), pinOf(a()))} testID={`auth-use-${c()}-${a().name}`} />
+                            </If>}><View testID={`auth-badge-${c()}-${a().name}`}><Badge label={pinned(a()) ? L("Pinned", "已固定") : L("In use", "使用中")} variant="info" /></View></If>
                             <Badge label={`${ACCOUNT_STATE()[a().state]?.[0] ?? a().state}${a().until ? L(` until ${timeOf(a().until!)}`, ` 至 ${timeOf(a().until!)}`) : ""}`} variant={ACCOUNT_STATE()[a().state]?.[1] ?? "neutral"} />
                           </View>
                         )}
                       </Each>
                       <If when={pending() === c()}>
                         <Text style={{ fontSize: 12.5, color: colors.muted }}>{L("Switching… the machine picks it up with its next sync.", "切换中…机器下次同步时生效。")}</Text>
+                      </If>
+                      <If when={stuck()}>
+                        <Text testID={`auth-stuck-${c()}`} style={{ fontSize: 12.5, color: colors.danger }}>{L("The pinned account can't run right now, so this machine runs no tasks on it. Switch automatically or use another account.", "已固定的账号现在用不了，这台机器不会用它跑任务。可以改回自动切换，或换一个账号。")}</Text>
                       </If>
                     </View>
                   );

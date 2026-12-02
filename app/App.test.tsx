@@ -1018,6 +1018,49 @@ describe("channel", () => {
     expect(updates).toBe(1);
   });
 
+  test("pinning an account shows the pin at once and holds the other Use until the machine takes it", async () => {
+    const pins: unknown[] = [];
+    const withAccounts = (mode: string) => ({ ...status, hosts: [{ ...status.hosts[0], accounts: [
+      { cli: "claude", name: "default", auth: "oauth", mode, identity: "setup-token (shared)", state: "login" },
+      { cli: "claude", name: "api", auth: "api", mode, identity: "gateway · shared key", state: "cooldown", until: ts(90) },
+    ] }] });
+    const app = await open("./App.tsx", {
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
+      network: { ...hub([]), [`GET ${URL}/api/status`]: { body: withAccounts("auto") },
+        [`POST ${URL}/api/fleet/auth`]: (r: { body?: string | null }) => { pins.push(JSON.parse(r.body!)); return { body: { ok: true } }; } },
+    });
+    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await app.waitFor("id:auth-use-claude-default");
+    expect(app.shows("id:auth-stuck-claude")).toBe(false);
+    await app.press("id:auth-use-claude-default");
+    await app.waitUntil(() => pins.length === 1);
+    expect(pins[0]).toEqual({ host: "linux-box", cli: "claude", mode: "oauth" });
+    // the click shows at once: the subscription reads Pinned, the other Use waits for the machine
+    await app.waitFor("id:auth-badge-claude-default");
+    expect(app.shows("Pinned")).toBe(true);
+    expect(app.shows("Switching… the machine picks it up with its next sync.")).toBe(true);
+    const again = await app.press("id:auth-use-claude-api").then(() => "pressed", (e: Error) => e.message);
+    expect(again).toContain("is disabled");
+    // the machine took the pin, but the pinned login cannot run: say so instead of looking idle
+    expect(app.shows("id:auth-stuck-claude")).toBe(false);
+  });
+
+  test("a machine pinned to an account that cannot run says it is stuck", async () => {
+    const withAccounts = (mode: string) => ({ ...status, hosts: [{ ...status.hosts[0], accounts: [
+      { cli: "claude", name: "default", auth: "oauth", mode, identity: "setup-token (shared)", state: "login" },
+      { cli: "claude", name: "api", auth: "api", mode, identity: "gateway · shared key", state: "cooldown", until: ts(90) },
+    ] }] });
+    const taken = await open("./App.tsx", {
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
+      network: { ...hub([]), [`GET ${URL}/api/status`]: { body: withAccounts("oauth") } },
+    });
+    await taken.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await taken.waitFor("id:auth-stuck-claude");
+    expect(taken.shows("id:auth-badge-claude-default")).toBe(true);
+    expect(taken.shows("id:auth-use-claude-api")).toBe(true);
+    expect(taken.shows("Switching… the machine picks it up with its next sync.")).toBe(false);
+  });
+
   test("a failed update request says so and lets the owner try again", async () => {
     let updates = 0;
     const app = await open("./App.tsx", {
