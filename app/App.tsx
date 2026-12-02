@@ -515,18 +515,19 @@ const themeTitle = (pref: ThemePref) => pref === "system" ? L("Auto", "自动") 
 /** Shared edge for controls and grouped settings surfaces. */
 const surfaceEdge = () => colors.line;
 /**
- * The chat as a floating pane on the window's glass (macOS, sidebar shown): inset from the window's top, right and
- * bottom edges as far as the sidebar's header is from the top, with corners nested in the window's. Its fill is
- * mostly the page's, so text stays crisp, with a little of the glass coming through; a hairline rim, a touch lighter
- * than the glass in the dark, marks its edge.
+ * The chat as a floating pane on the window's glass (macOS, wide): inset from the window's top, right and bottom
+ * edges (and its left with the sidebar folded) as far as the sidebar's header is from the top, with corners nested in the window's. Its fill is
+ * none: the card is a pane of Liquid Glass of its own, the window's glass showing through; a faint hairline rim marks
+ * its edge.
  */
 const paneGlass = (): ViewStyle => {
-  const rim = alpha(colors.text, isDark() ? 0.12 : 0.08);
+  const rim = alpha(colors.text, isDark() ? 0.07 : 0.04);
   return {
     marginTop: sidebarInset, marginRight: sidebarInset, marginBottom: sidebarInset,
     borderRadius: 12, borderTopLeftRadius: 12, borderBottomLeftRadius: 12, borderTopRightRadius: 12, borderBottomRightRadius: 12,
     borderWidth: 1, borderLeftWidth: 1, borderColor: rim, borderLeftColor: rim,
-    backgroundColor: alpha(colors.background, isDark() ? 0.78 : 0.82),
+    backgroundColor: "transparent",
+    glassEffect: "regular",
     boxShadow: undefined,
   };
 };
@@ -2582,12 +2583,12 @@ function Sidebar(props: {
         // the floating panel starts below the window's top: its row stays centered on the title bar, level with the window controls
         style={{ height: props.chrome ? size.bar - sidebarInset : size.bar, paddingBottom: props.chrome ? sidebarInset : 0, flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: (props.chrome && hasWindow ? Math.max(0, titleBar().left - sidebarInset) : 0) + 18, paddingRight: 10 }}
       >
-        <Text style={{ flex: 1, fontSize: 16, fontWeight: "600", color: colors.text }}>Noop</Text>
+        <Text style={{ flex: 1, fontSize: props.chrome && platform.os === "macos" ? 14 : 16, fontWeight: "600", color: colors.text }}>Noop</Text>
         <If when={props.onClose}>
           <IconButton icon="close" label={L("Close menu", "收起菜单")} onPress={() => props.onClose?.()} />
         </If>
         <If when={props.onCollapse}>
-          <IconButton icon="sidebar" label={L("Hide sidebar", "隐藏侧栏")} tooltip={false} onPress={() => props.onCollapse?.()} />
+          <IconButton icon="sidebar" size={props.chrome && platform.os === "macos" ? "sm" : undefined} label={L("Hide sidebar", "隐藏侧栏")} tooltip={false} onPress={() => props.onCollapse?.()} />
         </If>
       </View>
       <Scroll testID="sidebar-scroll" style={{ flex: 1, minWidth: 0 }}>
@@ -5359,11 +5360,14 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   /** The sheet covers only the conversation, keeping the navigation sidebar accessible. */
   const chatRoom = () => windowSize().width - (wide() && sidebarOpen() ? size.sidebar : 0);
   /**
-   * macOS with the sidebar beside it: the chat floats as a pane inset from the window's edges, on the window's glass
-   * (the sidebar material). Its fill lets a little of that glass through, and a hairline rim draws its edge, with no
-   * shadow (a shadow under a see-through fill is a mask the window server redraws on every frame of a resize).
+   * macOS, wide: the chat floats as a pane of Liquid Glass inset from the window's edges, on the window's glass (the
+   * sidebar material), with no fill of its own, a faint hairline rim drawing its edge, and no shadow (a shadow under a
+   * see-through pane is a mask the window server redraws on every frame of a resize).
    */
-  const floating = () => platform.os === "macos" && hasWindow && wide() && sidebarOpen();
+  // The same card with the sidebar folded away, inset on its left too, so its bar and title do not move.
+  const floating = () => platform.os === "macos" && hasWindow && wide();
+  /** macOS's window header: the page bar shares one row with the traffic lights and the sidebar's header. */
+  const macHead = () => platform.os === "macos" && hasWindow && wide();
   const readerSide = () => wide() && chatRoom() >= 860;
   // It opens at a reading width (about 70 characters of report text), leaving a strip of the chat to click back to.
   const readerWidth = () => Math.min(chatRoom(), resizedReaderWidth() ?? Math.max(360, Math.min(READER_WIDTH, chatRoom() - 200)));
@@ -5393,7 +5397,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   effect(() => { if (reading()) untracked(() => briefOpen.set(false)); });
   const BriefButton = () => (
     <View style={{ position: "relative" }}>
-      <IconButton icon="briefing" label={briefCount() ? L(`Briefing, ${briefCount()} unread`, `重点，未读 ${briefCount()} 条`) : L("Briefing", "重点")} selected={briefOpen()} onPress={toggleBrief} testID="briefing-open" />
+      <IconButton icon="briefing" size={macHead() ? "sm" : undefined} label={briefCount() ? L(`Briefing, ${briefCount()} unread`, `重点，未读 ${briefCount()} 条`) : L("Briefing", "重点")} selected={briefOpen()} onPress={toggleBrief} testID="briefing-open" />
       <If when={briefCount()}>
         <View testID="briefing-count" style={{ position: "absolute", top: 1, right: 0, minWidth: 16, height: 16, paddingHorizontal: 4, borderRadius: 8, backgroundColor: colors.info, alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
           <Text style={{ fontSize: 10, fontWeight: "600", color: "#fff", fontVariant: ["tabular-nums"] }}>{briefCount() > 99 ? "99+" : String(briefCount())}</Text>
@@ -6541,9 +6545,9 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         ? { width: Math.max(0, chatRoom() - 160), minWidth: 0, alignItems: platform.os === "ios" ? "center" : "flex-start", overflow: "hidden" }
         : { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}
     >
-      <Text style={{ flexShrink: 1, minWidth: 0, maxWidth: "100%", fontSize: 16, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{p.folded.title}</Text>
+      <Text style={{ flexShrink: 1, minWidth: 0, maxWidth: "100%", fontSize: macHead() ? 14 : 16, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{p.folded.title}</Text>
       <If when={p.folded.detail}>
-        <Text testID="page-title-detail" style={{ flexShrink: 4, minWidth: 0, maxWidth: "100%", fontSize: p.stacked ? 12.5 : 13.5, color: colors.muted, numberOfLines: 1 }}>{p.folded.detail}</Text>
+        <Text testID="page-title-detail" style={{ flexShrink: 4, minWidth: 0, maxWidth: "100%", fontSize: p.stacked || macHead() ? 12.5 : 13.5, color: colors.muted, numberOfLines: 1 }}>{p.folded.detail}</Text>
       </If>
     </View>
   );
@@ -6553,17 +6557,22 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       desktop={{ windowDrag: true }}
       onTouchStartCapture={() => { if (platform.os === "macos" && focused()) composer?.blur(); }}
       style={{
-        // in the floating pane, the bar starts a pane inset below the window's top; its row stays on the sidebar header's
-        height: floating() ? size.bar - sidebarInset : size.bar,
-        paddingBottom: floating() ? sidebarInset : 0,
+        // macOS: one row with the traffic lights and the sidebar header, centred a pane inset plus half a 36 pt row from
+        // the window's top (the card starts a pane inset and its 1 pt rim below it), whether the sidebar is shown or not.
+        height: floating() ? size.bar - 2 * sidebarInset - 1 : size.bar,
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
-        paddingLeft: (wide() && sidebarOpen() ? 0 : hasWindow ? titleBar().left : 0) + (wide() ? 24 : 8),
-        // Opening the reader leaves the header geometry intact.
-        paddingRight: (hasWindow ? titleBar().right : 0) + (wide() ? 16 : 8),
+        gap: macHead() ? 4 : 6,
+        // folded, the card's bar starts after the traffic lights, which sit over its corner
+        paddingLeft: floating()
+          ? (sidebarOpen() ? 0 : Math.max(0, titleBar().left - sidebarInset - 1)) + 16
+          : (wide() && sidebarOpen() ? 0 : hasWindow ? titleBar().left : 0) + (wide() ? 24 : 8),
+        // Opening the reader leaves the header geometry intact. macOS: its small buttons sit as far from the pane's
+        // edge as from its top and bottom, give or take.
+        paddingRight: (hasWindow ? titleBar().right : 0) + (macHead() ? 8 : wide() ? 16 : 8),
         borderBottomWidth: 0.5,
-        borderBottomColor: surfaceEdge(),
+        // In the floating pane a see-through hairline, as the pane's rim, so the glass shows through it too.
+        borderBottomColor: floating() ? alpha(colors.text, isDark() ? 0.1 : 0.06) : surfaceEdge(),
         backgroundColor: floating() && p.route === CHANNEL ? "transparent" : colors.background,
       }}
     >
@@ -6571,7 +6580,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         <IconButton icon="menu" label={L("Menu", "菜单")} onPress={() => drawer.set(true)} />
       </If>
       <If when={wide() && !sidebarOpen()}>
-        <IconButton icon="sidebar" label={L("Show sidebar", "显示侧栏")} shortcut={keymap.label("mod+b")} onPress={() => setSidebarOpen(true)} />
+        <IconButton icon="sidebar" size={macHead() ? "sm" : undefined} label={L("Show sidebar", "显示侧栏")} shortcut={keymap.label("mod+b")} onPress={() => setSidebarOpen(true)} />
       </If>
       <If when={below(p.route)}>
         {(b) => (
@@ -6580,21 +6589,22 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             accessibilityLabel={L(`Back to ${backTitle(b())}`, `返回${backTitle(b())}`)}
             onPress={() => nav.pop()}
             hoverStyle={hovered()}
-            style={{ height: touch ? 44 : 32, flexDirection: "row", alignItems: "center", gap: 2, paddingLeft: 4, paddingRight: 10, borderRadius: radius.control, borderCurve: "continuous" }}
+            // macOS's header: the small buttons' height and type, its fill inside the bar's row
+            style={{ height: touch ? 44 : macHead() ? size.controlSm : 32, flexDirection: "row", alignItems: "center", gap: 2, paddingLeft: macHead() ? 2 : 4, paddingRight: macHead() ? 8 : 10, marginLeft: macHead() ? -6 : 0, borderRadius: macHead() ? corner.icon : radius.control, borderCurve: "continuous" }}
           >
-            <Icon name="back" size={18} tint={colors.accent} />
-            <Text style={{ fontSize: 15, fontWeight: "500", color: colors.accent }}>{backTitle(b())}</Text>
+            <Icon name="back" size={macHead() ? 16 : 18} tint={colors.accent} />
+            <Text style={{ fontSize: macHead() ? 14 : 15, fontWeight: "500", color: colors.accent }}>{backTitle(b())}</Text>
           </View>
         )}
       </If>
       <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
-        <If when={folded(p.route)} else={<Text testID="page-title" style={{ fontSize: 16, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{titleOf(p.route)}</Text>}>
+        <If when={folded(p.route)} else={<Text testID="page-title" style={{ fontSize: macHead() ? 14 : 16, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{titleOf(p.route)}</Text>}>
           {(f) => <FoldedTitle folded={f()} />}
         </If>
       </View>
       <If when={p.route === CHANNEL && !scope()}><BriefButton /></If>
       <If when={p.route === CHANNEL && !shownDoc() && latestDoc()}>
-        <IconButton icon="document" label={L("Open latest report", "打开最新报告")} onPress={() => { const d = latestDoc(); reading.set(d && { src: d.src, name: d.name, at: readerAt() }); }} testID="doc-reopen" />
+        <IconButton icon="document" size={macHead() ? "sm" : undefined} label={L("Open latest report", "打开最新报告")} onPress={() => { const d = latestDoc(); reading.set(d && { src: d.src, name: d.name, at: readerAt() }); }} testID="doc-reopen" />
       </If>
       <If when={!wide() && p.route === CHANNEL}>
         <IconButton icon="sliders" label={L("Settings", "设置")} onPress={openTeam} testID="settings-top" />
@@ -6639,6 +6649,11 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       // macOS: a tint over the window's sidebar material, which shows through around the floating pane
       style={{ flex: 1, flexDirection: "row", backgroundColor: platform.os === "macos" && hasWindow ? alpha(colors.sidebar, 0.6) : colors.sidebar, overflow: "hidden" }}
     >
+      <If when={platform.os === "macos" && hasWindow}>
+        {/* Liquid Glass over the window's material, behind the sidebar and around the floating pane; tinted enough to read
+            as the window's base, so the brighter pane and the selected row's raised capsule stand on it (as Rex's) */}
+        <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, ...glass(colors.sidebar, 0), backgroundColor: alpha(colors.sidebar, 0.45), borderWidth: 0, boxShadow: "none", pointerEvents: "none" }} />
+      </If>
       <If when={wide() && sidebarOpen()}>
         <View onTouchStartCapture={() => { if (platform.os === "macos" && focused()) composer?.blur(); }} style={{ width: size.sidebar, paddingTop: sidebarInset }}>{sidebar(false)}</View>
       </If>
@@ -6646,7 +6661,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         <View testID="drawer" pan={drawer() ? { x: drawerX } : undefined} onPanStart={() => { Keyboard.dismiss(); drawerDragging.set(true); }} onPanEnd={finishDrawerPan} style={{ position: "absolute", top: 0, bottom: 0, left: 0, width: drawerWidth(), paddingTop: touch ? safeArea().top : 0, visibility: drawerVisible() || drawerDragging() ? "visible" : "hidden", pointerEvents: drawer() ? "auto" : "none" }}>{sidebar(true)}</View>
       </If>
       <View testID="chat-pane" style={{ flex: 1, minWidth: 0, backgroundColor: colors.background, borderTopLeftRadius: wide() && sidebarOpen() ? 20 : 0, borderBottomLeftRadius: wide() && sidebarOpen() ? 20 : 0, borderCurve: "continuous", borderLeftWidth: !wide() && !touch && (drawer() || drawerDragging()) ? 1 : 0, borderLeftColor: colors.line, overflow: "hidden", translate: [wide() || touch ? 0 : drawerTranslate(), 0], boxShadow: wide() && sidebarOpen() ? "-3px 0 18px rgba(0,0,0,0.08)" : undefined,
-        ...(floating() ? paneGlass() : {}) }}>
+        ...(floating() ? { ...paneGlass(), marginLeft: sidebarOpen() ? 0 : sidebarInset } : {}) }}>
       <NavStack state={nav} testID="pages" style={{ flex: 1, minWidth: 0 }}>
         {(route, index) => (
           <NavPage
@@ -7180,7 +7195,10 @@ function Connected(props: { config: Config; openRef: string | null; onExpired: (
 
 function App() {
   if (hasWindow) {
-    currentWindow().set({ title: "Noop", titleBar: { style: "hidden", height: size.bar } });
+    // macOS: the traffic lights in line with the sidebar rows' icons (a row's 10 pt margin and 10 pt padding), shown or
+    // folded sidebar alike, so they also sit inside the chat card's corner when it is folded; centred on the header
+    // row (26 pt down).
+    currentWindow().set({ title: "Noop", titleBar: { style: "hidden", height: size.bar, ...(platform.os === "macos" ? { controlsOffset: { x: 20, y: 19 } } : {}) } });
     // macOS: the window's background is the system's sidebar material, the desktop blurred through it (`floatingPane`).
     if (platform.os === "macos") currentWindow().set({ backdrop: "sidebar" });
     keepMainWindow();
