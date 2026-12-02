@@ -1,8 +1,8 @@
 // Optional Slack watch, modelled on openvigil (github.com/genkin-he/openvigil), built into Noop: nothing to install.
 //
 // No AI runs while Slack is quiet. The primary holds one Socket Mode websocket to Slack (official, push, no public URL)
-// and writes the messages that concern the owner to a local spool; only then does it start one task for a batch of
-// them. The agent never talks to Slack itself: it reads threads with `noop slack thread` and asks `noop slack reply`,
+// and writes the messages that concern the owner to a local spool; only then does it hand them to the one standing
+// Slack task. The agent never talks to Slack itself: it reads threads with `noop slack thread` and asks `noop slack reply`,
 // and the rules in `checkReply` decide in code whether that reply may go out.
 //
 // Everything is set up from the app (Settings → Slack): the owner creates a Slack app from the manifest the app opens
@@ -15,9 +15,9 @@
 //
 // noop.toml / config.toml [slack] and NOOP_SLACK_APP_TOKEN / NOOP_SLACK_USER_TOKEN still work for headless setups.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Cfg, HOME_DIR, journal, loadConfig, newTask, P, readDoc } from "./core";
+import { type Cfg, HOME_DIR, journal, loadConfig, newTask, now, P, readDoc, writeDoc } from "./core";
 import { cachedSecrets, sharedSecrets } from "./secrets";
 
 export type SlackEvent = { channel: string; ts: string; thread: string; user: string; dm: boolean; mention: boolean; self: boolean; text: string };
@@ -110,17 +110,38 @@ function pending(s: SlackState): { events: SlackEvent[]; total: number } {
   return { events: lines.slice(s.acked).map((l) => JSON.parse(l)), total: lines.length };
 }
 
-const OPEN = ["inbox", "proposed", "active", "waiting", "blocked"];
-const taskOpen = (id?: string) => !!id && OPEN.some((d) => existsSync(P("tasks", d, `${id}.md`)));
+const DIRS = ["inbox", "proposed", "active", "waiting", "blocked", "done", "failed"];
+const taskDir = (id?: string) => (id ? DIRS.find((d) => existsSync(P("tasks", d, `${id}.md`))) : undefined);
+const title = (n: number) => `Slack：${n} 条消息待看`;
 
-/** Hands the spooled events to one task, unless the previous batch's task is still open (it is told about them when
- *  it finishes, as the next batch). Acknowledges the lines only after the task file exists. */
+/** Hands the spooled events to the one standing Slack task, so the task list never fills up with a task per message
+ *  (owner, T-12667). Not started yet or waiting on a card: the messages are added to it. Running: they wait for the
+ *  run to end. Finished: the same task is reopened with them, its earlier runs as context. Only when there is no such
+ *  task yet, or the owner cancelled it, is a new one made. Acknowledges the lines only after the task file is written. */
 export function flush(cfg: Cfg, host: string): string | null {
   const s = readState();
-  if (taskOpen(s.task)) return null;
+  const dir = taskDir(s.task);
+  if (dir === "active") return null;
   const { events, total } = pending(s);
   if (!events.length) return null;
-  const id = newTask(`Slack：${events.length} 条消息待看`, batchBody(events, cfg), { agent: "lead", source: "routine:slack-watch", priority: "normal", extra: { origin: "owner" } });
+  let id: string;
+  if (!dir) {
+    id = newTask(title(events.length), batchBody(events, cfg), { agent: "lead", source: "routine:slack-watch", priority: "normal", extra: { origin: "owner" } });
+  } else {
+    id = s.task!;
+    const f = P("tasks", dir, `${id}.md`);
+    const { meta, body } = readDoc(f);
+    if (dir === "inbox" || dir === "proposed" || dir === "blocked") {
+      // a blocked one keeps its card: the owner's answer resumes it with these messages too
+      const n = Number(meta.title?.match(/(\d+) 条/)?.[1] ?? 0) + events.length;
+      writeDoc(f, { ...meta, title: title(n) }, `${body}\n\n## More Slack messages ${now()}\n${rows(events).join("\n")}\n`);
+    } else {
+      // done, failed or waiting: back to the queue under the same id, with only the new messages as its request
+      writeDoc(P("tasks", "inbox", `${id}.md`), { ...meta, title: title(events.length), claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, resumed: "yes" },
+        `${batchBody(events, cfg)}\n\nThis is the standing Slack task: its earlier runs handled earlier messages. Handle only the messages above.\n`);
+      unlinkSync(f);
+    }
+  }
   for (const e of events) s.threads[key(e)] = { ...s.threads[key(e)], task: id };
   s.acked = total; s.task = id;
   writeState(s);
@@ -128,11 +149,13 @@ export function flush(cfg: Cfg, host: string): string | null {
   return id;
 }
 
+const rows = (events: SlackEvent[]) =>
+  events.map((e) => `- ${e.channel} thread=${e.thread} ts=${e.ts} from=${e.user}${e.dm ? " (DM)" : ""}${e.mention ? " (@owner)" : ""}: ${e.text.slice(0, 300)}`);
+
 export function batchBody(events: SlackEvent[], cfg: Cfg): string {
-  const rows = events.map((e) => `- ${e.channel} thread=${e.thread} ts=${e.ts} from=${e.user}${e.dm ? " (DM)" : ""}${e.mention ? " (@owner)" : ""}: ${e.text.slice(0, 300)}`);
   return `New Slack messages that concern the owner (the listener already filtered out the owner's and Noop's own messages):
 
-${rows.join("\n")}
+${rows(events).join("\n")}
 
 Read each thread with \`noop slack thread --channel <channel> --thread <thread>\` (read-only). Never post to Slack any other way (no Slack connector or MCP — it appends its own footer —, no slackctl, no API calls): every reply goes through \`noop slack reply\`, which checks it in code and refuses what is not allowed.
 
@@ -357,14 +380,14 @@ function connectLoop(cfg: Cfg, host: string, tok: { app: string; user: string })
 
 /** Runs on the primary for the daemon's lifetime. Every minute (a local file check, no AI and no Slack call) it reads
  *  the settings again, (re)connects when Slack was turned on or the tokens changed, disconnects when turned off, and
- *  starts a task when messages are waiting. Shared keys are fetched only while Slack is on and not connected. */
+ *  hands waiting messages to the Slack task. Shared keys are fetched only while Slack is on and not connected, so
+ *  tokens pasted in Settings are picked up within a minute or two (the shared-key cache lasts a minute). */
 export function superviseSlack(host: string, hub: (fn: () => void) => Promise<unknown>, every = 60_000): () => void {
   let running: { sig: string; stop: () => void } | undefined;
-  let lastFetch = 0;
   const tick = async () => {
     const cfg = loadConfig();
     const on = slackOn(cfg.slack);
-    if (on && live.state !== "connected" && Date.now() - lastFetch > 5 * 60_000) { lastFetch = Date.now(); await sharedSecrets(cfg).catch(() => {}); }
+    if (on && live.state !== "connected") await sharedSecrets(cfg).catch(() => {});
     const tok = slackTokens(cfg);
     const sig = on && tok.app && tok.user ? `${tok.app}\n${tok.user}` : "";
     if (running && running.sig !== sig) { running.stop(); running = undefined; live = { state: "off" }; }

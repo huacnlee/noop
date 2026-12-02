@@ -1,9 +1,9 @@
 // End-to-end Slack watch against a local fake Slack: the Web API (auth.test, apps.connections.open,
 // conversations.replies, chat.postMessage) through a stubbed fetch, and Socket Mode through a real local websocket.
-// Covers what the owner checks in a real workspace: the status turns connected, DMs and @mentions become one task,
+// Covers what the owner checks in a real workspace: the status turns connected, DMs and @mentions go to one standing task,
 // a fact reply goes out once per thread, and nothing is posted where the owner already answered.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { P } from "../src/core";
 import { readState, replyCmd, slackStatus, superviseSlack } from "../src/slack";
 
@@ -98,7 +98,8 @@ test("Slack end to end: connected, DM and @ become one task, one fact reply per 
   await replyCmd({ slack: { channels: ["C1"], daily_limit: 5 } }, { channel: "D9", thread: dm, kind: "fact", evidence: "https://github.com/o/r/pull/12", text: "PR #12 was merged this morning." }, "test-host");
   expect(posted).toHaveLength(1);
   expect(posted[0]!.text).toContain("PR #12 was merged this morning.");
-  expect(posted[0]!.text).toContain("sent by Noop");
+  expect(posted[0]!.text).toContain("huacnlee.github.io/noop|Noop>");
+  expect(posted[0]!.text).toContain("acting for <@U1>");
   await expect(replyCmd({ slack: { channels: ["C1"], daily_limit: 5 } }, { channel: "D9", thread: dm, kind: "fact", evidence: "#12", text: "Also: CI is green." }, "test-host")).rejects.toThrow("one reply per thread");
   // Noop's own post, echoed back as the owner's message, is not taken for the owner speaking, nor spooled again
   await Bun.sleep(300);
@@ -119,4 +120,24 @@ test("the owner answering after the watch saw the thread is caught right before 
   threads[`C1:${at}`]!.push({ ts: `${++n}.0`, user: OWNER, text: "yes" }); // only visible to conversations.replies
   await expect(replyCmd({ slack: { channels: ["C1"], daily_limit: 5 } }, { channel: "C1", thread: at, kind: "fact", evidence: "#13", text: "CI on #13 is green." }, "test-host")).rejects.toThrow("owner already replied");
   expect(posted).toHaveLength(1);
+});
+
+test("later messages go to the same Slack task instead of a new one each time", async () => {
+  const id = readState().task!;
+  // still queued: the new message is added to it
+  push({ channel: "D9", channel_type: "im", user: PEER, text: "Can you look at #14?" });
+  await until(() => readFileSync(batchTask(), "utf8").includes("look at #14"));
+  expect(readState().task).toBe(id);
+  expect(readFileSync(batchTask(), "utf8")).toContain("Is PR #12 merged?");
+  // finished: the same task is reopened with only the new message
+  const done = P("tasks", "done", `${id}.md`);
+  mkdirSync(P("tasks", "done"), { recursive: true });
+  renameSync(batchTask(), done);
+  push({ channel: "D9", channel_type: "im", user: PEER, text: "And #15?" });
+  await until(() => !!batchTask() && readFileSync(batchTask(), "utf8").includes("And #15?"));
+  expect(readState().task).toBe(id);
+  expect(existsSync(done)).toBe(false);
+  const body = readFileSync(batchTask(), "utf8");
+  expect(body).not.toContain("look at #14");
+  expect(body).toContain("title: Slack：1 条消息待看");
 });

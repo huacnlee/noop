@@ -14,7 +14,7 @@ const STATE = join(HOME, "state.json");
 
 export type Account = { cli: string; name: string; dir: string; default?: boolean; auth?: "oauth" | "api";
   /** A named account from Settings → Keys: the <NAME> of its CLAUDE_ACCOUNT_<NAME>_* keys. */ shared?: string };
-type AState = { cooldown_until?: string; needs_login?: boolean; last_error?: string; login_id?: string; token?: string; cred?: number; told?: string; login_fails?: number; login_tried?: number };
+type AState = { cooldown_until?: string; needs_login?: boolean; last_error?: string; login_id?: string; token?: string; cred?: number; told?: string; login_fails?: number; login_tried?: number; key?: string };
 type State = { accounts: Record<string, AState>; seq: number; alerted?: Record<string, string>; modes?: Record<string, AuthMode> };
 
 const load = (): State => (existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : { accounts: {}, seq: 0 });
@@ -191,9 +191,25 @@ export function parseKeychainMdat(out: string): number {
   return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : 0;
 }
 
+/** Which Settings → Keys credential an account runs with (a fingerprint, never the secret); "" for a machine's own login.
+ *  When it changes (the owner added or replaced a shared token or key), an old login flag or limit no longer applies. */
+export function sharedKeyId(a: Account, shared: Record<string, string> = cachedSecrets()): string {
+  if (a.cli !== "claude") return "";
+  const v = a.shared ? shared[`CLAUDE_ACCOUNT_${a.shared}_${a.auth === "api" ? "API_KEY" : "TOKEN"}`]
+    : a.auth === "api" ? shared.ANTHROPIC_API_KEY : shared.CLAUDE_CODE_OAUTH_TOKEN;
+  return v ? Bun.hash(v).toString(36) : "";
+}
+
 export function usable(a: Account): boolean {
   const all = load();
   const s = all.accounts[key(a)] ?? {};
+  if ((s.needs_login || s.cooldown_until) && (s.key ?? "") !== sharedKeyId(a)) {
+    // A subscription parked for login before the owner shared a setup-token in Settings → Keys stayed parked for good:
+    // the shared token never touches .credentials.json, and setup-token cannot replace it. Try the new credential now.
+    all.accounts[key(a)] = { ...s, needs_login: false, cooldown_until: undefined, cred: undefined, told: undefined, login_fails: undefined, key: undefined };
+    save(all);
+    return true;
+  }
   if (s.cooldown_until && !s.needs_login && s.last_error && /API Error: 50[234]\b/.test(s.last_error) && classify(s.last_error) === null) {
     // Older versions treated the gateway's vague retry hint as exhausted credits.
     all.accounts[key(a)] = { ...s, cooldown_until: undefined, told: undefined };
@@ -329,7 +345,10 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
   const host = hostName(cfg);
   st.last_error = output.slice(-300);
   st.cred = credStamp(a);
+  st.key = sharedKeyId(a);
   const gateway = kind === "auth" && usesGateway(a);
+  // A shared setup-token outranks anything a login on this machine saves: only replacing it in Settings → Keys helps.
+  const sharedToken = kind === "auth" && !gateway && !!st.key;
   if (kind === "quota") {
     st.cooldown_until = quotaCooldownUntil(st.cooldown_until, output);
     journal(host, `${key(a)} hit usage limit → cooldown until ${hm(st.cooldown_until)}`);
@@ -358,12 +377,21 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
       void notify([L(`${a.cli === "claude" ? "Claude" : "Codex"} (${host}) authenticates through an API gateway and the gateway rejected the token. Tasks go to ${other} for now. No login link will be sent: replace the token in ${where}.`,
         `${a.cli === "claude" ? "Claude" : "Codex"}（${host}）使用 API 网关鉴权，网关拒绝了令牌，任务暂时交给 ${other}。这里不适用 OAuth 登录，不会再发登录链接；请更换 ${where} 里的令牌。`)].join("\n"), cfg, { kind: "notice" });
     }
+  } else if (sharedToken) {
+    st.needs_login = true;
+    const day = new Date().toISOString().slice(0, 10);
+    if (st.told !== `shared:${day}`) {
+      st.told = `shared:${day}`;
+      journal(host, `🔑 ${key(a)} shared token rejected → parked until it is replaced in Settings → Keys`);
+      void notify(L(`Claude (${host}) was refused with the subscription token shared in Settings → Keys. Tasks go to the other accounts for now. Replace the token in Settings → Keys (claude setup-token); every machine picks it up at once.`,
+        `Claude（${host}）用「设置 → 密钥」里共享的订阅令牌被拒绝，任务暂时交给其他账户。请在「设置 → 密钥」换一个令牌（用 claude setup-token 生成），各机器会立刻改用新令牌。`), cfg, { kind: "notice" });
+    }
   } else {
     st.needs_login = true;
     journal(host, `🔑 ${key(a)} needs login`);
   }
   save(s);
-  if (kind === "auth" && !gateway) await startLogin(a, cfg);
+  if (kind === "auth" && !gateway && !sharedToken) await startLogin(a, cfg);
   await alertIfAllExhausted(cfg);
 }
 
@@ -507,6 +535,8 @@ export async function retryLogins(cfg: Cfg) {
   for (const cli of ["claude", "codex"]) for (const a of accounts(cfg, cli)) {
     const st = s.accounts[key(a)];
     if (!st?.needs_login || pending.size || !Bun.which(cli)) continue;
+    if (sharedKeyId(a)) continue; // a shared token is replaced in Settings → Keys, a login here cannot
+
     if (usesGateway(a)) {
       // A gateway account signs in with its gateway token; setup-token can never finish. Clear a stale flag
       // (left by an older build) and let the next task try instead of sending another dead link.
