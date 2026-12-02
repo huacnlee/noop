@@ -2,23 +2,53 @@
 import type { JSX, ViewStyle } from "nsh";
 import { Text, View } from "nsh";
 import { Radio, RadioGroup } from "nsh/base";
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
 import { alpha, colors } from "./theme";
 import { corner, duration, fill, font, touch } from "./tokens";
 
 /** The settings card's edge and dividers: lighter than `colors.line`, which read too heavy on a large card. */
 export const cardEdge = () => alpha(colors.text, 0.08);
 
-/** A titled group of settings items on one card. */
+/**
+ * A titled group of settings items on one card, as the system's Settings: a bold title above, the rows on one filled
+ * surface with no edge, and the `hint` as a footnote under it.
+ */
 export function SettingsGroup(props: { title: string; hint?: string; children: JSX.Element }) {
   return (
-    <View style={{ gap: 10 }}>
-      <View style={{ gap: 4, paddingHorizontal: 4 }}>
-        <Text style={{ fontSize: 13.5, fontWeight: "600", color: colors.text }}>{props.title}</Text>
-        {props.hint ? <Text style={{ fontSize: 12.5, lineHeight: 18, color: colors.muted }}>{props.hint}</Text> : null}
-      </View>
-      {/* One quiet surface, as the composer's: a hairline edge and the softest shadow, no heavy border. */}
-      <View style={{ borderRadius: corner.field + 2, borderCurve: "continuous", borderWidth: 0.5, borderColor: alpha(colors.text, 0.12), backgroundColor: colors.surface, boxShadow: "0 1px 3px rgba(0,0,0,0.04)", overflow: "hidden" }}>{props.children}</View>
+    <View style={{ gap: 8 }}>
+      <Text style={{ paddingHorizontal: 4, fontSize: 14.5, fontWeight: "600", color: colors.text }}>{props.title}</Text>
+      <View style={{ borderRadius: corner.field + 4, borderCurve: "continuous", backgroundColor: cardFill(), overflow: "hidden" }}>{props.children}</View>
+      {props.hint ? <Text style={{ paddingHorizontal: 4, fontSize: 12.5, lineHeight: 18, color: colors.muted }}>{props.hint}</Text> : null}
+    </View>
+  );
+}
+
+/** The filled surface of a settings card: a shade off the page, in light and dark. */
+export const cardFill = () => alpha(colors.text, 0.04);
+
+/** The colors of the settings sections' icon tiles (the system's Settings palette). */
+export const tileColors = {
+  red: "#ff453a",
+  orange: "#ff9f0a",
+  yellow: "#e5a50a",
+  green: "#30d158",
+  teal: "#30b0c7",
+  blue: "#0a84ff",
+  indigo: "#5e5ce6",
+  purple: "#bf5af2",
+  pink: "#ff375f",
+  brown: "#ac8e68",
+  gray: "#8e8e93",
+  clay: "#d97757",
+} as const;
+export type TileColor = keyof typeof tileColors;
+
+/** A section's icon: a white glyph on a rounded colored square, as in the system's Settings. */
+export function SettingsTile(props: { icon: IconName; color: TileColor; size?: number }) {
+  const s = () => props.size ?? 22;
+  return (
+    <View style={{ width: s(), height: s(), borderRadius: s() * 0.27, borderCurve: "continuous", backgroundColor: tileColors[props.color], alignItems: "center", justifyContent: "center" }}>
+      <Icon name={props.icon} size={Math.round(s() * 0.62)} tint="#ffffff" weight={2.2} />
     </View>
   );
 }

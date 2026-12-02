@@ -172,6 +172,25 @@ describe("login", () => {
     expect(log.logouts).toBe(1);
     expect(app.storage()["hub.token"]).toBe(undefined);
   });
+  test("the settings sidebar searches sections by name and by what is on them", async () => {
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } } });
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.waitFor("id:settings-tab-members");
+    expect(app.shows("id:settings-conn")).toBe(true);
+    await app.type("id:settings-search", "language");
+    await app.waitUntil(() => !app.shows("id:settings-tab-members"));
+    expect(app.shows("id:settings-tab-account")).toBe(true);
+    await app.clear("id:settings-search");
+    await app.type("id:settings-search", "routines");
+    await app.waitFor("id:settings-tab-routines");
+    expect(app.shows("id:settings-tab-account")).toBe(false);
+    await app.press("id:settings-tab-routines");
+    expect(app.accessibility("id:settings-tab-routines")?.selected).toBe(true);
+    await app.clear("id:settings-search");
+    await app.type("id:settings-search", "nothing-like-this");
+    await app.waitFor("id:settings-search-empty");
+  });
   test("the iOS account menu is the system sheet, and its settings row closes it", async () => {
     const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 390, height: 844, platform: "ios" });
     await app.press("label:Menu");
@@ -1235,6 +1254,13 @@ describe("images", () => {
     expect(posts[0]).toMatchObject({ text: "看这个报错", attachments: ["/media/shot-1.png"] });
   });
 
+  test("several images in a message stay on one line in a pageable row", async () => {
+    const shots = { id: "m6", ts: ts(8), from: "lead@mac", kind: "notice", text: "六张截图", attachments: ["a", "b", "c", "d", "e", "f"].map((n) => `/media/1762650000000-${n}.png`) };
+    const app = await open("./App.tsx", { ...desk, network: { ...hub([], [shots]), [`GET ${URL}/media/*`]: { body: PNG, headers: { "content-type": "image/png" } } } });
+    await app.waitFor("id:media-row", { timeout: 10000 });
+    expect(app.count("id:media-row")).toBe(1); // one carousel, not wrapped rows
+  });
+
   test("a composer thumbnail opens the full-size viewer, pages through the attached images, and still removes", async () => {
     const app = await open("./App.tsx", { ...desk, network: withUploads([], []) });
     await app.waitFor("id:composer");
@@ -2019,7 +2045,9 @@ describe("phones", () => {
       await app.waitFor("id:composer");
       await app.press("id:settings-top");
       await app.waitFor("id:phone-settings");
-      for (const t of ["Notifications", "Members", "Routines", "Parallelism", "Commands", "MCP", "Claude", "Storage", "Version", "Rules & memory", "Account"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
+      for (const t of ["Notifications", "Members", "Routines", "Parallelism", "Commands", "MCP", "Claude", "Storage", "Version", "Rules & memory"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
+      // The connection opens the index as a card: the server and its status.
+      expect(app.shows("id:phone-settings >> id:settings-section-account >> text:hub.test:8787")).toBe(true);
       // The index lists sections only; their rows live on the pages they push.
       expect(app.shows("id:phone-settings >> text:Sign out")).toBe(false);
       expect(app.shows("id:member-reporter")).toBe(false);

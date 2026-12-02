@@ -122,6 +122,8 @@ import {
   cardEdge,
   SettingsItem,
   SettingsChoices,
+  SettingsTile,
+  type TileColor,
   NumberField,
   CodeField,
   PageHeader,
@@ -862,6 +864,38 @@ function FileAttachment(props: { src: string; name: string }) {
 }
 
 /**
+ * A message's attachments on one line: a single one as is; several in NSH's `Carousel`, a row that scrolls (touchpad,
+ * swipe) and pages with the side arrows on hover instead of wrapping onto more lines and stretching the timeline.
+ */
+function MediaRow(props: { hub: Hub; paths: string[]; gap: number }) {
+  if (props.paths.length <= 1) return <Each of={props.paths}>{(a) => <Media hub={props.hub} path={a()} siblings={props.paths} />}</Each>;
+  const over = signal(false);
+  const side = (left: boolean): ViewStyle => ({
+    position: "absolute", top: "50%", marginTop: -14, [left ? "left" : "right"]: 6, width: 28, height: 28, borderRadius: 14,
+    alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.5), cursor: "pointer",
+  });
+  // as wide as its tiles (144 each), never wider than the column; past that the row scrolls
+  const natural = props.paths.length * 144 + (props.paths.length - 1) * props.gap;
+  return (
+    <Carousel testID="media-row" accessibilityLabel={L("Attachments", "附件")} onMouseEnter={() => over.set(true)} onMouseLeave={() => over.set(false)} style={{ width: natural, maxWidth: "100%", minWidth: 0 }}>
+      <CarouselContent style={{ gap: props.gap, alignItems: "flex-start" }}>
+        <Each of={props.paths}>
+          {(a, i) => (
+            <CarouselItem accessibilityLabel={`${i() + 1} / ${props.paths.length}`}>
+              <Media hub={props.hub} path={a()} siblings={props.paths} />
+            </CarouselItem>
+          )}
+        </Each>
+      </CarouselContent>
+      <If when={over()}>
+        <CarouselPrevious testID="media-row-prev" accessibilityLabel={L("Previous", "上一个")} style={side(true)}><Icon name="back" size={14} tint="#ffffff" /></CarouselPrevious>
+        <CarouselNext testID="media-row-next" accessibilityLabel={L("Next", "下一个")} style={side(false)}><Icon name="chevron" size={14} tint="#ffffff" /></CarouselNext>
+      </If>
+    </Carousel>
+  );
+}
+
+/**
  * Images full size, paged in a loop (NSH's `Carousel`): swipe, the arrow keys or the side buttons move on, past the
  * last back to the first; a press on the image closes it. A message's attachments and the composer's own thumbnails
  * both open it, so it takes ready URLs rather than hub paths.
@@ -1508,8 +1542,8 @@ function OwnerBubble(props: { hub: Hub; event: HubEvent; out?: Outgoing; onRetry
           </Popover>
         </If>
         <If when={e.attachments?.length}>
-          <View testID="owner-images" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "flex-end", gap: 6, opacity: props.out ? 0.65 : 1 }}>
-            <Each of={e.attachments ?? []}>{(a) => <Media hub={props.hub} path={a()} siblings={e.attachments} />}</Each>
+          <View testID="owner-images" style={{ flexDirection: "row", justifyContent: "flex-end", alignSelf: "stretch", opacity: props.out ? 0.65 : 1 }}>
+            <MediaRow hub={props.hub} paths={e.attachments ?? []} gap={6} />
           </View>
         </If>
         <If when={e.text.trim() || e.ref}>
@@ -1573,8 +1607,8 @@ function Message(props: {
     <View selectable style={{ gap: 10 }}>
       <Rich text={ask ? e.text.replace(/\n*^(?:建议：|Recommended: ).*$/m, "").trimEnd() : e.text} muted={e.kind === "system" && isHub(e.from)} context={about()} />
       <If when={e.attachments?.length}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 10 }}>
-          <Each of={e.attachments ?? []}>{(a) => <Media hub={props.hub} path={a()} siblings={e.attachments} />}</Each>
+        <View style={{ flexDirection: "row" }}>
+          <MediaRow hub={props.hub} paths={e.attachments ?? []} gap={10} />
         </View>
       </If>
     </View>
@@ -3521,6 +3555,43 @@ const SETTINGS_TABS = () => [
 ] as const;
 type SettingsTab = ReturnType<typeof SETTINGS_TABS>[number][0];
 
+/** Each section's icon tile color, as the system's Settings colors its sections. */
+const TAB_TILE: Record<SettingsTab | "general", TileColor> = {
+  notify: "red", members: "purple", routines: "orange", parallel: "teal", commands: "gray", mcp: "indigo",
+  claude: "clay", storage: "pink", version: "green", rules: "brown", account: "blue", general: "blue",
+};
+
+/** The sidebar's groups of sections (the account sits above them, as the connection card). */
+const SETTINGS_GROUPS: SettingsTab[][] = [["notify"], ["members", "routines", "parallel"], ["commands", "mcp", "claude"], ["storage", "version", "rules"]];
+
+/** Words that find a section in the settings search besides its name (what is on its page), in both languages. */
+const TAB_WORDS: Record<SettingsTab, string> = {
+  notify: "push quiet hours alerts 推送 免打扰 提醒",
+  members: "agents model autonomy roles cli 角色 模型 自主",
+  routines: "schedule cron timer 定时 计划",
+  parallel: "machines priority concurrency hosts 机器 优先级 并发",
+  commands: "slash prompts 指令 斜杠",
+  mcp: "servers tools keys secrets oauth 服务 工具 密钥",
+  claude: "token api key subscription account 令牌 订阅 账号",
+  storage: "images media retention 图片 保留 媒体",
+  version: "update upgrade machines code 更新 升级 代码",
+  rules: "memory preferences decisions 记忆 偏好 决策",
+  account: "sign out logout server connection language ip allow 退出 登录 服务器 连接 语言 白名单",
+};
+
+/** The settings sections whose name or contents match the sidebar's search. */
+const matchTabs = (q: string): Set<SettingsTab> => {
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return new Set(SETTINGS_TABS().filter(([k, label]) => {
+    const hay = `${label} ${k} ${TAB_WORDS[k]}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  }).map((t) => t[0]));
+};
+
+/** What the connection to the server is doing, for the settings' account card. */
+const connLabel = (c: string) => c === "live" ? L("Connected", "已连接") : c === "unauthorized" ? L("Signed out", "登录已过期") : c === "blocked" ? L("Blocked", "已拦截") : L("Reconnecting…", "重连中…");
+const connStatus = (c: string): IndicatorStatus => c === "live" ? "online" : c === "unauthorized" || c === "blocked" ? "error" : "waiting";
+
 /** The wide (desktop, tablet, wide browser) settings page. */
 function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: boolean; onRules: () => void; onConnection: () => void; onDisconnect: () => void; onMachine: (host: string) => void }) {
   const { view, error, save } = props.settings;
@@ -3531,25 +3602,69 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
 
   const tab = props.settings.tab;
   const on = (k: SettingsTab) => tab() === k;
+  const query = signal("");
+  const found = () => query().trim() ? matchTabs(query()) : new Set(SETTINGS_TABS().map((t) => t[0]));
   return (
     <View style={{ flex: 1, flexDirection: "row" }}>
-      <View testID="settings-nav" role="tablist" style={{ width: 200, gap: 1, paddingHorizontal: 10, paddingVertical: 16, borderRightWidth: 0.5, borderRightColor: surfaceEdge() }}>
-        <Each of={[...SETTINGS_TABS()]}>
-          {(x) => (
-            <View
-              role="tab"
-              testID={`settings-tab-${x()[0]}`}
-              accessibilityLabel={x()[1]}
-              accessibilityState={{ selected: on(x()[0]) }}
-              onPress={() => tab.set(x()[0])}
-              hoverStyle={on(x()[0]) ? undefined : hovered()}
-              style={{ flexDirection: "row", alignItems: "center", gap: 9, height: 32, paddingHorizontal: 10, borderRadius: corner.item, borderCurve: "continuous", backgroundColor: on(x()[0]) ? alpha(colors.text, fill.selected) : undefined }}
-            >
-              <Icon name={x()[2]} size={15} tint={on(x()[0]) ? colors.text : colors.muted} />
-              <Text style={{ fontSize: 13.5, fontWeight: on(x()[0]) ? "500" : "400", color: on(x()[0]) ? colors.text : colors.muted }}>{x()[1]}</Text>
-            </View>
-          )}
-        </Each>
+      <View testID="settings-nav" role="tablist" style={{ width: 232, gap: 10, paddingHorizontal: 10, paddingTop: 14, paddingBottom: 16, borderRightWidth: 0.5, borderRightColor: surfaceEdge() }}>
+        <SearchField
+          testID="settings-search"
+          value={query()}
+          onChange={query.set}
+          onSubmit={() => { const first = SETTINGS_TABS().find((t) => found().has(t[0])); if (first) tab.set(first[0]); }}
+          onClear={() => query.set("")}
+          placeholder={L("Search settings", "搜索设置")}
+          clearLabel={L("Clear search", "清除搜索")}
+        />
+        <Scroll style={{ flex: 1 }}>
+          <View style={{ gap: 14 }}>
+            <If when={found().has("account")}>
+              <View
+                role="tab"
+                testID="settings-tab-account"
+                accessibilityLabel={`${SETTINGS_TABS().find((t) => t[0] === "account")![1]}，${connLabel(props.hub.conn())}`}
+                accessibilityState={{ selected: on("account") }}
+                onPress={() => tab.set("account")}
+                hoverStyle={on("account") ? undefined : hovered()}
+                style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, paddingVertical: 8, borderRadius: corner.item + 2, borderCurve: "continuous", backgroundColor: on("account") ? alpha(colors.text, fill.selected) : undefined }}
+              >
+                <Mark size={34} />
+                <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                  <Text style={{ fontSize: 14, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.hub.cfg.url.replace(/^https?:\/\//, "")}</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                    <Indicator status={connStatus(props.hub.conn())} />
+                    <Text testID="settings-conn" style={{ fontSize: 12, color: colors.muted, numberOfLines: 1 }}>{connLabel(props.hub.conn())}</Text>
+                  </View>
+                </View>
+              </View>
+            </If>
+            <Each of={SETTINGS_GROUPS.map((g) => g.filter((k) => found().has(k))).filter((g) => g.length > 0)}>
+              {(group) => (
+                <View style={{ gap: 1 }}>
+                  <Each of={group()}>
+                    {(k) => (
+                      <View
+                        role="tab"
+                        testID={`settings-tab-${k()}`}
+                        accessibilityLabel={SETTINGS_TABS().find((t) => t[0] === k())![1]}
+                        accessibilityState={{ selected: on(k()) }}
+                        onPress={() => tab.set(k())}
+                        hoverStyle={on(k()) ? undefined : hovered()}
+                        style={{ flexDirection: "row", alignItems: "center", gap: 10, height: 34, paddingHorizontal: 8, borderRadius: corner.item + 2, borderCurve: "continuous", backgroundColor: on(k()) ? alpha(colors.text, fill.selected) : undefined }}
+                      >
+                        <SettingsTile icon={SETTINGS_TABS().find((t) => t[0] === k())![2]} color={TAB_TILE[k()]} />
+                        <Text style={{ fontSize: 13.5, fontWeight: on(k()) ? "600" : "400", color: colors.text, numberOfLines: 1 }}>{SETTINGS_TABS().find((t) => t[0] === k())![1]}</Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              )}
+            </Each>
+            <If when={found().size === 0}>
+              <Text testID="settings-search-empty" style={{ paddingHorizontal: 8, fontSize: 13, color: colors.faint }}>{L("No settings match", "没有匹配的设置")}</Text>
+            </If>
+          </View>
+        </Scroll>
       </View>
     <Scroll style={{ flex: 1 }}>
       <View style={{ width: "100%", maxWidth: 720, alignSelf: "center", gap: 28, paddingHorizontal: props.wide ? 36 : 16, paddingTop: props.wide ? 28 : 18, paddingBottom: 48 }}>
@@ -4663,8 +4778,8 @@ function PhoneSettings(props: { hub: Hub; push: Push; settings: Settings; onOpen
   const row = (s: PhoneSection, first: boolean, value?: () => string | undefined) => (
     <SetRow
       first={first}
-      leading={<Icon name={phoneSectionIcon(s)} size={18} tint={colors.muted} />}
-      inset={46}
+      leading={<SettingsTile icon={phoneSectionIcon(s)} color={TAB_TILE[s]} size={29} />}
+      inset={57}
       label={phoneSectionTitle(s)}
       value={value?.()}
       chevron
@@ -4675,6 +4790,27 @@ function PhoneSettings(props: { hub: Hub; push: Push; settings: Settings; onOpen
   const on = () => (eff()?.routines ?? []).filter((r) => r.enabled).length;
   return (
     <Grouped testID="phone-settings" settings={props.settings}>
+      <Section>
+        {/* The connection, as the system's Settings opens with the account: the server, how it is connected. */}
+        <View
+          role="button"
+          testID="settings-section-account"
+          accessibilityLabel={`${phoneSectionTitle("account")}，${props.hub.cfg.url.replace(/^https?:\/\//, "")}，${connLabel(props.hub.conn())}`}
+          onPress={() => props.onOpen({ name: "settings", section: "account" })}
+          class="active:bg-raised"
+          style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingLeft: 16, paddingRight: 14, paddingVertical: 12 }}
+        >
+          <Mark size={52} />
+          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+            <Text style={{ fontSize: 19, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.hub.cfg.url.replace(/^https?:\/\//, "")}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Indicator status={connStatus(props.hub.conn())} />
+              <Text testID="settings-conn" style={{ fontSize: 14, color: colors.muted, numberOfLines: 1 }}>{connLabel(props.hub.conn())}{L(" · Account & connection", " · 账号与连接")}</Text>
+            </View>
+          </View>
+          <Icon name="chevron" size={16} tint={colors.faint} />
+        </View>
+      </Section>
       <Section>
         {row("notify", true, notify.short)}
         {row("general", false, () => LANGS.find((l) => l.id === lang())?.label)}
@@ -4693,9 +4829,6 @@ function PhoneSettings(props: { hub: Hub; push: Push; settings: Settings; onOpen
         {row("storage", true, () => view() ? L(`${mediaDaysOf(view())} days`, `${mediaDaysOf(view())} 天`) : undefined)}
         {row("version", false)}
         {row("rules", false)}
-      </Section>
-      <Section>
-        {row("account", true, () => props.hub.cfg.url.replace(/^https?:\/\//, ""))}
       </Section>
     </Grouped>
   );
