@@ -35,3 +35,23 @@ export function recentDocs(events: { ts: string; attachments?: string[] }[], now
   }
   return out;
 }
+
+/**
+ * A report's title for lists: its first level-1 heading as plain text ("# **Q4** [plan](x)" → "Q4 plan"), or null
+ * when it has none and the file name has to do.
+ */
+export function docTitle(text: string): string | null {
+  let fence = false;
+  for (const line of text.split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    if (fence) continue;
+    const m = /^ {0,3}#\s+(.+?)(?:\s+#+)?\s*$/.exec(line);
+    if (!m) continue;
+    const plain = m[1]
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/(\*\*|__|\*|_|~~|`)(\S(?:.*?\S)?)\1/g, "$2")
+      .trim();
+    if (plain) return plain;
+  }
+  return null;
+}

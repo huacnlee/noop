@@ -1176,6 +1176,9 @@ describe("images", () => {
     await app.waitUntil(() => app.shows("text:Beta body"));
     expect(app.count("id:doc-list-item")).toBe(2);
     expect(app.shows("text:stale.md")).toBe(false);
+    // the list names each report by its title, not its file name
+    await app.waitFor("label:Alpha body");
+    expect(app.shows("text:alpha.md")).toBe(false);
     await app.press("id:doc-list-item >> nth=1");
     await app.waitUntil(() => app.shows("text:Alpha body"));
     await app.keyboard.press("Shift+Escape");

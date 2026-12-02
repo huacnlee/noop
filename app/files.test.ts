@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { recentDocs } from "./files";
+import { docTitle, recentDocs } from "./files";
 
 test("recentDocs lists the last 7 days of reports, newest first, once each", () => {
   const now = Date.parse("2026-12-02T00:00:00Z");
@@ -11,4 +11,11 @@ test("recentDocs lists the last 7 days of reports, newest first, once each", () 
   ], now);
   expect(docs.map((d) => d.name)).toEqual(["a.md", "b.md"]);
   expect(docs[0].ts).toBe("2026-12-01T00:00:00Z");
+});
+
+test("docTitle reads a report's first level-1 heading as plain text", () => {
+  expect(docTitle("intro\n\n# GPUI Kit **pending** list (`T-12673`)\n\n## Later\n# Second")).toBe("GPUI Kit pending list (T-12673)");
+  expect(docTitle("# [Plan](https://x.test) for Q4 #")).toBe("Plan for Q4");
+  expect(docTitle("```\n# not a title\n```\n## Sub only")).toBe(null);
+  expect(docTitle("#hashtag\nplain")).toBe(null);
 });

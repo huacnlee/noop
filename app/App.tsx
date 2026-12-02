@@ -65,7 +65,7 @@ const SegmentedControl = (nshMobile as { SegmentedControl?: (props: SegmentedCon
 import { createSettingsToast, SettingsToast } from "./settings-toast";
 import { agentDisplayName, avatarOf } from "./avatars";
 import { badgeCount } from "./badge";
-import { attachmentName, isDoc, isImage, recentDocs } from "./files";
+import { attachmentName, docTitle, isDoc, isImage, recentDocs } from "./files";
 import { parseHubMarkdown } from "./markdown";
 import { messageTags, taskTagId } from "./message-tags";
 import { type Channel, channelDigest, sortChannels } from "./channels";
@@ -952,18 +952,42 @@ const DOC_CACHE_MAX = 16;
 const docCache = new Map<string, Signal<DocBody>>();
 function clearDocCache() {
   docCache.clear();
+  docTitles.clear();
   reading.set(null);
 }
 function loadDoc(src: string, body: Signal<DocBody>) {
   body.set({ text: null, error: "" });
   void hubFetch(src)
     .then(async (r) => {
-      if (r.ok) return body.set({ text: stripFrontMatter(await r.text()), error: "" });
-      body.set({ text: null, error: r.status === 404 ? L("This file has expired.", "这个文件已过期。") : L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`) });
+      if (!r.ok) return body.set({ text: null, error: r.status === 404 ? L("This file has expired.", "这个文件已过期。") : L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`) });
+      const text = stripFrontMatter(await r.text());
+      noteTitle(src, text);
+      body.set({ text, error: "" });
     })
     .catch(() => {
       body.set({ text: null, error: L("Can’t reach the server", "连不上服务器") });
     });
+}
+/** Report titles (first `# ` heading) for the reader's list, kept for the session: a string each, so never evicted. */
+const docTitles = new Map<string, Signal<string | null>>();
+function noteTitle(src: string, text: string) {
+  const t = docTitle(text);
+  const hit = docTitles.get(src);
+  if (hit) hit.set(t);
+  else docTitles.set(src, signal(t));
+}
+/** A report's title, fetched once when it is first listed; null until known or when it has no heading. */
+function titleOf(src: string): string | null {
+  let hit = docTitles.get(src);
+  if (!hit) {
+    hit = signal<string | null>(null);
+    docTitles.set(src, hit);
+    const cached = docCache.get(src);
+    const text = cached && untracked(cached).text;
+    if (text != null) hit.set(docTitle(text));
+    else void hubFetch(src).then(async (r) => { if (r.ok) noteTitle(src, stripFrontMatter(await r.text())); }).catch(() => {});
+  }
+  return hit();
 }
 function docBody(src: string) {
   const hit = docCache.get(src);
@@ -1090,7 +1114,7 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
               <MenuPanel>
                 {others().map((r) => { const d = () => r; return (
                     <MenuRow testID="doc-switch-item" icon={d().src === props.doc.src ? "check" : "document"} onSelect={() => props.onPick?.(d())}>
-                      <Text style={{ flex: 1, minWidth: 0, numberOfLines: 1, fontSize: 13.5, color: colors.text, fontWeight: d().src === props.doc.src ? "600" : "400" }}>{d().name}</Text>
+                      <Text style={{ flex: 1, minWidth: 0, numberOfLines: 1, fontSize: 13.5, color: colors.text, fontWeight: d().src === props.doc.src ? "600" : "400" }}>{titleOf(d().src) ?? d().name}</Text>
                       <Text style={{ fontSize: 12, color: colors.faint, fontVariant: ["tabular-nums"] }}>{docDay(d().ts)}</Text>
                     </MenuRow>
                 ); })}
@@ -1118,10 +1142,10 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
         <Scroll testID="doc-list" style={{ width: 220, flexShrink: 0, borderRightWidth: 0.5, borderColor: surfaceEdge() }}>
           <View style={{ padding: 6, gap: 1 }}>
             {others().map((r) => { const d = () => r; const on = () => d().src === props.doc.src; return (
-              <View role="button" testID="doc-list-item" accessibilityLabel={d().name} onPress={() => { if (!on()) props.onPick?.(d()); }}
+              <View role="button" testID="doc-list-item" accessibilityLabel={titleOf(d().src) ?? d().name} onPress={() => { if (!on()) props.onPick?.(d()); }}
                 hoverStyle={{ backgroundColor: alpha(colors.text, 0.05) }}
                 style={{ gap: 2, paddingHorizontal: 8, paddingVertical: 6, borderRadius: radius.control, cursor: "default", backgroundColor: on() ? alpha(colors.text, 0.08) : "transparent" }}>
-                <Text style={{ fontSize: 13, color: colors.text, fontWeight: on() ? "600" : "400", numberOfLines: 1 }}>{d().name}</Text>
+                <Text style={{ fontSize: 13, color: colors.text, fontWeight: on() ? "600" : "400", numberOfLines: 2 }}>{titleOf(d().src) ?? d().name}</Text>
                 <Text style={{ fontSize: 11.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{docDay(d().ts)}</Text>
               </View>
             ); })}
