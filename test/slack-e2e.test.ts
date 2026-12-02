@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { P } from "../src/core";
-import { readState, replyCmd, slackStatus, superviseSlack } from "../src/slack";
+import { MARK, readState, replyCmd, slackStatus, superviseSlack } from "../src/slack";
 
 const OWNER = "U1", PEER = "U2";
 const threads: Record<string, { ts: string; user: string; text: string }[]> = {};
@@ -98,7 +98,7 @@ test("Slack end to end: connected, DM and @ become one task, one fact reply per 
   await replyCmd({ slack: { channels: ["C1"], daily_limit: 5 } }, { channel: "D9", thread: dm, kind: "fact", evidence: "https://github.com/o/r/pull/12", text: "PR #12 was merged this morning." }, "test-host");
   expect(posted).toHaveLength(1);
   expect(posted[0]!.text).toContain("PR #12 was merged this morning.");
-  expect(posted[0]!.text).toContain("sent by Noop");
+  expect(posted[0]!.text).toContain(MARK);
   await expect(replyCmd({ slack: { channels: ["C1"], daily_limit: 5 } }, { channel: "D9", thread: dm, kind: "fact", evidence: "#12", text: "Also: CI is green." }, "test-host")).rejects.toThrow("one reply per thread");
   // Noop's own post, echoed back as the owner's message, is not taken for the owner speaking, nor spooled again
   await Bun.sleep(300);
