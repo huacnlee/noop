@@ -1904,6 +1904,8 @@ type Channels = ReturnType<typeof createChannels>;
 
 /** A page whose head has scrolled out of sight: what its title bar shows in the head's place, and how to bring the head back. */
 type Folded = { title: string; detail: string; reveal: () => void };
+/** A task's own actions, carried by the page's bar instead of a band of their own: ending it as done or cancelled, or a note while it ends. */
+type TaskActs = { busy: boolean; finish: () => void; cancel: () => void };
 /** How far a page scrolls before its head's title row is under the bar: past a channel's 44 pt mark and name, past a task's state row and title. */
 const CHANNEL_HEAD = 52;
 const TASK_HEAD = 72;
@@ -2123,7 +2125,7 @@ function createAttachments() {
   return { list, note, attach, unattach, attachUris, attachText, paste };
 }
 
-function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (folded: Folded | null) => void }) {
+function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (folded: Folded | null) => void; onActions?: (acts: TaskActs | null) => void }) {
   // a task past the status snapshot's newest few is read on its own
   const older = signal<(TaskInfo & { decisions?: string[]; events?: HubEvent[] }) | null>(null);
   const missing = signal(false);
@@ -2202,24 +2204,16 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
     untracked(() => props.onFold?.(title === null ? null : { title, detail, reveal: () => page?.scrollTo({ y: 0, animated: !reduceMotion() }) }));
   });
   cleanup(() => props.onFold?.(null));
+  // Done and Cancel sit in the page's bar, with its other buttons; the state reads in the head, under the title.
+  const acts = computed(() => (cancelling() ? "busy" : cancellable() ? "open" : null));
+  effect(() => {
+    const a = acts();
+    untracked(() => props.onActions?.(a === null ? null : { busy: a === "busy", finish: () => void finish(), cancel: () => void cancel() }));
+  });
+  cleanup(() => props.onActions?.(null));
+  const stateTint = () => (t()!.state === "failed" ? colors.danger : t()!.state === "blocked" ? colors.warn : colors.muted);
   return (
     <View style={{ flex: 1 }}>
-    <If when={t()}>
-      <View testID="task-toolbar" style={{ flexShrink: 0, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-        <View style={{ width: "100%", maxWidth: size.column, alignSelf: "center", paddingHorizontal: props.wide ? 32 : 16, minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text style={{ numberOfLines: 1, flexShrink: 1, minWidth: 0, fontSize: 13, color: t()!.state === "failed" ? colors.danger : t()!.state === "blocked" ? colors.warn : colors.muted }}>{stateLabel()}</Text>
-          <Text style={{ flexShrink: 0, fontFamily: MONO, fontSize: 13, color: colors.muted }}>{props.id}</Text>
-          <View style={{ flexGrow: 1 }} />
-          <If when={cancellable() && !cancelling()}>
-            <IconButton testID="finish-task" label={L("Done", "完成")} icon="check" onPress={() => void finish()} />
-            <IconButton testID="cancel-task" label={L("Cancel task", "取消任务")} icon="close" onPress={() => void cancel()} />
-          </If>
-          <If when={cancelling()}>
-            <Text style={{ fontSize: 13, color: colors.muted }}>{L("Working…", "处理中…")}</Text>
-          </If>
-        </View>
-      </View>
-    </If>
     <Scroll
       testID="task-page"
       ref={(r) => { page = r; }}
@@ -2234,12 +2228,15 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
         <If when={t()} else={<Text style={{ fontSize: 15, color: colors.muted }}>{missing() ? L(`Can’t find ${props.id}.`, `找不到 ${props.id}。`) : L("Loading…", "读取中…")}</Text>}>
           <PageHeader testID="task-head">
             <Text style={{ userSelect: "text", fontSize: 20, fontWeight: "600", color: colors.text }}>{t()!.title}</Text>
-            <Text style={{ fontSize: 14, color: colors.muted }}>
-              {[displayName(t()!.agent), t()!.host, t()!.activity?.model ?? t()!.model ?? t()!.cli,
+            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 4 }}>
+            <Text testID="task-state" style={{ flexShrink: 0, fontSize: 14, color: stateTint() }}>{stateLabel()}</Text>
+            <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 14, color: colors.muted }}>
+              {"· " + [displayName(t()!.agent), t()!.host, t()!.activity?.model ?? t()!.model ?? t()!.cli,
                 t()!.started ? L(`Started ${clock(t()!.started!)}`, `${clock(t()!.started!)} 开始`) : "",
                 t()!.state === "active" ? L(`Running for ${since(t()!.started)}`, `已运行 ${since(t()!.started)}`) : t()!.finished ? L(`Took ${since(t()!.started, t()!.finished)}`, `用时 ${since(t()!.started, t()!.finished)}`) : "",
                 Number(t()!.attempt ?? 1) > 1 ? L(`Attempt ${t()!.attempt}`, `第 ${t()!.attempt} 次`) : ""].filter(Boolean).join(" · ")}
             </Text>
+            </View>
           </PageHeader>
           <If when={t()!.state === "active" ? activityLine(t()!.activity) : null}>
             {(a) => (
@@ -5892,6 +5889,17 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   });
   // Pages whose head has scrolled under the bar, which then carries a compact title instead; back at the head it unfolds.
   const taskFolds = signal<Record<string, Folded | null>>({});
+  const taskActs = signal<Record<string, TaskActs | null>>({});
+  const actsOf = (r: Route): TaskActs | null => (r.name === "task" ? taskActs()[r.id] ?? null : null);
+  /** A task's Done and Cancel, as the bar's other small buttons. */
+  const TaskActButtons = (p: { acts: TaskActs }) => (
+    <If when={!p.acts.busy} else={<Text style={{ fontSize: 13, color: colors.muted, paddingHorizontal: 6 }}>{L("Working…", "处理中…")}</Text>}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: macHead() ? 4 : 6 }}>
+        <IconButton testID="finish-task" size={macHead() ? "sm" : undefined} label={L("Done", "完成")} icon="check" onPress={() => p.acts.finish()} />
+        <IconButton testID="cancel-task" size={macHead() ? "sm" : undefined} label={L("Cancel task", "取消任务")} icon="close" onPress={() => p.acts.cancel()} />
+      </View>
+    </If>
+  );
   const folded = (r: Route): Folded | null => {
     if (r.name === "task") return taskFolds()[r.id] ?? null;
     if (r !== CHANNEL || !headPassed() || !scope()) return null;
@@ -6898,6 +6906,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
           {(f) => <FoldedTitle folded={f()} />}
         </If>
       </View>
+      <If when={actsOf(p.route)}>{(a) => <TaskActButtons acts={a()} />}</If>
       <If when={p.route === CHANNEL && !scope()}><BriefButton /></If>
       <If when={p.route === CHANNEL && !shownDoc() && latestDoc()}>
         <IconButton icon="document" size={macHead() ? "sm" : undefined} label={L("Open latest report", "打开最新报告")} onPress={() => { const d = latestDoc(); reading.set(d && { src: d.src, name: d.name, at: readerAt() }); }} testID="doc-reopen" />
@@ -6910,7 +6919,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const content = (r: Route) => {
     switch (r.name) {
       case "channel": return channelPage();
-      case "task": return <TaskDetail hub={hub} id={r.id} wide={wide()} onFold={(f) => taskFolds.update((m) => ({ ...m, [r.id]: f }))} />;
+      case "task": return <TaskDetail hub={hub} id={r.id} wide={wide()} onFold={(f) => taskFolds.update((m) => ({ ...m, [r.id]: f }))} onActions={(a) => taskActs.update((m) => ({ ...m, [r.id]: a }))} />;
       case "tasks": return <TaskHistory hub={hub} wide={wide()} onTask={openTask} />;
       case "host": return <MachineDetail hub={hub} host={r.host} wide={wide()} onTask={openTask} />;
       case "team":
@@ -6973,7 +6982,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
               // phones: a folded page's compact title replaces the system title until its head is back in sight
               systemHeader && folded(route) ? <FoldedTitle folded={folded(route)!} stacked /> : undefined
             }
-            headerRight={systemHeader && route === CHANNEL ? <View style={{ flexDirection: "row", alignItems: "center" }}><If when={!scope()}><BriefButton /></If><IconButton icon="sliders" label={L("Settings", "设置")} onPress={openTeam} testID="settings-top" /></View> : undefined}
+            headerRight={systemHeader && route === CHANNEL ? <View style={{ flexDirection: "row", alignItems: "center" }}><If when={!scope()}><BriefButton /></If><IconButton icon="sliders" label={L("Settings", "设置")} onPress={openTeam} testID="settings-top" /></View>
+              : systemHeader && actsOf(route) ? <TaskActButtons acts={actsOf(route)!} /> : undefined}
             style={{ backgroundColor: floating() && route === CHANNEL ? "transparent" : colors.background }}
           >
             {content(route)}

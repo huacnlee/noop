@@ -2710,7 +2710,7 @@ describe("folding page heads", () => {
   }
 
   for (const platform of ["macos", "ios"] as const) {
-    test(`a task's toolbar stays visible as its title folds (${platform})`, async () => {
+    test(`a task's Done and Cancel stay in the page's bar as its title folds (${platform})`, async () => {
       const said = Array.from({ length: 40 }, (_, i) => ({ id: `task-said-${i}`, ts: ts(10 + i / 100), from: "dev@linux-box", kind: "notice", ref: "T-0007", thread: true, text: `Task progress ${i}` }));
       const app = await open("./App.tsx", { storage: STORAGE, width: platform === "macos" ? 1200 : 390, height: 800, platform, network: {
         ...hub([], said),
@@ -2722,6 +2722,9 @@ describe("folding page heads", () => {
       await app.press("text:截图检查 gallery");
       await app.waitFor("id:task-head");
       await app.waitFor("id:cancel-task");
+      // no band of its own: the state reads in the head, under the title
+      expect(app.shows("id:task-toolbar")).toBe(false);
+      expect(app.shows("id:task-state")).toBe(true);
       expect(app.shows("id:page-title-folded")).toBe(false);
       expect(app.shows("text:Live")).toBe(false);
 
