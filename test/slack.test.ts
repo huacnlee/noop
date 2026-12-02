@@ -1,19 +1,33 @@
 import { expect, test } from "bun:test";
-import { batchBody, checkReply, concernsOwner, fromSocket, MARK, parseEvent, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
+import { batchBody, checkReply, concernsOwner, fromListen, fromSocket, isOurs, MARK, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
+
+const ev = (o: Record<string, unknown> = {}) => fromListen(JSON.stringify({ type: "message", channel: "C1", ts: "2.2", thread_ts: "1.1", user: "U2", text: "fyi", from_self: false, is_mention: false, is_dm: false, ...o })) as SlackEvent;
 
 const st = (threads: SlackState["threads"] = {}, sent: Record<string, number> = {}): SlackState => ({ acked: 0, threads, sent });
 const cfg = { slack: { channels: ["C1"], daily_limit: 2 } };
 const today = "2026-12-02";
 
-test("parses openvigil's event line; a top-level message is its own thread", () => {
-  expect(parseEvent("SLACK D9:171.1 thread=- user=U2 dm=1 mention=0 self=0 | hi | there")).toEqual(
-    { channel: "D9", ts: "171.1", thread: "171.1", user: "U2", dm: true, mention: false, self: false, text: "hi | there" });
-  expect(parseEvent("SLACK C1:2.2 thread=1.1 user=U2 dm=0 mention=1 self=0 | @me")?.thread).toBe("1.1");
-  expect(parseEvent("garbage")).toBeNull();
+test("reads slackctl listen's JSON Lines; a top-level message is its own thread", () => {
+  expect(fromListen(JSON.stringify({ type: "message", channel: "D9", ts: "171.1", user: "U2", text: "hi", from_self: false, is_mention: false, is_dm: true, event_ts: "171.1" }))).toEqual(
+    { channel: "D9", ts: "171.1", thread: "171.1", user: "U2", dm: true, mention: false, self: false, text: "hi" });
+  expect(ev({ is_mention: true }).thread).toBe("1.1");
+  expect(fromListen('{"type":"_auth_error","error":"Slack API error: invalid_auth"}')).toEqual({ control: "_auth_error", error: "Slack API error: invalid_auth" });
+  expect(fromListen('{"type":"_connected","self":{"id":"U1"}}')).toMatchObject({ control: "_connected" });
+  expect(fromListen(JSON.stringify({ type: "message", subtype: "message_changed", channel: "C1", ts: "1", user: "U2" }))).toBeNull();
+  expect(fromListen(JSON.stringify({ type: "message", channel: "C1", ts: "1", user: "U2", bot_id: "B1" }))).toBeNull();
+  expect(fromListen('{"type":"reaction_added","user":"U2"}')).toBeNull();
+  expect(fromListen("garbage")).toBeNull();
+});
+
+test("Noop's own posts are recognised by their ts, so an empty signature still works", () => {
+  const s: SlackState = { acked: 0, threads: {}, sent: {}, ours: ["5.5"] };
+  expect(isOurs(s, { ts: "5.5", text: "PR merged." })).toBe(true);
+  expect(isOurs(s, { ts: "6.6", text: "PR merged." })).toBe(false);
+  expect(isOurs(s, { ts: "6.6", text: `ok\n\n${MARK}` })).toBe(true);
 });
 
 test("only DMs, mentions and the owner's threads reach the spool; never the owner's or Noop's own lines", () => {
-  const e = parseEvent("SLACK C1:2.2 thread=1.1 user=U2 dm=0 mention=0 self=0 | fyi")!;
+  const e = ev();
   expect(concernsOwner(e, new Set())).toBe(false);
   expect(concernsOwner(e, new Set(["C1:1.1"]))).toBe(true);
   expect(concernsOwner({ ...e, mention: true }, new Set())).toBe(true);
@@ -47,11 +61,12 @@ test("a reply the owner chose on a card goes out only after the answer, from tha
 });
 
 test("the batch task tells the agent to post only through noop slack reply", () => {
-  const b = batchBody([parseEvent("SLACK D9:1.1 thread=- user=U2 dm=1 mention=0 self=0 | when is the release?")!], {});
+  const b = batchBody([{ ...ev({ is_dm: true, text: "when is the release?" }), channel: "D9", thread: "1.1" }], {});
   expect(b).toContain("noop slack reply");
   expect(b).toContain("D9 thread=1.1");
   expect(b).toContain("noop slack thread --channel <channel>");
   expect(b).toContain("Never post to Slack any other way");
+  expect(b).toContain("no Slack connector or MCP");
 });
 
 test("Socket Mode message events become watch events; edits, joins and bot posts do not", () => {
