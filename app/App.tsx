@@ -4745,8 +4745,9 @@ const SLACK_KEYS = [
   { name: "SLACK_APP_TOKEN", prefix: "xapp-", label: () => L("App token", "App 令牌"), hint: () => L("Basic Information → App-Level Tokens, scope connections:write", "Basic Information → App-Level Tokens，权限选 connections:write") },
   { name: "SLACK_USER_TOKEN", prefix: "xoxp-", label: () => L("User token", "用户令牌"), hint: () => L("Install App → User OAuth Token", "Install App → User OAuth Token") },
 ];
-const SLACK_STATE = (v: SlackView | undefined): { status: IndicatorStatus; label: string } => {
-  switch (v?.state) {
+/** `saved`: both tokens are already in Settings, so "setup" only means the primary has not read them yet. */
+const SLACK_STATE = (v: SlackView | undefined, saved = false): { status: IndicatorStatus; label: string } => {
+  switch (v?.state === "setup" && saved ? "connecting" : v?.state) {
     case "connected": return { status: "online", label: L("Connected", "已连接") };
     case "connecting": return { status: "waiting", label: L("Connecting…", "连接中…") };
     case "setup": return { status: "waiting", label: L("Waiting for the two tokens", "等待填写两个令牌") };
@@ -4773,6 +4774,7 @@ function SlackSettings(props: { settings: Settings; Wrap: (p: { title: string; h
   const sv = () => view()?.effective.slack;
   const rules = () => sv()?.rules;
   const has = (name: string) => (st.secrets() ?? []).find((k) => k.name === name);
+  const saved = () => SLACK_KEYS.every((k) => has(k.name));
   const d = st.secretDraft;
   const openKey = (name: string) => { d.name.set(name); d.value.set(""); d.note.set(""); d.editing.set(name); };
   const channels = signal<string | undefined>(undefined);
@@ -4791,12 +4793,13 @@ function SlackSettings(props: { settings: Settings; Wrap: (p: { title: string; h
             <SettingsItem first testID="slack-status" style={{ flexDirection: "row", alignItems: "center" }}>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-                  <Indicator status={SLACK_STATE(v()).status} />
-                  <Text testID="slack-state" style={{ fontSize: 14.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{SLACK_STATE(v()).label}</Text>
+                  <Indicator status={SLACK_STATE(v(), saved()).status} />
+                  <Text testID="slack-state" style={{ fontSize: 14.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{SLACK_STATE(v(), saved()).label}</Text>
                 </View>
                 <Text style={{ fontSize: 12.5, color: v().state === "error" ? colors.danger : colors.faint, numberOfLines: 2 }}>
                   {v().state === "connected" ? L(`${v().team} · @${v().user} · today ${v().received} messages, ${v().replied} replies`, `${v().team} · @${v().user} · 今天 ${v().received} 条消息，代答 ${v().replied} 条`)
                     : v().state === "error" ? slackError(v().error)
+                    : v().state === "setup" && saved() ? L("Tokens saved. The primary machine connects within a minute or two", "令牌已保存，主控机一两分钟内连上")
                     : v().state === "setup" ? L("Finish steps 1–3 below", "完成下方第 1–3 步")
                     : L("Turn it on, then connect your workspace below", "开启后，在下方连接你的工作区")}
                 </Text>
