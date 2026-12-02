@@ -42,6 +42,10 @@ import { strayWorkspaces, taskWorkspace, workspaceRoot } from "./workspaces";
 
 // ------------------------------------------------------------------ routines (scheduled task generators)
 const STATE = P("logs", "routine-state.json");
+/** A clock this far off the server's is a misconfigured machine, not network delay. */
+const CLOCK_WARN_MS = 5 * 60_000;
+const skewText = (ms: number) => { const m = Math.round(Math.abs(ms) / 60_000); return `${ms > 0 ? "behind" : "ahead"} by ${m >= 90 ? `${(m / 60).toFixed(1)}h` : `${m}min`}`; };
+let skewWarned = 0;
 
 /** Interval schedules in minutes: "15m", "2h", "1d", "hourly"; undefined for clock schedules. */
 function intervalMinutes(every: string): number | undefined {
@@ -1575,10 +1579,6 @@ if (import.meta.main) {
   }
 }
 
-/** A clock this far off the server's is a misconfigured machine, not network delay. */
-const CLOCK_WARN_MS = 5 * 60_000;
-const skewText = (ms: number) => { const m = Math.round(Math.abs(ms) / 60_000); return `${ms > 0 ? "behind" : "ahead"} by ${m >= 90 ? `${(m / 60).toFixed(1)}h` : `${m}min`}`; };
-let skewWarned = 0;
 /** Tell the owner once per daemon (and again if it gets worse) that this machine's clock is wrong: heartbeats are already
  *  stamped in server time, but task and journal times from this machine stay off until the clock is fixed (T-12561). */
 function warnClockSkew(host: string) {
