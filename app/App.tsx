@@ -122,6 +122,8 @@ import {
   cardEdge,
   SettingsItem,
   SettingsChoices,
+  SettingsTile,
+  type TileColor,
   NumberField,
   CodeField,
   PageHeader,
@@ -3521,6 +3523,43 @@ const SETTINGS_TABS = () => [
 ] as const;
 type SettingsTab = ReturnType<typeof SETTINGS_TABS>[number][0];
 
+/** Each section's icon tile color, as the system's Settings colors its sections. */
+const TAB_TILE: Record<SettingsTab | "general", TileColor> = {
+  notify: "red", members: "purple", routines: "orange", parallel: "teal", commands: "gray", mcp: "indigo",
+  claude: "clay", storage: "pink", version: "green", rules: "brown", account: "blue", general: "blue",
+};
+
+/** The sidebar's groups of sections (the account sits above them, as the connection card). */
+const SETTINGS_GROUPS: SettingsTab[][] = [["notify"], ["members", "routines", "parallel"], ["commands", "mcp", "claude"], ["storage", "version", "rules"]];
+
+/** Words that find a section in the settings search besides its name (what is on its page), in both languages. */
+const TAB_WORDS: Record<SettingsTab, string> = {
+  notify: "push quiet hours alerts 推送 免打扰 提醒",
+  members: "agents model autonomy roles cli 角色 模型 自主",
+  routines: "schedule cron timer 定时 计划",
+  parallel: "machines priority concurrency hosts 机器 优先级 并发",
+  commands: "slash prompts 指令 斜杠",
+  mcp: "servers tools keys secrets oauth 服务 工具 密钥",
+  claude: "token api key subscription account 令牌 订阅 账号",
+  storage: "images media retention 图片 保留 媒体",
+  version: "update upgrade machines code 更新 升级 代码",
+  rules: "memory preferences decisions 记忆 偏好 决策",
+  account: "sign out logout server connection language ip allow 退出 登录 服务器 连接 语言 白名单",
+};
+
+/** The settings sections whose name or contents match the sidebar's search. */
+const matchTabs = (q: string): Set<SettingsTab> => {
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return new Set(SETTINGS_TABS().filter(([k, label]) => {
+    const hay = `${label} ${k} ${TAB_WORDS[k]}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  }).map((t) => t[0]));
+};
+
+/** What the connection to the server is doing, for the settings' account card. */
+const connLabel = (c: string) => c === "live" ? L("Connected", "已连接") : c === "unauthorized" ? L("Signed out", "登录已过期") : c === "blocked" ? L("Blocked", "已拦截") : L("Reconnecting…", "重连中…");
+const connStatus = (c: string): IndicatorStatus => c === "live" ? "online" : c === "unauthorized" || c === "blocked" ? "error" : "waiting";
+
 /** The wide (desktop, tablet, wide browser) settings page. */
 function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: boolean; onRules: () => void; onConnection: () => void; onDisconnect: () => void; onMachine: (host: string) => void }) {
   const { view, error, save } = props.settings;
@@ -3531,28 +3570,75 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
 
   const tab = props.settings.tab;
   const on = (k: SettingsTab) => tab() === k;
+  const query = signal("");
+  const found = () => query().trim() ? matchTabs(query()) : new Set(SETTINGS_TABS().map((t) => t[0]));
   return (
     <View style={{ flex: 1, flexDirection: "row" }}>
-      <View testID="settings-nav" role="tablist" style={{ width: 200, gap: 1, paddingHorizontal: 10, paddingVertical: 16, borderRightWidth: 0.5, borderRightColor: surfaceEdge() }}>
-        <Each of={[...SETTINGS_TABS()]}>
-          {(x) => (
-            <View
-              role="tab"
-              testID={`settings-tab-${x()[0]}`}
-              accessibilityLabel={x()[1]}
-              accessibilityState={{ selected: on(x()[0]) }}
-              onPress={() => tab.set(x()[0])}
-              hoverStyle={on(x()[0]) ? undefined : hovered()}
-              style={{ flexDirection: "row", alignItems: "center", gap: 9, height: 32, paddingHorizontal: 10, borderRadius: corner.item, borderCurve: "continuous", backgroundColor: on(x()[0]) ? alpha(colors.text, fill.selected) : undefined }}
-            >
-              <Icon name={x()[2]} size={15} tint={on(x()[0]) ? colors.text : colors.muted} />
-              <Text style={{ fontSize: 13.5, fontWeight: on(x()[0]) ? "500" : "400", color: on(x()[0]) ? colors.text : colors.muted }}>{x()[1]}</Text>
-            </View>
-          )}
-        </Each>
+      <View testID="settings-nav" role="tablist" style={{ width: 232, gap: 10, paddingHorizontal: 10, paddingTop: 14, paddingBottom: 16, borderRightWidth: 0.5, borderRightColor: surfaceEdge() }}>
+        <SearchField
+          testID="settings-search"
+          value={query()}
+          onChange={query.set}
+          onSubmit={() => { const first = SETTINGS_TABS().find((t) => found().has(t[0])); if (first) tab.set(first[0]); }}
+          onClear={() => query.set("")}
+          placeholder={L("Search settings", "搜索设置")}
+          clearLabel={L("Clear search", "清除搜索")}
+        />
+        <Scroll style={{ flex: 1 }}>
+          <View style={{ gap: 14 }}>
+            <If when={found().has("account")}>
+              <View
+                role="tab"
+                testID="settings-tab-account"
+                accessibilityLabel={`${SETTINGS_TABS().find((t) => t[0] === "account")![1]}，${connLabel(props.hub.conn())}`}
+                accessibilityState={{ selected: on("account") }}
+                onPress={() => tab.set("account")}
+                hoverStyle={on("account") ? undefined : hovered()}
+                style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 8, paddingVertical: 8, borderRadius: corner.item + 2, borderCurve: "continuous", backgroundColor: on("account") ? alpha(colors.text, fill.selected) : undefined }}
+              >
+                <Mark size={34} />
+                <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                  <Text style={{ fontSize: 14, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.hub.cfg.url.replace(/^https?:\/\//, "")}</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                    <Indicator status={connStatus(props.hub.conn())} />
+                    <Text testID="settings-conn" style={{ fontSize: 12, color: colors.muted, numberOfLines: 1 }}>{connLabel(props.hub.conn())}</Text>
+                  </View>
+                </View>
+              </View>
+            </If>
+            <Each of={SETTINGS_GROUPS.map((g) => g.filter((k) => found().has(k))).filter((g) => g.length > 0)}>
+              {(group) => (
+                <View style={{ gap: 1 }}>
+                  <Each of={group()}>
+                    {(k) => (
+                      <View
+                        role="tab"
+                        testID={`settings-tab-${k()}`}
+                        accessibilityLabel={SETTINGS_TABS().find((t) => t[0] === k())![1]}
+                        accessibilityState={{ selected: on(k()) }}
+                        onPress={() => tab.set(k())}
+                        hoverStyle={on(k()) ? undefined : hovered()}
+                        style={{ flexDirection: "row", alignItems: "center", gap: 10, height: 34, paddingHorizontal: 8, borderRadius: corner.item + 2, borderCurve: "continuous", backgroundColor: on(k()) ? alpha(colors.text, fill.selected) : undefined }}
+                      >
+                        <SettingsTile icon={SETTINGS_TABS().find((t) => t[0] === k())![2]} color={TAB_TILE[k()]} />
+                        <Text style={{ fontSize: 13.5, fontWeight: on(k()) ? "600" : "400", color: colors.text, numberOfLines: 1 }}>{SETTINGS_TABS().find((t) => t[0] === k())![1]}</Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              )}
+            </Each>
+            <If when={found().size === 0}>
+              <Text testID="settings-search-empty" style={{ paddingHorizontal: 8, fontSize: 13, color: colors.faint }}>{L("No settings match", "没有匹配的设置")}</Text>
+            </If>
+          </View>
+        </Scroll>
       </View>
     <Scroll style={{ flex: 1 }}>
-      <View style={{ width: "100%", maxWidth: 720, alignSelf: "center", gap: 28, paddingHorizontal: props.wide ? 36 : 16, paddingTop: props.wide ? 28 : 18, paddingBottom: 48 }}>
+      <View style={{ width: "100%", maxWidth: 720, alignSelf: "center", gap: 28, paddingHorizontal: props.wide ? 36 : 16, paddingTop: props.wide ? 24 : 18, paddingBottom: 48 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4, marginBottom: -8 }}>
+          <Text testID="settings-title" style={{ flex: 1, fontSize: 22, fontWeight: "700", letterSpacing: -0.2, color: colors.text, numberOfLines: 1 }}>{SETTINGS_TABS().find((t) => t[0] === tab())?.[1]}</Text>
+        </View>
         <If when={error()}>
           <Text testID="settings-note" style={{ alignSelf: "flex-end", fontSize: 13.5, color: error() ? colors.danger : colors.up }}>{error()}</Text>
         </If>
@@ -4663,8 +4749,8 @@ function PhoneSettings(props: { hub: Hub; push: Push; settings: Settings; onOpen
   const row = (s: PhoneSection, first: boolean, value?: () => string | undefined) => (
     <SetRow
       first={first}
-      leading={<Icon name={phoneSectionIcon(s)} size={18} tint={colors.muted} />}
-      inset={46}
+      leading={<SettingsTile icon={phoneSectionIcon(s)} color={TAB_TILE[s]} size={29} />}
+      inset={57}
       label={phoneSectionTitle(s)}
       value={value?.()}
       chevron
@@ -4675,6 +4761,27 @@ function PhoneSettings(props: { hub: Hub; push: Push; settings: Settings; onOpen
   const on = () => (eff()?.routines ?? []).filter((r) => r.enabled).length;
   return (
     <Grouped testID="phone-settings" settings={props.settings}>
+      <Section>
+        {/* The connection, as the system's Settings opens with the account: the server, how it is connected. */}
+        <View
+          role="button"
+          testID="settings-section-account"
+          accessibilityLabel={`${phoneSectionTitle("account")}，${props.hub.cfg.url.replace(/^https?:\/\//, "")}，${connLabel(props.hub.conn())}`}
+          onPress={() => props.onOpen({ name: "settings", section: "account" })}
+          class="active:bg-raised"
+          style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingLeft: 16, paddingRight: 14, paddingVertical: 12 }}
+        >
+          <Mark size={52} />
+          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+            <Text style={{ fontSize: 19, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.hub.cfg.url.replace(/^https?:\/\//, "")}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Indicator status={connStatus(props.hub.conn())} />
+              <Text testID="settings-conn" style={{ fontSize: 14, color: colors.muted, numberOfLines: 1 }}>{connLabel(props.hub.conn())}{L(" · Account & connection", " · 账号与连接")}</Text>
+            </View>
+          </View>
+          <Icon name="chevron" size={16} tint={colors.faint} />
+        </View>
+      </Section>
       <Section>
         {row("notify", true, notify.short)}
         {row("general", false, () => LANGS.find((l) => l.id === lang())?.label)}
@@ -4693,9 +4800,6 @@ function PhoneSettings(props: { hub: Hub; push: Push; settings: Settings; onOpen
         {row("storage", true, () => view() ? L(`${mediaDaysOf(view())} days`, `${mediaDaysOf(view())} 天`) : undefined)}
         {row("version", false)}
         {row("rules", false)}
-      </Section>
-      <Section>
-        {row("account", true, () => props.hub.cfg.url.replace(/^https?:\/\//, ""))}
       </Section>
     </Grouped>
   );

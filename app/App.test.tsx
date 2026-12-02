@@ -172,6 +172,25 @@ describe("login", () => {
     expect(log.logouts).toBe(1);
     expect(app.storage()["hub.token"]).toBe(undefined);
   });
+  test("the settings sidebar searches sections by name and by what is on them", async () => {
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } } });
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.waitFor("id:settings-tab-members");
+    expect(app.shows("id:settings-conn")).toBe(true);
+    await app.type("id:settings-search", "language");
+    await app.waitUntil(() => !app.shows("id:settings-tab-members"));
+    expect(app.shows("id:settings-tab-account")).toBe(true);
+    await app.clear("id:settings-search");
+    await app.type("id:settings-search", "routines");
+    await app.waitFor("id:settings-tab-routines");
+    expect(app.shows("id:settings-tab-account")).toBe(false);
+    await app.press("id:settings-tab-routines");
+    await app.waitFor("id:settings-title >> text:Routines");
+    await app.clear("id:settings-search");
+    await app.type("id:settings-search", "nothing-like-this");
+    await app.waitFor("id:settings-search-empty");
+  });
   test("the iOS account menu is the system sheet, and its settings row closes it", async () => {
     const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 390, height: 844, platform: "ios" });
     await app.press("label:Menu");
