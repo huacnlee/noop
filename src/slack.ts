@@ -357,14 +357,14 @@ function connectLoop(cfg: Cfg, host: string, tok: { app: string; user: string })
 
 /** Runs on the primary for the daemon's lifetime. Every minute (a local file check, no AI and no Slack call) it reads
  *  the settings again, (re)connects when Slack was turned on or the tokens changed, disconnects when turned off, and
- *  starts a task when messages are waiting. Shared keys are fetched only while Slack is on and not connected. */
+ *  starts a task when messages are waiting. Shared keys are fetched only while Slack is on and not connected, so
+ *  tokens pasted in Settings are picked up within a minute or two (the shared-key cache lasts a minute). */
 export function superviseSlack(host: string, hub: (fn: () => void) => Promise<unknown>, every = 60_000): () => void {
   let running: { sig: string; stop: () => void } | undefined;
-  let lastFetch = 0;
   const tick = async () => {
     const cfg = loadConfig();
     const on = slackOn(cfg.slack);
-    if (on && live.state !== "connected" && Date.now() - lastFetch > 5 * 60_000) { lastFetch = Date.now(); await sharedSecrets(cfg).catch(() => {}); }
+    if (on && live.state !== "connected") await sharedSecrets(cfg).catch(() => {});
     const tok = slackTokens(cfg);
     const sig = on && tok.app && tok.user ? `${tok.app}\n${tok.user}` : "";
     if (running && running.sig !== sig) { running.stop(); running = undefined; live = { state: "off" }; }
