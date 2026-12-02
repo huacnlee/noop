@@ -2946,11 +2946,27 @@ const updates = createUpdates(
   },
   (state) => appUpdate.set(state),
 );
+/**
+ * NSH's built-in update window (Sparkle-style): the new app version, its release notes, Skip This Version, Remind Me
+ * Later and Install Update, then the download and Install and Relaunch. It keeps the owner's skip and "install
+ * automatically" choices itself. Desktop only: phones get new code by OTA and never a store prompt. Shells built before
+ * NSH had it still run this code (OTA), so it is looked up rather than imported, and they keep the Settings button.
+ */
+const promptForUpdate = platform.os === "macos" || platform.os === "windows" || platform.os === "linux"
+  ? (nshUpdater as { promptForUpdate?: (options?: { quiet?: boolean; locale?: string }) => Promise<void> }).promptForUpdate
+  : undefined;
+/** Remind Me Later waits a day, as Sparkle's default schedule does; the hourly OTA check stays silent. */
+const PROMPT_EVERY_MS = 24 * 60 * 60 * 1000;
+const askForUpdate = (quiet: boolean) => Promise.resolve(promptForUpdate?.({ quiet, locale: lang() === "zh" ? "zh-CN" : "en" })).catch(() => {});
+
 /** The first check waits for the app to settle; nsh/updater answers null where apps do not update (the web, a dev run). */
 function watchUpdates() {
   const first = setTimeout(() => void updates.check(), 5000);
   const timer = setInterval(() => void updates.check(), CHECK_EVERY_MS);
-  cleanup(() => { clearTimeout(first); clearInterval(timer); });
+  // The window asks after the OTA check, so a release it covers is already downloaded behind it.
+  const prompt = promptForUpdate ? setTimeout(() => void askForUpdate(true), 15000) : undefined;
+  const daily = promptForUpdate ? setInterval(() => void askForUpdate(true), PROMPT_EVERY_MS) : undefined;
+  cleanup(() => { clearTimeout(first); clearInterval(timer); clearTimeout(prompt); clearInterval(daily); });
 }
 
 /** Above the sidebar's footer, only when there is something to press. */
@@ -4463,7 +4479,7 @@ function VersionRows(props: { hub: Hub; onMachine?: (host: string) => void }) {
         trailing={<Button label={checking() ? L("Checking…", "检查中…") : L("Check for updates", "检查更新")} size="sm" variant="secondary" loading={checking()} disabled={checking()} onPress={() => void checkNow()} testID="check-update" />}
         below={<If when={checked()}><Text testID="check-update-result" style={{ fontSize: 13, lineHeight: 18, color: checked() === "failed" ? colors.danger : colors.muted }}>{checkedText()}</Text></If>} />
       <If when={shell}>
-        <SetRow label={L("App shell", "外壳")} value={shell?.tone === "ok" ? shellText : undefined} detail={shell?.tone === "bad" ? shellText : undefined} tone={shell?.tone === "bad" ? "danger" : undefined} testID="version-shell" below={<ShellUpdate state={appUpdate()} onUpdate={() => void updates.installShell()} />} />
+        <SetRow label={L("App shell", "外壳")} value={shell?.tone === "ok" ? shellText : undefined} detail={shell?.tone === "bad" ? shellText : undefined} tone={shell?.tone === "bad" ? "danger" : undefined} testID="version-shell" below={<ShellUpdate state={appUpdate()} onUpdate={() => void (promptForUpdate ? askForUpdate(false) : updates.installShell())} />} />
       </If>
       <Each of={hosts()} key={(h) => h.host}>
         {(h) => {

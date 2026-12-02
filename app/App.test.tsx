@@ -932,8 +932,9 @@ describe("channel", () => {
     await app.waitFor("id:cancel-task");
   });
 
-  test("settings offers a shell update after OTA without downloading the shell until pressed", async () => {
+  test("settings offers a shell update after OTA, and it opens NSH's update window with the release notes", async () => {
     const calls: string[] = [];
+    const prompts: unknown[] = [];
     let downloads = 0;
     const app = await open("./App.tsx", {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
@@ -944,8 +945,9 @@ describe("channel", () => {
         checkForPackage: () => { calls.push("package-check"); return { version: "0.3.19", build: 19 }; },
         downloadPackage: () => { calls.push("package-download"); },
         checkForUpdate: () => { calls.push("shell-check"); return { version: "0.3.19", url: "https://example.com/noop.zip", canInstall: true, shell: false }; },
-        downloadUpdate: () => { downloads++; if (downloads === 1) throw new Error("Download interrupted"); },
+        downloadUpdate: () => { downloads++; },
         installAndRestart: () => { calls.push("install"); },
+        promptForUpdate: (options: unknown) => { prompts.push(options); },
       } },
     });
     await app.press("id:user-menu");
@@ -957,11 +959,11 @@ describe("channel", () => {
     expect(app.shows("id:shell-update-dot")).toBe(true);
     expect(app.shows("id:app-update")).toBe(false);
     await app.press("label:Update shell to 0.3.19");
-    await app.waitFor("Download interrupted");
-    await app.press("label:Retry shell update");
-    await app.waitUntil(() => calls.includes("install"));
-    expect(downloads).toBe(2);
-    expect(app.dialogs().length).toBe(0);
+    // NSH's window shows the notes, then downloads and installs; the button itself downloads nothing.
+    await app.waitUntil(() => prompts.some((o) => (o as { quiet?: boolean }).quiet === false));
+    expect(prompts.at(-1)).toEqual({ quiet: false, locale: "en" });
+    expect(downloads).toBe(0);
+    expect(calls).not.toContain("install");
   });
 
   test("machines show the code they run, and settings updates them all after a confirm", async () => {
