@@ -380,6 +380,8 @@ export type SlackView = {
 export const slackCreateUrl = (manifest: unknown) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(manifest))}`;
 /** Channel IDs typed by the owner ("C0123ABCD, C0456" or links to them) → the IDs. */
 export const slackChannels = (text: string): string[] => [...new Set((text.toUpperCase().match(/\b[CGD][A-Z0-9]{6,14}\b/g) ?? []))];
+/** How Noop's default signature reads in Slack (src/slack.ts `signature`), for the settings preview. */
+export const slackSignature = (user?: string) => `🤖 Noop (lead) · Opus 5.5 acting for @${user || "you"}`;
 
 export const patches = {
   slack: (rules: Partial<SlackRules>) => ({ slack: rules }),

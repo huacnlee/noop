@@ -11,7 +11,7 @@
 // owner). The rules live in settings.json (`slack`): enabled, channels, daily_limit, signature. The primary picks up
 // changes by itself within a minute, and reports its connection in the settings view (`effective.slack`).
 // Posts never go through a Slack connector of Claude/Codex (the official Slack MCP appends its own footer to every
-// message); `noop slack reply` sends the text as given, plus the signature.
+// message); `noop slack reply` sends the text as given, with the signature under it as muted text.
 //
 // noop.toml / config.toml [slack] and NOOP_SLACK_APP_TOKEN / NOOP_SLACK_USER_TOKEN still work for headless setups.
 
@@ -22,17 +22,43 @@ import { cachedSecrets, sharedSecrets } from "./secrets";
 
 export type SlackEvent = { channel: string; ts: string; thread: string; user: string; dm: boolean; mention: boolean; self: boolean; text: string };
 
-/** The default signature on Noop's replies. */
-export const MARK = "— sent by Noop for the owner";
-export const signature = (cfg: Cfg): string => cfg.slack?.signature ?? MARK;
+/** The link in every default signature, which tells Noop's replies apart from the owner's own messages. */
+export const MARK = "<https://huacnlee.github.io/noop|Noop>";
+/** The default signature of earlier versions: still recognised in old threads, and read as "use the default". */
+export const OLD_MARK = "— sent by Noop for the owner";
+const marked = (text: string) => text.includes(MARK) || text.includes(OLD_MARK);
+
+/** The signature under Noop's replies, the line Noop signs its GitHub comments with: "🤖 Noop (lead) · Opus 5.5 acting
+ *  for @owner", the owner as a Slack mention. A signature set in Settings → Slack replaces it. */
+export function signature(cfg: Cfg, self: string, agent = "lead", model?: string): string {
+  const own = cfg.slack?.signature?.trim();
+  if (own && own !== OLD_MARK) return own;
+  return `🤖 ${MARK} (${agent}) · ${modelLabel(model)} acting for ${self ? `<@${self}>` : "the owner"}`;
+}
+
+/** "claude-opus-5-5" → "Opus 5.5"; other models by their id; none known → "AI agent". */
+export function modelLabel(model?: string): string {
+  const m = model?.trim().match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/);
+  if (m) return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
+  return model?.trim() || "AI agent";
+}
+
+/** A reply as Slack blocks: the text, then the signature as muted text (a context block). `text` is the plain
+ *  fallback, which notifications show and events carry back, so it holds the signature too. */
+export function replyBlocks(text: string, sig: string): { text: string; blocks: unknown[] } {
+  const body = text.trim();
+  const blocks: unknown[] = (body.match(/[\s\S]{1,3000}/g) ?? []).map((t) => ({ type: "section", text: { type: "mrkdwn", text: t } }));
+  if (sig) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: sig }] });
+  return { text: sig ? `${body}\n\n${sig}` : body, blocks };
+}
 
 /** Whether a message is one Noop posted: it posts as the owner, so its own ts list (and the default mark) tell. */
-export const isOurs = (s: SlackState, m: { ts: string; text: string }) => (s.ours ?? []).includes(m.ts) || m.text.includes(MARK);
+export const isOurs = (s: SlackState, m: { ts: string; text: string }) => (s.ours ?? []).includes(m.ts) || marked(m.text);
 
 /** What reaches the owner: DMs, @mentions, and new messages in threads the owner already spoke in. Never the owner's
  *  own messages, never Noop's. */
 export function concernsOwner(e: SlackEvent, ownerThreads: Set<string>): boolean {
-  if (e.self || e.text.includes(MARK)) return false; // Noop's replies are the owner's messages too (self)
+  if (e.self || marked(e.text)) return false; // Noop's replies are the owner's messages too (self)
   return e.dm || e.mention || ownerThreads.has(key(e));
 }
 
@@ -186,7 +212,8 @@ function client(cfg: Cfg) {
     self: async () => (await slackApi(user, "auth.test")).user_id as string,
     thread: async (channel: string, ts: string): Promise<Msg[]> =>
       ((await slackApi(user, "conversations.replies", { channel, ts, limit: 200 })).messages ?? []).map((m: any) => ({ ts: m.ts, user: m.user ?? m.bot_id ?? "", text: m.text ?? "" })),
-    send: async (channel: string, text: string, thread: string) => (await slackApi(user, "chat.postMessage", { channel, text, thread_ts: thread })).ts as string,
+    send: async (channel: string, m: { text: string; blocks: unknown[] }, thread: string) =>
+      (await slackApi(user, "chat.postMessage", { channel, text: m.text, blocks: JSON.stringify(m.blocks), thread_ts: thread })).ts as string,
   };
 }
 
@@ -210,15 +237,15 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
   const t = s.threads[`${r.channel}:${r.thread}`];
   // re-read the thread right before sending: if the owner answered meanwhile, Noop stays quiet
   const c = client(cfg);
+  const self = await c.self();
   if (t) {
-    const self = await c.self();
     const msgs = await c.thread(r.channel, r.thread);
     if (msgs.some((m) => m.user === self && !isOurs(s, m))) { t.owner = true; writeState(s); }
   }
   const why = checkReply(r, s, cfg, today, decision);
   if (why) { journal(host, `🚫 Slack reply refused in ${r.channel}:${r.thread}: ${why}`); throw new Error(`refused: ${why}`); }
-  const sig = signature(cfg).trim();
-  const ts = await c.send(r.channel, sig ? `${r.text.trim()}\n\n${sig}` : r.text.trim(), r.thread);
+  // the run that calls this is told its agent and model (runAgent), so the signature names them as on GitHub
+  const ts = await c.send(r.channel, replyBlocks(r.text, signature(cfg, self, process.env.NOOP_AGENT || "lead", process.env.NOOP_MODEL)), r.thread);
   s.ours = [...(s.ours ?? []), ts].slice(-500);
   s.threads[`${r.channel}:${r.thread}`] = { ...s.threads[`${r.channel}:${r.thread}`], replied: ts };
   if (!r.decision) s.sent[today] = (s.sent[today] ?? 0) + 1;

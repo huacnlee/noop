@@ -27,7 +27,7 @@ import { localStore } from "./brain";
 import { type Brief, briefFeedback } from "./briefing";
 import { ensureWebClient } from "./webclient";
 import { localSecretList, localSecretPut } from "./secrets";
-import { MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
+import { OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
 import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
 
 export type Event = {
@@ -314,8 +314,9 @@ function slackRules(v: any, full = false) {
   else if (full) o.channels = [];
   if (Number.isFinite(Number(v?.daily_limit)) && v?.daily_limit !== undefined) o.daily_limit = Math.max(0, Math.min(50, Math.round(Number(v.daily_limit))));
   else if (full) o.daily_limit = 10;
-  if (typeof v?.signature === "string") o.signature = v.signature.slice(0, 120);
-  else if (full) o.signature = MARK;
+  // empty = Noop's own signature (src/slack.ts `signature`); the old default mark reads as empty
+  if (typeof v?.signature === "string") o.signature = v.signature === OLD_MARK ? "" : v.signature.slice(0, 120);
+  else if (full) o.signature = "";
   return o;
 }
 

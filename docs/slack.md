@@ -28,7 +28,7 @@ Changes made in the app (turning it off, new tokens, rules) reach the primary wi
 
 ## What may be sent without you
 
-Settings → Slack → **Automatic replies** sets how many replies Noop may send by itself per day (or none), the channels it may answer in (DMs are always allowed), and the signature under its replies. `noop slack reply --kind fact|precedent --evidence <link> --text …` is refused unless all of these hold:
+Settings → Slack → **Automatic replies** sets how many replies Noop may send by itself per day (or none), the channels it may answer in (DMs are always allowed), and the signature under its replies (muted text, like the signature on Noop's GitHub comments: "🤖 Noop (lead) · Opus 5.5 acting for @you"; your own text replaces it). `noop slack reply --kind fact|precedent --evidence <link> --text …` is refused unless all of these hold:
 
 - the thread came in through the listener, and Noop has not replied there yet;
 - you have not replied in the thread (re-read right before sending);
@@ -49,6 +49,6 @@ app_token = "xapp-…"      # or NOOP_SLACK_APP_TOKEN
 user_token = "xoxp-…"     # or NOOP_SLACK_USER_TOKEN
 channels = ["C0123ABCD"]
 daily_limit = 10
-# signature = ""
+# signature = "…"       # replaces "🤖 Noop (lead) · Opus 5.5 acting for @you"
 # enabled = false
 ```

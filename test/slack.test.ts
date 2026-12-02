@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { batchBody, checkReply, concernsOwner, explain, fromSocket, isOurs, MARK, SLACK_MANIFEST, slackOn, slackTokens, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
+import type { Cfg } from "../src/core";
+import { batchBody, checkReply, concernsOwner, explain, fromSocket, isOurs, MARK, modelLabel, replyBlocks, signature, SLACK_MANIFEST, slackOn, slackTokens, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
 
 const ev = (o: Record<string, unknown> = {}) => fromSocket({ type: "message", channel: "C1", channel_type: "channel", ts: "2.2", thread_ts: "1.1", user: "U2", text: "fyi", ...o }, "U1") as SlackEvent;
 
@@ -117,4 +118,23 @@ test("Socket Mode: each envelope is acknowledged after the event was handed over
     expect(order).toEqual(["event 1.1", "ack e1", "ack e2"]);
     expect(got[0]).toMatchObject({ channel: "D9", dm: true, text: "ping" });
   } finally { server.stop(true); }
+});
+
+test("replies are signed like Noop's GitHub comments, in muted text under the reply", () => {
+  const cfg = {} as Cfg;
+  const sig = signature(cfg, "U1", "lead", "claude-opus-5-5");
+  expect(sig).toBe("🤖 <https://huacnlee.github.io/noop|Noop> (lead) · Opus 5.5 acting for <@U1>");
+  expect(signature({ slack: { signature: "— sent by Noop for the owner" } } as Cfg, "U1", "lead", "claude-sonnet-5-5")).toContain("Sonnet 5.5");
+  expect(signature({ slack: { signature: "Sent by my assistant" } } as Cfg, "U1")).toBe("Sent by my assistant");
+  expect(modelLabel("gpt-6-luna")).toBe("gpt-6-luna");
+  expect(modelLabel(undefined)).toBe("AI agent");
+
+  const m = replyBlocks("PR merged.\n", sig);
+  expect(m.blocks).toEqual([
+    { type: "section", text: { type: "mrkdwn", text: "PR merged." } },
+    { type: "context", elements: [{ type: "mrkdwn", text: sig }] },
+  ]);
+  // the fallback text carries the mark, so the reply coming back over the socket is known as Noop's
+  expect(isOurs({ acked: 0, threads: {}, sent: {} }, { ts: "7.7", text: m.text })).toBe(true);
+  expect(replyBlocks("x".repeat(3001), "").blocks.length).toBe(2);
 });

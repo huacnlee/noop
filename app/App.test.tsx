@@ -2461,7 +2461,7 @@ describe("commands", () => {
     const puts: any[] = [], sent: any[] = [];
     let keys: { name: string; updated: string }[] = [];
     const manifest = { display_information: { name: "Noop" }, settings: { socket_mode_enabled: true } };
-    let slack = { state: "off", received: 0, replied: 0, waiting: 0, rules: { enabled: false, channels: [] as string[], daily_limit: 10, signature: "— sent by Noop for the owner" }, manifest };
+    let slack = { state: "off", received: 0, replied: 0, waiting: 0, rules: { enabled: false, channels: [] as string[], daily_limit: 10, signature: "" }, manifest };
     const view = () => ({ current: {}, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2, slack }, options: { clis: [], autonomy: [] } });
     const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
       ...hub([]),
@@ -2511,6 +2511,13 @@ describe("commands", () => {
     await app.press("id:slack-save");
     await app.waitUntil(() => puts.length === 3);
     expect(puts[2]).toEqual({ slack: { channels: ["C0123ABCD", "C0456EFGH"] } });
+    // the signature: Noop's own by default, previewed as the muted line under a reply
+    await app.waitFor("text:🤖 Noop (lead) · Opus 5.5 acting for @you");
+    await app.type("id:slack-signature", "Sent by my assistant");
+    await app.waitFor("text:Sent by my assistant");
+    await app.press("id:slack-save");
+    await app.waitUntil(() => puts.length === 4);
+    expect(puts[3]).toEqual({ slack: { signature: "Sent by my assistant" } });
   });
 
   test("settings edits the IP allow-list as a draft and saves it once", async () => {

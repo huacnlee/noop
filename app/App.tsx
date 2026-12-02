@@ -176,6 +176,7 @@ import {
   everyLabel,
   patches,
   slackChannels,
+  slackSignature,
   slackCreateUrl,
   type SlackView,
   MEDIA_DAYS,
@@ -4842,9 +4843,14 @@ function SlackSettings(props: { settings: Settings; Wrap: (p: { title: string; h
                 value={signature() ?? v().rules.signature}
                 onChange={signature.set}
                 onSubmit={saveSignature}
-                hint={L("Added under every reply Noop sends for you; empty for none.", "附在 Noop 代你发出的每条回复下面；留空则不加。")}
+                placeholder={slackSignature(v().user)}
+                hint={L("Shown in grey under every reply Noop sends for you. Empty: Noop's own signature, as on its GitHub comments.", "以灰色小字附在 Noop 代你发出的每条回复下面。留空则用 Noop 的默认署名，和 GitHub 回复的署名一致。")}
                 testID="slack-signature"
               />
+              <View testID="slack-signature-preview" style={{ gap: 4, paddingLeft: 10, borderLeftWidth: 3, borderColor: colors.border }}>
+                <Text style={{ fontSize: 13.5, color: colors.text }}>{L("Thanks, the fix is in #477.", "谢谢，已在 #477 修复。")}</Text>
+                <Text style={{ fontSize: 11.5, color: colors.faint }}>{(signature() ?? v().rules.signature).trim() || slackSignature(v().user)}</Text>
+              </View>
               <If when={channels() !== undefined || signature() !== undefined}>
                 <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
                   <Button label={L("Save", "保存")} size="sm" variant="primary" onPress={() => { saveChannels(); saveSignature(); }} testID="slack-save" />
