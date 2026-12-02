@@ -108,13 +108,13 @@
   },
   "dependencies": {
     "nsh-extra": {
-      "version": "^0.7.0",
+      "version": "^0.8.0",
       "features": [
         "speech"
       ]
     },
-    "nsh-icon": "^0.2.2",
-    "nsh-icon-lucide": "^0.2.1",
-    "nsmetry": "^0.1.0"
+    "nsh-icon": "^0.2.3",
+    "nsh-icon-lucide": "^0.2.3",
+    "nsmetry": "^0.1.1"
   }
 }
