@@ -32,7 +32,7 @@ import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, handleOwnerM
 import { addFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, ClaudeModel, FallbackModel, systemPrompt, dataActs, localStore, logBrain, think } from "./brain";
 import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
-import { adoptCloudUrl, readHubToml } from "./sync";
+import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, noteStuckRoutine, proposeBatch, resolveProposals, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
 import { CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, capOk, idTagFor, isPrimary, isCloudDeployHost, knownHostCaps, runningRev, setApprovalGate, setIdTag } from "./core";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode } from "./accounts";
@@ -899,6 +899,7 @@ export async function tick(cfg: Cfg, background = false) {
     await _pull();
     try { writeRules(); } catch (e) { console.error(`rules.md: ${e}`); }
     heartbeat(cfg, running, sample(cfg));
+    warnClockSkew(host);
     if (primary) {
       runRoutines(cfg, host, primary);
       try { const id = maybeCompactMemory(host); if (id) journal(host, `🗜 memory over budget → ${id} compaction`); } catch (e) { journal(host, `💥 memory compaction: ${e}`); }
@@ -1304,6 +1305,10 @@ async function status(cfg: Cfg, brief = false) {
     const r = await fetch(`${hub}/api/usage`, { headers: { Authorization: `Bearer ${cfg.server?.token}` }, signal: AbortSignal.timeout(5000) }).catch((e) => e as Error);
     const u = r instanceof Error || !r.ok ? null : await r.json().catch(() => null) as any;
     row("server", `${r instanceof Error ? bad("unreachable") : r.ok ? ok("connected") : warn(`HTTP ${r.status}`)}  ${hub}`);
+    if (!(r instanceof Error)) {
+      const skew = Date.parse(r.headers.get("date") ?? "") - Date.now();
+      if (Math.abs(skew) >= CLOCK_WARN_MS) row("clock", warn(`${skewText(skew)} off the server`) + C.dim("  sync this machine's time, or other machines see it offline"));
+    }
     if (shared && shared !== hub) row("", C.yellow(`shared config says ${shared}: switching on the next tick`));
     if (u?.free) {
       const pct = (k: string) => { const n = Math.round((100 * u[k]) / u.free[k]); return (n >= 80 ? C.red : n >= 50 ? C.yellow : C.green)(`${n}%`); };
@@ -1568,4 +1573,17 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
+}
+
+/** A clock this far off the server's is a misconfigured machine, not network delay. */
+const CLOCK_WARN_MS = 5 * 60_000;
+const skewText = (ms: number) => { const m = Math.round(Math.abs(ms) / 60_000); return `${ms > 0 ? "behind" : "ahead"} by ${m >= 90 ? `${(m / 60).toFixed(1)}h` : `${m}min`}`; };
+let skewWarned = 0;
+/** Tell the owner once per daemon (and again if it gets worse) that this machine's clock is wrong: heartbeats are already
+ *  stamped in server time, but task and journal times from this machine stay off until the clock is fixed (T-12561). */
+function warnClockSkew(host: string) {
+  const skew = clockSkewMs();
+  if (Math.abs(skew) < CLOCK_WARN_MS || Math.abs(skew) < 2 * Math.abs(skewWarned)) return;
+  skewWarned = skew;
+  journal(host, L(`⏰ this machine's clock is ${skewText(skew)} compared with the server: sync its system time`, `⏰ 本机时钟比服务器${skew > 0 ? "慢" : "快"}了 ${skewText(skew).replace(/^\w+ by /, "")}，请同步系统时间`));
 }
