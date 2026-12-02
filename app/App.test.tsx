@@ -1110,11 +1110,9 @@ describe("images", () => {
     await app.waitUntil(() => app.shows("text:Alpha body"));
     await app.press("id:doc-newer");
     await app.waitUntil(() => app.shows("text:Beta body"));
-    await app.press("id:doc-switch");
-    await app.waitFor("id:doc-switch-item");
-    expect(app.count("id:doc-switch-item")).toBe(2);
+    expect(app.count("id:doc-list-item")).toBe(2);
     expect(app.shows("text:stale.md")).toBe(false);
-    await app.press("id:doc-switch-item >> nth=1");
+    await app.press("id:doc-list-item >> nth=1");
     await app.waitUntil(() => app.shows("text:Alpha body"));
     await app.keyboard.press("Shift+Escape");
     await app.waitFor("label:Restore reader");

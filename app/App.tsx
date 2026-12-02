@@ -1005,7 +1005,7 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
         style={{ flexDirection: "row", alignItems: "center", gap: 2, height: size.bar, paddingLeft: 14, paddingRight: (props.wide && hasWindow ? titleBar().right : 0) + 8, borderBottomWidth: 0.5, borderColor: surfaceEdge(), backgroundColor: colors.background }}
       >
         <Icon name="document" size={16} tint={colors.muted} />
-        <If when={others().length > 1} else={
+        <If when={!props.wide && others().length > 1} else={
           <Text testID="doc-title" style={{ flex: 1, minWidth: 0, marginLeft: 8, marginRight: 6, fontSize: 13.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.doc.name}</Text>
         }>
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", marginLeft: 4, marginRight: 6 }}>
@@ -1033,6 +1033,8 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
               </MenuPanel>
             </Menu>
           </View>
+        </If>
+        <If when={others().length > 1}>
           {btn({ id: "doc-newer", icon: "chevron-up", label: L("Newer report", "较新的报告"), disabled: at() <= 0, onPress: () => go(-1) })}
           {btn({ id: "doc-older", icon: "chevron-down", label: L("Older report", "较早的报告"), disabled: at() < 0 || at() >= others().length - 1, onPress: () => go(1) })}
         </If>
@@ -1046,6 +1048,22 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
         </If>
         {btn({ id: "doc-close", icon: "close", label: L("Close reader", "关闭阅读栏"), onPress: props.onClose })}
       </View>
+      <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
+      <If when={props.wide && others().length > 1}>
+        {/* every recent report stays listed beside the text, so switching is one click */}
+        <Scroll testID="doc-list" style={{ width: 220, flexShrink: 0, borderRightWidth: 0.5, borderColor: surfaceEdge() }}>
+          <View style={{ padding: 6, gap: 1 }}>
+            {others().map((r) => { const d = () => r; const on = () => d().src === props.doc.src; return (
+              <View role="button" testID="doc-list-item" accessibilityLabel={d().name} onPress={() => { if (!on()) props.onPick?.(d()); }}
+                hoverStyle={{ backgroundColor: alpha(colors.text, 0.05) }}
+                style={{ gap: 2, paddingHorizontal: 8, paddingVertical: 6, borderRadius: radius.control, cursor: "default", backgroundColor: on() ? alpha(colors.text, 0.08) : "transparent" }}>
+                <Text style={{ fontSize: 13, color: colors.text, fontWeight: on() ? "600" : "400", numberOfLines: 1 }}>{d().name}</Text>
+                <Text style={{ fontSize: 11.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{docDay(d().ts)}</Text>
+              </View>
+            ); })}
+          </View>
+        </Scroll>
+      </If>
       <Scroll style={{ flex: 1 }} onTouchStartCapture={releaseKeyboard}>
         <View selectable style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: 12, paddingHorizontal: props.wide ? 28 : 20, paddingTop: 28, paddingBottom: 48 }}>
           <If when={body().text !== null} else={
@@ -1060,6 +1078,7 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
           </If>
         </View>
       </Scroll>
+      </View>
     </View>
   );
 }
