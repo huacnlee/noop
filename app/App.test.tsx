@@ -2526,21 +2526,64 @@ describe("commands", () => {
     expect(sent[0]).toEqual({ name: "SLACK_APP_TOKEN", value: "xapp-1-A0-live" });
     await app.waitUntil(() => app.count("id:slack-key-set-SLACK_APP_TOKEN") === 0);
     expect(app.shows("text:xapp-1-A0-live")).toBe(false);
-    // the rules
+    // the rules: the daily limit is a dropdown
+    await app.press("id:slack-limit-menu");
     await app.press("id:slack-limit-0");
     await app.waitUntil(() => puts.length === 2);
     expect(puts[1]).toEqual({ slack: { daily_limit: 0 } });
-    await app.type("id:slack-channels", "https://acme.slack.com/archives/C0123ABCD, c0456efgh");
-    await app.press("id:slack-save");
+    // channels are a list: DMs always, add by link or ID (several at once), remove one by one; each change saves
+    await app.waitFor("id:slack-channel-dm");
+    await app.press("id:slack-channel-add");
+    await app.waitFor("id:slack-channel-editor");
+    await app.type("id:slack-channel-entry", "not a channel");
+    await app.press("id:slack-channel-confirm");
+    await app.waitFor("id:slack-channel-note");
+    await app.type("id:slack-channel-entry", "https://acme.slack.com/archives/C0123ABCD, c0456efgh");
+    await app.press("id:slack-channel-confirm");
     await app.waitUntil(() => puts.length === 3);
     expect(puts[2]).toEqual({ slack: { channels: ["C0123ABCD", "C0456EFGH"] } });
+    await app.waitFor("id:slack-channel-C0456EFGH");
+    await app.press("id:slack-channel-remove-C0123ABCD");
+    await app.waitUntil(() => puts.length === 4);
+    expect(puts[3]).toEqual({ slack: { channels: ["C0456EFGH"] } });
+    await app.waitUntil(() => app.count("id:slack-channel-C0123ABCD") === 0);
     // the signature: Noop's own by default, previewed as the muted line under a reply
     await app.waitFor("text:🤖 Noop (lead) · Opus 5.5 acting for @you");
     await app.type("id:slack-signature", "Sent by my assistant");
     await app.waitFor("text:Sent by my assistant");
     await app.press("id:slack-save");
-    await app.waitUntil(() => puts.length === 4);
-    expect(puts[3]).toEqual({ slack: { signature: "Sent by my assistant" } });
+    await app.waitUntil(() => puts.length === 5);
+    expect(puts[4]).toEqual({ slack: { signature: "Sent by my assistant" } });
+  });
+
+  test("settings keeps a saved switch on when the cloud answers with the old effective settings", async () => {
+    // through the cloud a save updates only `current`; `effective` stays as the primary last reported it
+    const puts: any[] = [];
+    let current: Record<string, any> = {};
+    const slack = { state: "off", received: 0, replied: 0, waiting: 0, rules: { enabled: false, channels: [] as string[], daily_limit: 10, signature: "" }, manifest: {} };
+    const view = () => ({ current, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2, slack }, options: { clis: [], autonomy: [] } });
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+      ...hub([]),
+      [`GET ${URL}/api/settings`]: () => ({ body: view() }),
+      [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => {
+        const p = JSON.parse(r.body!); puts.push(p);
+        current = { ...current, slack: { ...current.slack, ...p.slack } };
+        return { body: view() };
+      },
+    } });
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.press("id:settings-tab-slack");
+    await app.waitFor("id:slack-status");
+    await app.press("id:slack-enabled");
+    await app.waitUntil(() => puts.length === 1);
+    await app.waitFor("text:Saved");
+    await app.waitFor("text:Connecting…");
+    await app.waitUntil(() => app.accessibility("id:slack-enabled")?.checked === "true");
+    await app.press("id:slack-limit-menu");
+    await app.press("id:slack-limit-5");
+    await app.waitUntil(() => puts.length === 2);
+    await app.waitFor("text:5 replies");
   });
 
   test("settings edits the IP allow-list as a draft and saves it once", async () => {

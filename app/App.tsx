@@ -176,6 +176,7 @@ import {
   everyLabel,
   patches,
   slackChannels,
+  settingsShown,
   slackSignature,
   slackCreateUrl,
   type SlackView,
@@ -3453,18 +3454,10 @@ function createSettings(hub: Hub) {
     }
     return result;
   }
-  function displayed(v: SettingsView): SettingsView {
-    const current = v.current as { clis?: { agents?: Record<string, string[]> }; autonomy?: { agents?: Record<string, string> }; routines?: Record<string, { enabled?: boolean; every?: string }>; host?: { max_parallel?: number } };
-    return { ...v, effective: { ...v.effective,
-      agents: v.effective.agents.map((a) => ({ ...a, clis: current.clis?.agents?.[a.id] ?? a.clis, autonomy: current.autonomy?.agents?.[a.id] ?? a.autonomy })),
-      routines: v.effective.routines.map((r) => ({ ...r, ...current.routines?.[r.name] })),
-      max_parallel: current.host?.max_parallel ?? v.effective.max_parallel,
-    } };
-  }
   function refresh() {
     if (!confirmed) return;
     const current = pending.reduce((state, item) => merge(state, item.patch), confirmed.current);
-    view.set(displayed({ ...confirmed, current }));
+    view.set(settingsShown({ ...confirmed, current }));
   }
   const load = () => {
     error.set("");
@@ -4762,6 +4755,69 @@ const slackError = (code?: string) =>
   : code ?? "";
 const slackShort = (v: SlackView | undefined) => v ? SLACK_STATE(v).label : undefined;
 const SLACK_LIMITS = [0, 5, 10, 20];
+const slackLimitLabel = (n: number) => n === 0 ? L("Never, ask me", "不代答，全部问我") : L(`${n} replies`, `${n} 条`);
+
+/** The channels Noop may answer in: DMs first (always), one row per channel with Remove, then Add. Each change saves. */
+function SlackChannelRows(props: { channels: string[]; save: (list: string[]) => Promise<void> | void }) {
+  const adding = signal(false), entry = signal(""), note = signal("");
+  const parsed = () => slackChannels(entry());
+  const openAdd = () => { entry.set(""); note.set(""); adding.set(true); };
+  const add = () => {
+    const ids = parsed();
+    if (!ids.length) return note.set(L("Paste a channel link or ID (it starts with C, e.g. C0123ABCD)", "请粘贴频道链接或 ID（以 C 开头，如 C0123ABCD）"));
+    const fresh = ids.filter((c) => !props.channels.includes(c));
+    if (!fresh.length) return note.set(L("Already on the list", "已经在列表里"));
+    adding.set(false);
+    void props.save([...props.channels, ...fresh]);
+  };
+  return (
+    <>
+      <SettingsItem first testID="slack-channel-dm" style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{L("Direct messages", "私信")}</Text>
+          <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{L("Always allowed", "始终允许")}</Text>
+        </View>
+      </SettingsItem>
+      <Each of={props.channels} key={(c) => c}>
+        {(c) => (
+          <SettingsItem testID={`slack-channel-${c()}`} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Text style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{`#${c()}`}</Text>
+            <IconButton testID={`slack-channel-remove-${c()}`} icon="close" label={L(`Remove ${c()}`, `移除 ${c()}`)} size="sm" onPress={() => void props.save(props.channels.filter((x) => x !== c()))} />
+          </SettingsItem>
+        )}
+      </Each>
+      <SetRow label={L("Add channel", "添加频道")} tone="accent" leading={<Icon name="plus" size={16} tint={colors.info} />} onPress={openAdd} testID="slack-channel-add" />
+      <FormDialog
+        testID="slack-channel-editor"
+        open={adding()}
+        onClose={() => adding.set(false)}
+        title={L("Add channel", "添加频道")}
+        subtitle={L("In Slack: channel name → Copy link, or the ID at the bottom of the channel details", "在 Slack 里：点频道名 → 复制链接，或频道详情底部的 ID")}
+        footer={
+          <>
+            <View style={{ flex: 1 }} />
+            <Button label={L("Cancel", "取消")} variant="ghost" onPress={() => adding.set(false)} testID="slack-channel-cancel" />
+            <Button label={L("Add", "添加")} variant="primary" disabled={!entry().trim()} onPress={add} testID="slack-channel-confirm" />
+          </>
+        }
+      >
+        <Field
+          label={L("Channel link or ID", "频道链接或 ID")}
+          value={entry()}
+          onChange={(v) => { entry.set(v); note.set(""); }}
+          placeholder="https://acme.slack.com/archives/C0123ABCD"
+          testID="slack-channel-entry"
+          autoFocus
+          hint={parsed().length > 1 ? L(`Adds ${parsed().length} channels`, `将添加 ${parsed().length} 个频道`) : L("Several at once: separate with commas", "一次添加多个：用逗号分隔")}
+          onSubmit={add}
+        />
+        <If when={note()}>
+          <Text testID="slack-channel-note" style={{ fontSize: 13, color: colors.danger }}>{note()}</Text>
+        </If>
+      </FormDialog>
+    </>
+  );
+}
 
 /** Settings → Slack: turn it on, connect the workspace in three steps, and set what Noop may answer by itself.
  *  `Wrap` is the page's section (Group on wide pages, Section on phones). */
@@ -4775,9 +4831,7 @@ function SlackSettings(props: { settings: Settings; Wrap: (p: { title: string; h
   const has = (name: string) => (st.secrets() ?? []).find((k) => k.name === name);
   const d = st.secretDraft;
   const openKey = (name: string) => { d.name.set(name); d.value.set(""); d.note.set(""); d.editing.set(name); };
-  const channels = signal<string | undefined>(undefined);
   const signature = signal<string | undefined>(undefined);
-  const saveChannels = () => { if (channels() === undefined) return; void save(patches.slack({ channels: slackChannels(channels()!) })); channels.set(undefined); };
   const saveSignature = () => { if (signature() === undefined) return; void save(patches.slack({ signature: signature()! })); signature.set(undefined); };
   const create = () => { const m = sv()?.manifest; if (m) void openUrl(slackCreateUrl(m)).catch(() => st.error.set(L("Could not open the browser", "无法打开浏览器"))); };
   return (
@@ -4834,24 +4888,31 @@ function SlackSettings(props: { settings: Settings; Wrap: (p: { title: string; h
             "Noop answers by itself only with facts it checked or decisions you already made, never agreeing, promising, naming dates or money for you, once per thread, and not after you replied. These rules are enforced in code. Everything else waits for you.",
             "只有查证过的事实或你已有的决策先例才会代答；不替你同意、承诺，不提日期和金额；每个讨论串最多一次，你回复过就不再代答。这些规则由程序强制执行，其余一律等你决定。",
           )}>
-            <Choices
-              label={L("Per day", "每天最多")}
-              choices={SLACK_LIMITS.map((n) => ({ id: String(n), label: n === 0 ? L("Never, always ask me", "不代答，全部问我") : L(`Up to ${n} replies a day`, `每天最多 ${n} 条`), testID: `slack-limit-${n}` }))}
-              selected={String(v().rules.daily_limit)}
-              onPick={(id) => void save(patches.slack({ daily_limit: Number(id) }))}
-            />
+            <SettingsItem first testID="slack-limit" style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{L("Replies per day", "每天代答上限")}</Text>
+                <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 2 }}>{L("Past the limit, every message waits for you", "超过上限后，消息都等你处理")}</Text>
+              </View>
+              <Dropdown
+                testID="slack-limit-menu"
+                label={L("Up to", "上限")}
+                value={slackLimitLabel(v().rules.daily_limit)}
+                options={SLACK_LIMITS.map((n) => ({ id: String(n), label: slackLimitLabel(n), testID: `slack-limit-${n}` }))}
+                selected={String(v().rules.daily_limit)}
+                onPick={(id) => void save(patches.slack({ daily_limit: Number(id) }))}
+              />
+            </SettingsItem>
+          </W>
+          <W title={L("Where it may answer", "允许代答的地方")} hint={L(
+            "DMs are always allowed. Add the channels where Noop may also answer for you; anywhere else it only brings you a decision.",
+            "私信始终允许。再添加允许 Noop 代答的频道；其他地方只整理成决策卡交给你。",
+          )}>
+            <SlackChannelRows channels={v().rules.channels} save={(list) => save(patches.slack({ channels: list }))} />
+          </W>
+          <W title={L("Signature", "署名")}>
             <View style={{ gap: 12, paddingHorizontal: 14, paddingVertical: 12 }}>
               <Field
-                label={L("Channels it may answer in", "允许代答的频道")}
-                value={channels() ?? v().rules.channels.join(", ")}
-                onChange={channels.set}
-                onSubmit={saveChannels}
-                placeholder="C0123ABCD, C0456EFGH"
-                hint={L("DMs are always allowed. Channel IDs or links, separated by commas; empty = DMs only.", "私信始终允许。填频道 ID 或链接，用逗号分隔；留空则只代答私信。")}
-                testID="slack-channels"
-              />
-              <Field
-                label={L("Signature", "署名")}
+                label={L("Shown under each reply", "附在每条回复下")}
                 value={signature() ?? v().rules.signature}
                 onChange={signature.set}
                 onSubmit={saveSignature}
@@ -4863,9 +4924,9 @@ function SlackSettings(props: { settings: Settings; Wrap: (p: { title: string; h
                 <Text style={{ fontSize: 13.5, color: colors.text }}>{L("Thanks, the fix is in #477.", "谢谢，已在 #477 修复。")}</Text>
                 <Text style={{ fontSize: 11.5, color: colors.faint }}>{(signature() ?? v().rules.signature).trim() || slackSignature(v().user)}</Text>
               </View>
-              <If when={channels() !== undefined || signature() !== undefined}>
+              <If when={signature() !== undefined}>
                 <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-                  <Button label={L("Save", "保存")} size="sm" variant="primary" onPress={() => { saveChannels(); saveSignature(); }} testID="slack-save" />
+                  <Button label={L("Save", "保存")} size="sm" variant="primary" onPress={saveSignature} testID="slack-save" />
                 </View>
               </If>
             </View>

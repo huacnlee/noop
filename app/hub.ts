@@ -360,6 +360,35 @@ export function everyLabel(every: string): string {
 }
 export const intervalsWith = (every: string) => (INTERVALS.includes(every) ? INTERVALS : [...INTERVALS, every]);
 
+/** The settings as the page shows them: what was saved (`current`) laid over what the primary last reported
+ *  (`effective`). Through the cloud a save only updates `current` until the primary reports back, so every control
+ *  that reads `effective` must find its saved value here, or it snaps back after "Saved". */
+export function settingsShown(v: SettingsView): SettingsView {
+  const current = (v.current ?? {}) as {
+    clis?: { agents?: Record<string, string[]> };
+    autonomy?: { agents?: Record<string, Autonomy> };
+    routines?: Record<string, { enabled?: boolean; every?: string }>;
+    host?: { max_parallel?: number };
+    media_days?: number;
+    fleet?: { host_priority?: Record<string, number> };
+    slack?: Partial<SlackRules>;
+  };
+  const e = v.effective;
+  const saved = current.slack ?? {};
+  const rules = e.slack && Object.fromEntries(Object.entries(saved).filter(([k, x]) => k in e.slack!.rules && x !== undefined && x !== null));
+  // turned on or off but the primary hasn't answered yet: say so instead of the old state
+  const state = e.slack && typeof saved.enabled === "boolean" && saved.enabled !== e.slack.rules.enabled
+    ? (saved.enabled ? "connecting" : "off") : e.slack?.state;
+  return { ...v, effective: { ...e,
+    agents: e.agents.map((a) => ({ ...a, clis: current.clis?.agents?.[a.id] ?? a.clis, autonomy: current.autonomy?.agents?.[a.id] ?? a.autonomy })),
+    routines: e.routines.map((r) => ({ ...r, ...current.routines?.[r.name] })),
+    max_parallel: current.host?.max_parallel ?? e.max_parallel,
+    media_days: current.media_days ?? e.media_days,
+    hosts: e.hosts?.map((h) => ({ ...h, priority: current.fleet?.host_priority?.[h.host] ?? h.priority })),
+    slack: e.slack && { ...e.slack, state: state!, rules: { ...e.slack.rules, ...rules } },
+  } };
+}
+
 /** The PUT bodies the settings screen sends (whitelisted keys of the hub). */
 /** How long images are kept, in days: the choices and the one in force (7 by default). */
 export const MEDIA_DAYS = [7, 14, 30, 90];
@@ -379,7 +408,7 @@ export type SlackView = {
 /** The page on api.slack.com that creates the Noop app from its manifest, filled in. */
 export const slackCreateUrl = (manifest: unknown) => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(manifest))}`;
 /** Channel IDs typed by the owner ("C0123ABCD, C0456" or links to them) → the IDs. */
-export const slackChannels = (text: string): string[] => [...new Set((text.toUpperCase().match(/\b[CGD][A-Z0-9]{6,14}\b/g) ?? []))];
+export const slackChannels = (text: string): string[] => [...new Set((text.toUpperCase().match(/\b[CGD](?=[A-Z0-9]*\d)[A-Z0-9]{6,14}\b/g) ?? []))];
 /** How Noop's default signature reads in Slack (src/slack.ts `signature`), for the settings preview. */
 export const slackSignature = (user?: string) => `🤖 Noop (lead) · Opus 5.5 acting for @${user || "you"}`;
 
