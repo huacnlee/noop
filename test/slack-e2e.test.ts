@@ -3,7 +3,7 @@
 // Covers what the owner checks in a real workspace: the status turns connected, DMs and @mentions become one task,
 // a fact reply goes out once per thread, and nothing is posted where the owner already answered.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { P } from "../src/core";
 import { readState, replyCmd, slackStatus, superviseSlack } from "../src/slack";
 
@@ -28,7 +28,8 @@ const push = (event: Record<string, unknown>) => {
   for (const ws of sockets) ws.send(JSON.stringify({ type: "events_api", envelope_id: `e${n}`, payload: { event: msg } }));
   return msg.ts as string;
 };
-const taskFiles = () => existsSync(P("tasks", "inbox")) ? readdirSync(P("tasks", "inbox")) : [];
+// other test files share this hub, so find the batch task by the id the watch recorded, not by counting files
+const batchTask = () => { const id = readState().task; return id && existsSync(P("tasks", "inbox", `${id}.md`)) ? P("tasks", "inbox", `${id}.md`) : ""; };
 
 beforeAll(async () => {
   server = Bun.serve({
@@ -84,8 +85,8 @@ test("Slack end to end: connected, DM and @ become one task, one fact reply per 
   const dm = push({ channel: "D9", channel_type: "im", user: PEER, text: "Is PR #12 merged?" });
   const at = push({ channel: "C1", channel_type: "channel", user: PEER, text: `<@${OWNER}> where is the release checklist?` });
   push({ channel: "C1", channel_type: "channel", user: PEER, text: "lunch anyone?" });
-  await until(() => taskFiles().length === 1);
-  const body = readFileSync(P("tasks", "inbox", taskFiles()[0]!), "utf8");
+  await until(() => !!batchTask() && readState().acked === 2);
+  const body = readFileSync(batchTask(), "utf8");
   expect(body).toContain("Is PR #12 merged?");
   expect(body).toContain("release checklist");
   expect(body).not.toContain("lunch");
