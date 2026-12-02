@@ -245,6 +245,22 @@ export function newTask(title: string, body = "", o: TaskOpts = {}): string {
 
 export const which = (bin: string) => Bun.which(bin) !== null;
 
+/** The argv to spawn for `cmd`. On Windows an npm-installed CLI (`codex`) is a `.cmd` shim, and Bun refuses to pass an
+ *  argument holding `"` (the TOML strings of `-c approval_policy="never"` or an MCP server) through cmd.exe, so every
+ *  Codex run crashed before it started. Run the shim's Node entry point directly instead; anything else is unchanged. */
+export function unshim(cmd: string[], platform: string = process.platform, find: (bin: string) => string | null = Bun.which): string[] {
+  if (platform !== "win32" || !cmd.length) return cmd;
+  const bin = find(cmd[0]!);
+  if (!bin || !/\.(cmd|bat)$/i.test(bin)) return cmd;
+  let text = "";
+  try { text = readFileSync(bin, "utf8"); } catch { return cmd; }
+  const entry = text.match(/"%(?:dp0%|~dp0)\\?([^"%]+\.[cm]?js)"/i)?.[1];
+  if (!entry) return cmd;
+  const dir = dirname(bin);
+  const node = existsSync(join(dir, "node.exe")) ? join(dir, "node.exe") : find("node") ?? "node";
+  return [node, join(dir, entry), ...cmd.slice(1)];
+}
+
 /** Which CLI runs a task, strongest first:
  *  1. a CLI pinned on the task itself (`noop add --cli …`, a routine's `cli`): the owner naming one for this task;
  *  2. the owner's per-member config (Settings → Members → `clis.agents`): policy for that agent, not a suggestion;
