@@ -172,7 +172,7 @@ describe("login", () => {
     expect(log.logouts).toBe(1);
     expect(app.storage()["hub.token"]).toBe(undefined);
   });
-  test("the server address, email and IPs stay masked until the eye shows them", async () => {
+  test("the server address, email and IPs show as **** until the one privacy switch shows them", async () => {
     const app = await open("./App.tsx", {
       storage: { ...STORAGE, "hub.url": "https://noop.example.io", "hub.email": "ceo@example.com" }, width: 1200, height: 800, platform: "macos",
       network: {
@@ -182,21 +182,29 @@ describe("login", () => {
       },
     });
     await app.press("id:user-menu");
-    expect(app.shows("text:ceo@•••.com")).toBe(true);
-    expect(app.shows("text:ceo@example.com")).toBe(false);
+    expect(app.shows("text:****")).toBe(true);
+    expect(app.shows("example")).toBe(false);
     await app.press("id:settings");
     await app.press("id:settings-tab-account");
     await app.waitFor("id:account-url");
-    expect(app.shows("text:noop.example.io")).toBe(false);
-    expect(app.count("text:noop.•••.io")).toBe(2);
-    await app.waitFor("text:203.•••.•••.7");
-    await app.press("id:account-reveal");
-    await app.waitFor("text:https://noop.example.io");
-    expect(app.shows("text:noop.example.io")).toBe(true);
+    await app.waitFor("id:show-private");
+    expect(app.shows("example")).toBe(false);
+    expect(app.shows("203.0")).toBe(false);
+    expect(app.count("text:****")).toBeGreaterThanOrEqual(3); // sidebar tile, account row, allow-list row
+    await app.press("id:show-private");
+    await app.waitFor("text:noop.example.io");
+    expect(app.count("text:noop.example.io")).toBe(2);
     expect(app.shows("text:203.0.113.7")).toBe(true);
-    await app.press("id:settings-reveal");
+    expect(app.storage()["hub.showPrivate"]).toBe("1");
+    await app.press("id:show-private");
     await app.waitUntil(() => !app.shows("text:203.0.113.7"));
-    expect(app.count("text:noop.•••.io")).toBe(2);
+    expect(app.shows("example")).toBe(false);
+    expect(app.storage()["hub.showPrivate"]).toBe("0");
+  });
+  test("showing private info is remembered on this device", async () => {
+    const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.email": "ceo@example.com", "hub.showPrivate": "1" }, width: 1200, height: 800, platform: "macos", network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } } });
+    await app.press("id:user-menu");
+    expect(app.shows("text:ceo@example.com")).toBe(true);
   });
   test("the settings sidebar searches sections by name and by what is on them", async () => {
     const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } } });
@@ -1022,10 +1030,8 @@ describe("channel", () => {
     await app.waitFor("id:rev-linux-box");
     expect(app.shows("c1cc085")).toBe(true);
     await app.waitFor("id:lan-linux-box");
-    expect(app.shows("192.•••.•••.20")).toBe(true);
-    await app.press("id:lan-reveal-linux-box");
-    expect(app.shows("192.168.1.20")).toBe(true);
-    await app.press("id:lan-reveal-linux-box");
+    expect(app.shows("text:****")).toBe(true);
+    expect(app.shows("192.168.1.20")).toBe(false);
     expect(app.count("id:primary-linux-box")).toBe(1); // marked on its page, not in the sidebar
     await app.press("id:user-menu");
     await app.press("id:settings");
@@ -2145,7 +2151,7 @@ describe("phones", () => {
       await app.waitFor("id:phone-settings");
       for (const t of ["Notifications", "Members", "Routines", "Parallelism", "Commands", "MCP", "Claude", "Storage", "Version", "Rules & memory"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
       // The connection opens the index as a card: the server and its status.
-      expect(app.shows("id:phone-settings >> id:settings-section-account >> text:•••.test")).toBe(true);
+      expect(app.shows("id:phone-settings >> id:settings-section-account >> text:****")).toBe(true);
       // The index lists sections only; their rows live on the pages they push.
       expect(app.shows("id:phone-settings >> text:Sign out")).toBe(false);
       expect(app.shows("id:member-reporter")).toBe(false);

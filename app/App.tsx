@@ -262,6 +262,7 @@ async function loadConfig(): Promise<Boot> {
   }
   const saved = await Storage.getItem(LANG_KEY);
   if (saved === "en" || saved === "zh") lang.set(saved);
+  revealed.set((await Storage.getItem(PRIVATE_KEY)) === "1");
   let url = (await Storage.getItem(KEYS.url)) ?? "";
   const token = (await Storage.getItem(KEYS.token)) ?? "";
   if (!url && page.origin) url = page.origin;
@@ -2433,8 +2434,7 @@ function MachineDetail(props: { hub: Hub; host: string; wide: boolean; onTask: (
             <If when={h()!.lan}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Text style={{ fontSize: 14, color: colors.muted }}>{L("LAN IP", "局域网 IP")}</Text>
-                <Text testID={`lan-${h()!.host}`} style={{ userSelect: "text", fontFamily: MONO, fontSize: 13, color: colors.text }}>{priv(h()!.lan!, maskIp)}</Text>
-                <RevealButton testID={`lan-reveal-${h()!.host}`} />
+                <Text testID={`lan-${h()!.host}`} style={{ userSelect: "text", fontFamily: MONO, fontSize: 13, color: colors.text }}>{priv(h()!.lan!)}</Text>
               </View>
             </If>
           </View>
@@ -2479,7 +2479,7 @@ function MachineDetail(props: { hub: Hub; host: string; wide: boolean; onTask: (
                               <Text style={{ fontSize: 14, color: colors.text, numberOfLines: 1 }}>
                                 {[a().auth === "api" ? L("API key", "API Key") : L("Subscription", "订阅"), a().name === "default" || a().name === "api" ? "" : a().name, a().model].filter(Boolean).join(" · ")}
                               </Text>
-                              <Text style={{ userSelect: "text", fontSize: 12.5, color: colors.muted, numberOfLines: 1 }}>{a().identity ?? L("Account unknown", "账号未知")}</Text>
+                              <Text style={{ userSelect: "text", fontSize: 12.5, color: colors.muted, numberOfLines: 1 }}>{a().identity ? (a().identity!.includes("@") ? priv(a().identity!) : a().identity) : L("Account unknown", "账号未知")}</Text>
                             </View>
                             <If when={a().active || pinned(a())} else={<If when={list().length > 1}>
                               <Button size="sm" variant="secondary" label={L("Use", "使用")} disabled={pending() === c()} onPress={() => void switchAuth(c(), pinOf(a()))} testID={`auth-use-${c()}-${a().name}`} />
@@ -2919,7 +2919,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; reads: MessageReads
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <Text style={{ fontSize: 20, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{account() || L("Account", "账户")}</Text>
                 <If when={email()}>
-                  <Text style={{ fontSize: 14, color: colors.muted, numberOfLines: 1 }}>{priv(email(), maskEmail)}</Text>
+                  <Text style={{ fontSize: 14, color: colors.muted, numberOfLines: 1 }}>{priv(email())}</Text>
                 </If>
               </View>
             </View>
@@ -2981,7 +2981,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; reads: MessageReads
         <View style={{ flex: 1, minWidth: 0, gap: touch ? 4 : 1 }}>
           <Text style={{ fontSize: m.name, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{account() || L("Account", "账户")}</Text>
           <If when={email()}>
-            <Text style={{ fontSize: m.mail, color: colors.muted, numberOfLines: 1 }}>{priv(email(), maskEmail)}</Text>
+            <Text style={{ fontSize: m.mail, color: colors.muted, numberOfLines: 1 }}>{priv(email())}</Text>
           </If>
         </View>
       </View>
@@ -3606,7 +3606,7 @@ const TAB_WORDS: Record<SettingsTab, string> = {
   storage: "images media retention 图片 保留 媒体",
   version: "update upgrade machines code 更新 升级 代码",
   rules: "memory preferences decisions 记忆 偏好 决策",
-  account: "sign out logout server connection language ip allow 退出 登录 服务器 连接 语言 白名单",
+  account: "sign out logout server connection language ip allow privacy hide show email 退出 登录 服务器 连接 语言 白名单 隐私 隐藏 显示 邮箱",
 };
 
 /** The settings sections whose name or contents match the sidebar's search. */
@@ -3619,46 +3619,21 @@ const matchTabs = (q: string): Set<SettingsTab> => {
 };
 
 /**
- * The server address, the sign-in email and IP addresses stay masked until an eye button shows them, so a screenshot or
- * someone looking over the shoulder does not leak them. Never stored: every launch starts hidden.
+ * The server address, the sign-in email, account emails and IP addresses show as `****` while private info is hidden, so a
+ * screenshot or someone looking over the shoulder does not leak them. One switch on the Account page shows or hides all of
+ * them; hidden is the default and the choice is kept on this device.
  */
+const PRIVATE_KEY = "hub.showPrivate";
 const revealed = signal(false);
-const MASK = "•••";
-const maskIp = (v: string) => {
-  const [ip, bits] = v.split("/");
-  const parts = ip.split(".");
-  const masked = parts.length === 4 ? `${parts[0]}.${MASK}.${MASK}.${parts[3]}` : `${ip.split(":")[0]}:${MASK}`;
-  return bits === undefined ? masked : `${masked}/${bits}`;
-};
-const maskHost = (url: string) => {
-  const host = url.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-  if (isDemo(url)) return host;
-  const name = host.replace(/:\d+$/, "");
-  if (/^[\d.]+$/.test(name) || name.includes(":")) return maskIp(name);
-  const labels = name.split(".");
-  return labels.length >= 3 ? `${labels[0]}.${MASK}.${labels.at(-1)}` : labels.length === 2 ? `${MASK}.${labels[1]}` : MASK;
-};
-const maskEmail = (email: string) => {
-  const [user, domain = ""] = email.split("@");
-  const tld = domain.includes(".") ? domain.slice(domain.lastIndexOf(".")) : "";
-  return `${user}@${MASK}${tld}`;
-};
-/** `value` as it is when revealed, else masked. */
-const priv = (value: string, mask: (v: string) => string) => revealed() ? value : mask(value);
-/** The server as a title: its host without the scheme, masked unless revealed. */
-const hostText = (url: string) => revealed() ? url.replace(/^https?:\/\//, "") : maskHost(url);
-/** The eye that shows or hides every masked address at once. */
-function RevealButton(props: { testID?: string }) {
-  return (
-    <IconButton
-      testID={props.testID ?? "reveal"}
-      icon={revealed() ? "eye-off" : "eye"}
-      label={revealed() ? L("Hide addresses", "隐藏地址") : L("Show addresses", "显示地址")}
-      size="sm"
-      selected={revealed()}
-      onPress={() => revealed.set(!revealed())}
-    />
-  );
+const MASK = "****";
+const setRevealed = (on: boolean) => { revealed.set(on); void Storage.setItem(PRIVATE_KEY, on ? "1" : "0"); };
+/** `value` as it is while private info is shown, else `****`. */
+const priv = (value: string) => revealed() ? value : MASK;
+/** The server as a title: its host without the scheme, `****` while hidden (the public demo hub stays readable). */
+const hostText = (url: string) => revealed() || isDemo(url) ? url.replace(/^https?:\/\//, "") : MASK;
+/** The one switch that shows or hides every private value in the app. */
+function PrivateSwitch() {
+  return <Switch testID="show-private" label={L("Show addresses and emails", "显示地址和邮箱")} checked={revealed()} onChange={setRevealed} />;
 }
 
 /** What the connection to the server is doing, for the settings' account card. */
@@ -3709,7 +3684,6 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
                     <Text testID="settings-conn" style={{ fontSize: 12, color: colors.muted, numberOfLines: 1 }}>{connLabel(props.hub.conn())}</Text>
                   </View>
                 </View>
-                <RevealButton testID="settings-reveal" />
               </View>
             </If>
             <Each of={SETTINGS_GROUPS.map((g) => g.filter((k) => found().has(k))).filter((g) => g.length > 0)}>
@@ -3902,8 +3876,7 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
           <View style={{ flexDirection: props.wide ? "row" : "column", alignItems: props.wide ? "center" : "stretch", gap: 10, paddingHorizontal: 14, paddingVertical: 11 }}>
             <View style={{ flex: props.wide ? 1 : undefined, flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Indicator status={props.hub.conn() === "live" ? "online" : props.hub.conn() === "unauthorized" || props.hub.conn() === "blocked" ? "error" : "waiting"} />
-              <Text testID="account-url" style={{ flex: 1, fontSize: 14, color: colors.text, numberOfLines: 1 }}>{priv(props.hub.cfg.url, maskHost)}</Text>
-              <RevealButton testID="account-reveal" />
+              <Text testID="account-url" style={{ flex: 1, fontSize: 14, color: colors.text, numberOfLines: 1 }}>{hostText(props.hub.cfg.url)}</Text>
             </View>
             <View style={{ flexDirection: "row", gap: 8 }}>
               <Button label={demoLabel(props.hub.cfg)} variant="outline" onPress={() => void toggleDemo(props.hub.cfg)} testID="switch-demo" />
@@ -3913,6 +3886,12 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
         </Group>
         <Group title={L("IP allow-list", "IP 白名单")} hint={ALLOW_HINT()}>
           <AllowIpRows hub={props.hub} />
+        </Group>
+        <Group title={L("Privacy", "隐私")} hint={L("Server addresses, emails and IPs show as **** while this is off, so screenshots and screen sharing stay safe.", "关闭时，服务器地址、邮箱和 IP 都显示为 ****，截图或共享屏幕时不会泄露。")}>
+          <SettingsItem first style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <Text style={{ flex: 1, fontSize: 14.5, color: colors.text }}>{L("Show addresses and emails", "显示地址和邮箱")}</Text>
+            <PrivateSwitch />
+          </SettingsItem>
         </Group>
         </If>
       </View>
@@ -4338,11 +4317,11 @@ function AllowIpRows(props: { hub: Hub }) {
       <Each of={list()} key={(v) => v}>
         {(v, i) => (
           <SettingsItem first={i() === 0} testID={`allow-row-${v()}`} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <Text style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{priv(v(), maskIp)}</Text>
+            <Text style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{priv(v())}</Text>
             <If when={mine(v())}>
               <Badge label={L("This device", "本设备")} variant="info" />
             </If>
-            <IconButton testID={`allow-remove-${v()}`} icon="close" label={L(`Remove ${priv(v(), maskIp)}`, `移除 ${priv(v(), maskIp)}`)} size="sm" disabled={busy()} onPress={() => remove(v())} />
+            <IconButton testID={`allow-remove-${v()}`} icon="close" label={L(`Remove ${priv(v())}`, `移除 ${priv(v())}`)} size="sm" disabled={busy()} onPress={() => remove(v())} />
           </SettingsItem>
         )}
       </Each>
@@ -4373,7 +4352,7 @@ function AllowIpRows(props: { hub: Hub }) {
         open={adding()}
         onClose={() => adding.set(false)}
         title={L("Add IP or range", "添加 IP 或网段")}
-        subtitle={view()?.ip ? L(`This device's IP: ${view()!.ip}`, `这台设备的 IP：${view()!.ip}`) : undefined}
+        subtitle={view()?.ip ? L(`This device's IP: ${priv(view()!.ip)}`, `这台设备的 IP：${priv(view()!.ip)}`) : undefined}
         footer={
           <>
             <If when={view()?.ip && !list().includes(view()!.ip)}>
@@ -5272,12 +5251,14 @@ function PhoneSettingsSection(props: { section: PhoneSection; hub: Hub; push: Pu
             first
             leading={<Indicator status={props.hub.conn() === "live" ? "online" : props.hub.conn() === "unauthorized" || props.hub.conn() === "blocked" ? "error" : "waiting"} />}
             label={hostText(props.hub.cfg.url)}
-            trailing={<RevealButton testID="account-reveal" />}
           />
           <SetRow label={demoLabel(props.hub.cfg)} onPress={() => void toggleDemo(props.hub.cfg)} testID="switch-demo" inset={0} />
         </Section>
         <Section title={L("IP allow-list", "IP 白名单")} hint={ALLOW_HINT()}>
           <AllowIpRows hub={props.hub} />
+        </Section>
+        <Section title={L("Privacy", "隐私")} hint={L("Server addresses, emails and IPs show as **** while this is off, so screenshots and screen sharing stay safe.", "关闭时，服务器地址、邮箱和 IP 都显示为 ****，截图或共享屏幕时不会泄露。")}>
+          <SetRow first label={L("Show addresses and emails", "显示地址和邮箱")} trailing={<PrivateSwitch />} />
         </Section>
         <Section>
           <SetRow first label={L("Sign out", "退出登录")} tone="danger" onPress={() => void logout()} testID="logout" />
