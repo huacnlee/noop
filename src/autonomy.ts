@@ -15,10 +15,10 @@ export function needsApproval(cfg: Cfg, source: string): boolean {
   const l = level(cfg);
   if (l === "autonomous") return false;
   if (l === "assisted") return /^followup/.test(source) && cfg.autonomy?.assisted_approve_followups === true;
-  // read-only routines ([[routine]] readonly = true, or autorun = true: off by default, so on means the owner chose it, or [autonomy] auto_routines) only observe; whatever they
+  // read-only routines ([[routine]] readonly = true, or [autonomy] auto_routines) only observe; whatever they
   // want changed comes back as followups, which are still gated
   const rn = source.match(/^routine:(.+)$/)?.[1];
-  if (rn && ((cfg.autonomy?.auto_routines ?? []).includes(rn) || (cfg.routine ?? []).some((r: any) => r.name === rn && (r.readonly === true || r.autorun === true)))) return false;
+  if (rn && ((cfg.autonomy?.auto_routines ?? []).includes(rn) || (cfg.routine ?? []).some((r: any) => r.name === rn && r.readonly === true))) return false;
   // onboarding: everything self-generated, except the hub's own housekeeping
   return !/^idle|^routine:(evolve|triage-inbound|daily-report|learn)/.test(source);
 }

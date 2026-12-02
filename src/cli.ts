@@ -38,6 +38,7 @@ import { CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState,
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode } from "./accounts";
 import { channelPrompt, channels, resolveChannels, updateChannel } from "./channels";
 import { shellBash } from "./shell";
+import { replyCmd, startSlack } from "./slack";
 import { strayWorkspaces, taskWorkspace, workspaceRoot } from "./workspaces";
 
 // ------------------------------------------------------------------ routines (scheduled task generators)
@@ -1068,6 +1069,8 @@ async function daemon(cfg: Cfg) {
     await _commitPush(`[${host}] settings: ${summary.slice(0, 60)}`);
   }));
   if (isPrimary(cfg, host)) startCloudBridge(cfg);
+  // optional Slack watch: a listener process, no AI until a message concerns the owner (src/slack.ts)
+  if (isPrimary(cfg, host)) startSlack(cfg, host, (fn) => locked(async () => { await _pull(); if (fn() !== null) await _commitPush(`[${host}] slack batch`); }));
   const appendFollowUp = (tid: string, text: string) => locked(async () => {
     await _pull();
     for (const dir of ["inbox", "active", "waiting", "blocked", "done", "failed"]) {
@@ -1569,6 +1572,12 @@ async function main() {
     case "cloud": {
       if (rest[0] !== "deploy") return void console.log("usage: hub cloud deploy");
       return void (await cloudDeploy(cfg));
+    }
+    case "slack": { // noop slack reply --channel C --thread T --text … (--kind fact|precedent --evidence … | --decision D-…)
+      const { values: v } = parseArgs({ args: rest.slice(1), options: { channel: { type: "string" }, thread: { type: "string" }, text: { type: "string" }, kind: { type: "string" }, evidence: { type: "string" }, decision: { type: "string" } } });
+      if (rest[0] !== "reply" || !v.channel || !v.thread || !v.text) { console.error("usage: noop slack reply --channel <c> --thread <ts> --text <reply> (--kind fact|precedent --evidence <link> | --decision <D-id>)"); process.exitCode = 2; return; }
+      try { console.log(await replyCmd(cfg, v as any, hostName(cfg))); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
+      return;
     }
     case "notify": return void console.log(await notify(rest.join(" "), cfg));
     case "workspaces": {
