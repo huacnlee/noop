@@ -11,6 +11,7 @@ import {
 } from "./core";
 import { amendDecision, closeDecision, IGNORE, ignoreDecision, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
+import { type Brief, briefFor } from "./briefing";
 import { RUN_LIMIT, STALLED, type Result, agentProcs, ask, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
 import { maybeCompactMemory, writeRules } from "./rules";
 import { backoffMinutes, CHECKED_FALLBACK_MIN, isNoChangeRoutine, MAX_WAKES, sameWaitAgain, tooManyWakes, waitMeta } from "./waits";
@@ -385,16 +386,18 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     pendingRoute.push(did);
   } else {
     const folder = res.status === "done" ? "done" : "failed";
+    const { brief, note } = briefFor(meta, res, agent);
+    if (note) journal(host, note);
     writeDoc(P("tasks", folder, `${meta.id}.md`), done, body + runNote);
     journal(host, `${res.status === "done" ? "✅" : "❌"} ${meta.id} ${res.summary}`);
     // the owner asked for this (and it is not an internal sub-step) → bring back the result
     if (res.status === "done" && !res.attachments?.length && !res.followups?.length && isNoChangeRoutine(meta.source, res.summary)) {} // journal only
-    else if (res.status === "done" && ownerWork && !meta.parent)
-      void notify(meta.source === "owner@chat" ? res.summary : `${meta.title}\n${res.summary}`, cfg, { kind: "notice", ref: meta.id, attachments: res.attachments, from: `${agentName(agent)}@${host}` });
+    else if (res.status === "done" && ((ownerWork && !meta.parent) || brief))
+      void notify(meta.source === "owner@chat" ? res.summary : `${meta.title}\n${res.summary}`, cfg, { kind: "notice", ref: meta.id, attachments: res.attachments, from: `${agentName(agent)}@${host}`, brief });
     // every other finished task (routines, follow-ups, sub-steps) → a quiet result line in the team channel, no push
     else if (res.status === "done")
       void notify(`${meta.title}\n${res.summary}`, cfg, { kind: "system", ref: meta.id, attachments: res.attachments, from: `${agentName(agent)}@${host}`, quiet: true });
-    if (res.status !== "done") void track(handleFailure(meta, body, res.summary, out, cfg, host));
+    if (res.status !== "done") void track(handleFailure(meta, body, res.summary, out, cfg, host, brief));
   }
   await _commitPush(`[${host}] ${res.status} ${meta.id}: ${meta.title}`);
   });
@@ -640,7 +643,7 @@ export function failureKind(summary: string, out: string): "network" | "tooling"
 
 /** A good report doesn't forward raw errors. Retry, call the medic for tooling problems, and only after that
  *  tell the owner — in one plain sentence, and only for work the owner actually cares about. */
-async function handleFailure(meta: Record<string, string>, body: string, summary: string, out: string, cfg: Cfg, host: string) {
+async function handleFailure(meta: Record<string, string>, body: string, summary: string, out: string, cfg: Cfg, host: string, brief?: Brief) {
   const attempt = Number(meta.attempt ?? 1);
   const kind = failureKind(summary, out);
   const blocked = kind === "network";
@@ -661,10 +664,10 @@ async function handleFailure(meta: Record<string, string>, body: string, summary
     return;
   }
   const ownerCares = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || meta.priority === "urgent";
-  if (!ownerCares || cfg.notify?.on_failure === false) return; // routine/internal work: journal only; architect reviews failures
+  if ((!ownerCares && !brief) || cfg.notify?.on_failure === false) return; // routine/internal work: journal only; architect reviews failures
   const reason = summary.split("\n")[0].replace(/\s+/g, " ").slice(0, 140);
   await notify(L(`Could not finish "${meta.title}": ${reason}. Tell me if you want a different approach.`, `没能完成「${meta.title}」：${reason}。我会在日报里跟进；需要换个做法可以直接告诉我。`), cfg,
-    { kind: "notice", ref: meta.id, from: `${agentName(meta.agent || "lead")}@${host}` });
+    { kind: "notice", ref: meta.id, from: `${agentName(meta.agent || "lead")}@${host}`, brief });
 }
 const GH_HEAVY = new Set(["dispatcher", "reviewer", "ops-watcher", "oss-triage", "release-manager"]);
 

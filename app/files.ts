@@ -14,3 +14,24 @@ export const attachmentName = (url: string) => {
   const last = decodeURIComponent(url.replace(/[?#].*$/, "").split("/").pop() || "");
   return last.replace(/^(\d{10,}-)+/, "") || last;
 };
+/** How far back the reader's file switcher reaches. */
+export const RECENT_DOC_DAYS = 7;
+/**
+ * The Markdown reports attached to `events` in the last `RECENT_DOC_DAYS` days, newest first, each file once: the list
+ * the reader switches between.
+ */
+export function recentDocs(events: { ts: string; attachments?: string[] }[], now = Date.now()): { path: string; name: string; ts: string }[] {
+  const since = new Date(now - RECENT_DOC_DAYS * 86_400_000).toISOString();
+  const seen = new Set<string>();
+  const out: { path: string; name: string; ts: string }[] = [];
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.ts < since) break;
+    for (const path of [...(e.attachments ?? [])].reverse()) {
+      if (!isDoc(path) || seen.has(path)) continue;
+      seen.add(path);
+      out.push({ path, name: attachmentName(path), ts: e.ts });
+    }
+  }
+  return out;
+}
