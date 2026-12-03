@@ -539,8 +539,8 @@ const paneGlass = (): ViewStyle => {
     marginTop: sidebarInset, marginRight: sidebarInset, marginBottom: sidebarInset,
     borderRadius: 12, borderTopLeftRadius: 12, borderBottomLeftRadius: 12, borderTopRightRadius: 12, borderBottomRightRadius: 12,
     borderWidth: 1, borderLeftWidth: 1, borderColor: rim, borderLeftColor: rim,
-    backgroundColor: "transparent",
-    glassEffect: "regular",
+    // Windows and Linux draw no glass: the card is the app's background on the window's sidebar color
+    ...(platform.os === "macos" ? { backgroundColor: "transparent", glassEffect: "regular" } : { backgroundColor: colors.background }),
     boxShadow: undefined,
   };
 };
@@ -2581,6 +2581,12 @@ async function confirmEndTask(id: string, done: boolean, running: boolean): Prom
 
 /** How far the wide layout's floating sidebar sits from the window's edges. */
 const sidebarInset = 8;
+/**
+ * A desktop window (macOS, Windows, Linux): the sidebar and a floating chat card on the window's base, with the compact
+ * header row, the same layout on all three. macOS draws the base as its sidebar material and the card as Liquid Glass;
+ * Windows and Linux draw both as solid fills.
+ */
+const desktopChrome = hasWindow && (platform.os === "macos" || platform.os === "windows" || platform.os === "linux");
 
 function Sidebar(props: {
   hub: Hub;
@@ -2664,12 +2670,12 @@ function Sidebar(props: {
         // the floating panel starts below the window's top: its row stays centered on the title bar, level with the window controls
         style={{ height: props.chrome ? size.bar - sidebarInset : size.bar, paddingBottom: props.chrome ? sidebarInset : 0, flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: (props.chrome && hasWindow ? Math.max(0, titleBar().left - sidebarInset) : 0) + 18, paddingRight: 10 }}
       >
-        <Text style={{ flex: 1, fontSize: props.chrome && platform.os === "macos" ? 14 : 16, fontWeight: "600", color: colors.text }}>Noop</Text>
+        <Text style={{ flex: 1, fontSize: props.chrome && desktopChrome ? 14 : 16, fontWeight: "600", color: colors.text }}>Noop</Text>
         <If when={props.onClose}>
           <IconButton icon="close" label={L("Close menu", "收起菜单")} onPress={() => props.onClose?.()} />
         </If>
         <If when={props.onCollapse}>
-          <IconButton icon="sidebar" size={props.chrome && platform.os === "macos" ? "sm" : undefined} label={L("Hide sidebar", "隐藏侧栏")} tooltip={false} onPress={() => props.onCollapse?.()} />
+          <IconButton icon="sidebar" size={props.chrome && desktopChrome ? "sm" : undefined} label={L("Hide sidebar", "隐藏侧栏")} tooltip={false} onPress={() => props.onCollapse?.()} />
         </If>
       </View>
       <Scroll testID="sidebar-scroll" style={{ flex: 1, minWidth: 0 }}>
@@ -5893,9 +5899,9 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
    * see-through pane is a mask the window server redraws on every frame of a resize).
    */
   // The same card with the sidebar folded away, inset on its left too, so its bar and title do not move.
-  const floating = () => platform.os === "macos" && hasWindow && wide();
-  /** macOS's window header: the page bar shares one row with the traffic lights and the sidebar's header. */
-  const macHead = () => platform.os === "macos" && hasWindow && wide();
+  const floating = () => desktopChrome && wide();
+  /** A desktop window's header: the page bar shares one row with the window controls and the sidebar's header. */
+  const macHead = () => desktopChrome && wide();
   const readerSide = () => wide() && chatRoom() >= 860;
   // It opens at a reading width (about 70 characters of report text), leaving a strip of the chat to click back to.
   const readerWidth = () => Math.min(chatRoom(), resizedReaderWidth() ?? Math.max(360, Math.min(READER_WIDTH, chatRoom() - 200)));
