@@ -82,7 +82,25 @@ export type SlackState = {
   replies?: Record<string, number>;
   /** ts of the messages Noop posted (as the owner), so they are never taken for the owner's own replies */
   ours?: string[];
+  /** latest ts the owner spoke, per thread key and per DM channel: messages before it are already handled */
+  said?: Record<string, string>;
 };
+
+/** Whether the owner spoke in this thread (or, in a DM, in this conversation) after the message: then the owner
+ *  handled it, and handing it to the agent would only repeat the owner (owner, T-12874). */
+export function answered(e: SlackEvent, s: SlackState): boolean {
+  const at = [s.said?.[key(e)], e.dm ? s.said?.[e.channel] : undefined].filter(Boolean).map(Number);
+  return at.some((t) => t > Number(e.ts));
+}
+
+/** Remembers that the owner spoke: the thread is the owner's, and everything before this message is handled. */
+export function ownerSpoke(e: SlackEvent, s: SlackState) {
+  s.threads[key(e)] = { ...s.threads[key(e)], owner: true };
+  const said = (s.said ??= {});
+  for (const k of e.dm ? [key(e), e.channel] : [key(e)]) if (!said[k] || Number(said[k]) < Number(e.ts)) said[k] = e.ts;
+  const ks = Object.keys(said);
+  for (const k of ks.slice(0, Math.max(0, ks.length - 2000))) delete said[k];
+}
 
 export function readState(): SlackState {
   try { return { acked: 0, threads: {}, sent: {}, ...JSON.parse(readFileSync(STATE(), "utf8")) }; }
@@ -122,8 +140,13 @@ export function flush(cfg: Cfg, host: string): string | null {
   const s = readState();
   const dir = taskDir(s.task);
   if (dir === "active") return null;
-  const { events, total } = pending(s);
-  if (!events.length) return null;
+  const { events: all, total } = pending(s);
+  // the owner answered these after they arrived: drop them instead of asking the agent to look again
+  const events = all.filter((e) => !answered(e, s));
+  if (!events.length) {
+    if (all.length) { s.acked = total; writeState(s); journal(host, `💬 Slack: ${all.length} message(s) skipped, the owner already answered`); }
+    return null;
+  }
   let id: string;
   if (!dir) {
     id = newTask(title(events.length), batchBody(events, cfg), { agent: "lead", source: "routine:slack-watch", priority: "normal", extra: { origin: "owner" } });
@@ -263,7 +286,8 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
   const self = await c.self();
   if (t) {
     const msgs = await c.thread(r.channel, r.thread);
-    if (msgs.some((m) => m.user === self && !isOurs(s, m))) { t.owner = true; writeState(s); }
+    const last = msgs.filter((m) => m.user === self && !isOurs(s, m)).at(-1);
+    if (last) { ownerSpoke({ channel: r.channel, thread: r.thread, ts: last.ts, user: self, dm: false, mention: false, self: true, text: "" }, s); writeState(s); }
   }
   const why = checkReply(r, s, cfg, today, decision);
   if (why) { journal(host, `🚫 Slack reply refused in ${r.channel}:${r.thread}: ${why}`); throw new Error(`refused: ${why}`); }
@@ -405,7 +429,7 @@ function connectLoop(cfg: Cfg, host: string, tok: { app: string; user: string })
     seen.add(id); if (seen.size > 5000) seen.delete(seen.values().next().value!);
     const s = readState();
     if (e.self && !isOurs(s, e)) { // the owner spoke: remember the thread, and that it is handled
-      s.threads[key(e)] = { ...s.threads[key(e)], owner: true }; writeState(s); return;
+      ownerSpoke(e, s); writeState(s); return;
     }
     const mine = new Set(Object.entries(s.threads).filter(([, v]) => v.owner || v.replied).map(([k]) => k));
     if (!concernsOwner(e, mine)) return;
