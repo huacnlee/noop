@@ -697,6 +697,8 @@ function wakeParents(host: string, ready = new Set<string>()) {
       // copies of one routine parked on the same thing would all repeat the same pass: only the newest wakes
       const newer = newerParkedCopy(meta, newest ??= newestParkedCopies());
       if (newer) {
+        // the older copy may be the one whose check just changed: the newer one inherits that, or a human wait never wakes
+        if (ready.has(meta.id)) { ready.add(newer); markWaitsReady(new Set([newer])); }
         retireParkedCopy(p, newer);
         journal(host, L(`⏰ ${meta.id} retired: ${newer} waits on the same ${meta.waiting_on}`, `⏰ ${meta.id} 已退役：${newer} 在等同一件事 ${meta.waiting_on}`));
         continue;
