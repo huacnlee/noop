@@ -61,7 +61,7 @@ irm https://huacnlee.github.io/noop/install.ps1 | iex
 The Noop app talks to your Noop from any device. It is optional: your Noop address also works in a browser.
 
 ```bash
-# macOS (Apple silicon, macOS 14+) and Linux (x86_64, GTK 4.14+, such as Ubuntu 24.04)
+# macOS (Apple silicon or Intel, macOS 14+) and Linux (x86_64, GTK 4.14+, such as Ubuntu 24.04)
 curl -fsSL https://huacnlee.github.io/noop/install-client.sh | bash
 ```
 

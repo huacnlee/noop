@@ -12,9 +12,13 @@ sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum
 case "$(uname -s)" in
   Darwin)
     # A shell under Rosetta reports x86_64 on an Apple silicon Mac, so ask the hardware.
-    [ "$(sysctl -n hw.optional.arm64 2> /dev/null || true)" = 1 ] || fail "the macOS client needs Apple silicon"
     [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || fail "the macOS client needs macOS 14 or later"
-    ASSET=noop-macos-arm64.zip ;;
+    if [ "$(sysctl -n hw.optional.arm64 2> /dev/null || true)" = 1 ]; then
+      ASSET=noop-macos-arm64.zip
+    else
+      [ "$(uname -m)" = x86_64 ] || fail "the macOS client needs Apple silicon or Intel x86_64"
+      ASSET=noop-macos-x86_64.zip
+    fi ;;
   Linux)
     [ "$(uname -m)" = x86_64 ] || fail "the Linux client needs x86_64"
     ASSET=noop-linux-x86_64.tar.gz ;;
