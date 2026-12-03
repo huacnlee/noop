@@ -1204,6 +1204,24 @@ describe("images", () => {
     await app.waitFor("text:1 / 2");
   });
 
+  test("a video is a still with a play badge that plays full size in the viewer, paged with its message's images", async () => {
+    const clip = { id: "v1", ts: ts(8), from: "lead@mac", kind: "notice", text: "录屏", attachments: ["/media/1-shot.png", "/media/2-clip.mp4"] };
+    const app = await open("./App.tsx", { ...desk, network: { ...hub([], [clip]) } });
+    await app.waitFor("id:video-thumb");
+    // nothing plays at thumbnail size: the player lives only in the zoomed viewer
+    expect(app.shows("id:video-player")).toBe(false);
+    await app.press("id:video-thumb");
+    await app.waitFor("id:image-viewer");
+    await app.waitFor("text:2 / 2");
+    expect(app.shows("id:video-player")).toBe(true);
+    // paging away stops the video: its player leaves with the page
+    await app.press("id:image-next");
+    await app.waitFor("text:1 / 2");
+    await app.waitUntil(() => !app.shows("id:video-player"));
+    await app.press("id:media-close");
+    await app.waitUntil(() => !app.shows("id:image-viewer"));
+  });
+
   test("a report in the reader pane zooms, closes and reopens; entering the chat leaves it closed", async () => {
     const report = { id: "r1", ts: ts(8), from: "lead@mac", kind: "notice", text: "推送通知梳理完成", attachments: ["/media/1762650000000-push-notifications.md"] };
     const app = await open("./App.tsx", {

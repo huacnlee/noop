@@ -801,15 +801,47 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
   const compact = (props.siblings ?? []).filter((path) => isImage(path) || isVideo(path)).length > 1;
   const tile = { width: 144, height: 108 };
   if (isDoc(props.path)) return <DocAttachment src={src} name={attachmentName(props.path)} />;
-  if (isVideo(props.path)) return <Video src={src} controls paused style={{ ...frame, borderWidth: 1, borderColor: colors.border, ...(compact ? tile : { width: "100%" as const, maxWidth: 480, aspectRatio: 16 / 9 }) }} />;
   // a log, a patch, a pptx: the image decoder can only fail on it, which reads as an expired image
-  if (!isImage(props.path)) return <FileAttachment src={src} name={attachmentName(props.path)} />;
-  // a thumbnail that keeps the timeline readable; press it to see the full image
+  if (!isImage(props.path) && !isVideo(props.path)) return <FileAttachment src={src} name={attachmentName(props.path)} />;
+  // a thumbnail that keeps the timeline readable; press it to see the full image or play the video full size
   const THUMB = 240;
   const size = () => compact ? tile : (ratio() >= 1 ? { width: THUMB, height: THUMB / ratio() } : { width: THUMB * ratio(), height: THUMB });
+  // the message's images and videos, which the zoomed view pages through in a loop
+  const media = () => (props.siblings ?? [props.path]).filter((p) => isImage(p) || isVideo(p));
+  const viewer = (
+    <Dialog
+      open={zoomed()}
+      animation="fade"
+      onOpenChange={({ open }) => !open && zoomed.set(false)}
+      backdropClass="bg-scrim"
+      style={{ flex: 1, padding: 24, pointerEvents: "box-none" }}
+    >
+      <ImagePager urls={media().map((p) => mediaUrl(props.hub.cfg.url, props.hub.cfg.token, p))} start={() => Math.max(0, media().indexOf(props.path))} shown={zoomed} onClose={() => zoomed.set(false)} />
+    </Dialog>
+  );
+  if (isVideo(props.path)) {
+    // the first frame as a still with a play badge: a video plays in the zoomed viewer, never at thumbnail size
+    return (
+      <>
+        <View testID="video-thumb" role="button" accessibilityLabel={L("Play video", "播放视频")} onPress={() => zoomed.set(true)} style={{ cursor: "pointer" }}>
+          <Video
+            src={src}
+            paused
+            muted
+            onLoad={({ size }) => size.width && size.height && ratio.set(size.width / size.height)}
+            style={{ ...frame, ...size(), objectFit: "cover", backgroundColor: "#000000", pointerEvents: "none" }}
+          />
+          <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
+            <View style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.55) }}>
+              <Icon name="play" size={20} tint="#ffffff" />
+            </View>
+          </View>
+        </View>
+        {viewer}
+      </>
+    );
+  }
   const gone = signal(false); // past the media retention (or otherwise unavailable)
-  // the message's images, which the zoomed view pages through in a loop
-  const images = () => (props.siblings ?? [props.path]).filter(isImage);
   return (
     <If
       when={!gone()}
@@ -836,15 +868,7 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
       >
         <MenuPanel><MenuRow testID="copy-image" icon="copy" label={L("Copy image", "复制图片")} onSelect={() => void copyImage(src)} /></MenuPanel>
       </ContextMenu>
-      <Dialog
-        open={zoomed()}
-        animation="fade"
-        onOpenChange={({ open }) => !open && zoomed.set(false)}
-        backdropClass="bg-scrim"
-        style={{ flex: 1, padding: 24, pointerEvents: "box-none" }}
-      >
-        <ImagePager urls={images().map((p) => mediaUrl(props.hub.cfg.url, props.hub.cfg.token, p))} start={() => Math.max(0, images().indexOf(props.path))} onClose={() => zoomed.set(false)} />
-      </Dialog>
+      {viewer}
     </If>
   );
 }
@@ -911,11 +935,12 @@ function MediaRow(props: { hub: Hub; paths: string[]; gap: number }) {
 }
 
 /**
- * Images full size, paged in a loop (NSH's `Carousel`): swipe, the arrow keys or the side buttons move on, past the
- * last back to the first; a press on the image closes it. A message's attachments and the composer's own thumbnails
- * both open it, so it takes ready URLs rather than hub paths.
+ * Images and videos full size, paged in a loop (NSH's `Carousel`): swipe, the arrow keys or the side buttons move on,
+ * past the last back to the first; a press on an image or the close button closes it. A video plays with the system's
+ * controls, mounted only while it is the page on screen and the viewer is open. A message's attachments and the composer's own
+ * thumbnails both open it, so it takes ready URLs rather than hub paths.
  */
-function ImagePager(props: { urls: string[]; start: () => number; onClose: () => void }) {
+function ImagePager(props: { urls: string[]; start: () => number; /** The viewer is open: a video's player exists only then. */ shown?: () => boolean; onClose: () => void }) {
   const index = signal(props.start());
   // the viewer stays mounted between openings: follow the image the caller last pressed
   effect(() => index.set(props.start()));
@@ -930,13 +955,40 @@ function ImagePager(props: { urls: string[]; start: () => number; onClose: () =>
         <Each of={props.urls}>
           {(p, i) => (
             <CarouselItem accessibilityLabel={`${i() + 1} / ${props.urls.length}`} style={{ width: "100%", height: "100%" }}>
-              <View accessibilityLabel={L("Close image", "关闭大图")} onPress={props.onClose} style={{ flex: 1, alignItems: "center", justifyContent: "center", cursor: "zoom-out" }}>
-                <Image src={p()} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
-              </View>
+              <If
+                when={!isVideo(p())}
+                else={
+                  // a player only for the page on screen while the viewer is open: one plays, none waits hidden
+                  <If when={(props.shown?.() ?? true) && index() === i()}>
+                    <Video
+                      testID="video-player"
+                      src={p()}
+                      controls
+                      style={{ width: "100%", height: "100%", objectFit: "contain", backgroundColor: "#000000" }}
+                    />
+                  </If>
+                }
+              >
+                <View accessibilityLabel={L("Close image", "关闭大图")} onPress={props.onClose} style={{ flex: 1, alignItems: "center", justifyContent: "center", cursor: "zoom-out" }}>
+                  <Image src={p()} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+                </View>
+              </If>
             </CarouselItem>
           )}
         </Each>
       </CarouselContent>
+      <If when={props.urls.some(isVideo)}>
+        {/* a press on a video reaches its controls, so it closes from here */}
+        <View
+          testID="media-close"
+          role="button"
+          accessibilityLabel={L("Close", "关闭")}
+          onPress={props.onClose}
+          style={{ position: "absolute", top: 8, right: 8, width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.45), cursor: "pointer" }}
+        >
+          <Icon name="close" size={16} tint="#ffffff" />
+        </View>
+      </If>
       <If when={many}>
         <CarouselPrevious testID="image-prev" accessibilityLabel={L("Previous image", "上一张")} style={side(true)}><Icon name="back" size={18} tint="#ffffff" /></CarouselPrevious>
         <CarouselNext testID="image-next" accessibilityLabel={L("Next image", "下一张")} style={side(false)}><Icon name="chevron" size={18} tint="#ffffff" /></CarouselNext>
