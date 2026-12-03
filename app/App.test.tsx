@@ -309,7 +309,7 @@ describe("channel", () => {
     await app.waitFor("text:/Jump message 499/", { timeout: 2000 });
     await app.waitUntil(() => !app.shows("label:Back to bottom"), { timeout: 2000 });
   });
-  test("sending while reading history keeps the place and shows a floating send status", async () => {
+  test("sending while reading history keeps the place and shows a floating sent status", async () => {
     const posts: { text: string; reply_to?: string }[] = [];
     const many = Array.from({ length: 120 }, (_, i) => ({ id: `read-${i}`, ts: ts(10 + i / 100), from: "agent", kind: "notice", text: `Read message ${i}` }));
     const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: hub(posts, many) });
@@ -321,7 +321,8 @@ describe("channel", () => {
     const before = onScreen();
     await app.type("id:composer", "顺带一句");
     await app.keyboard.press("mod+enter");
-    await app.waitFor("id:send-status >> text:Sending…");
+    await app.wait(300);
+    expect(app.shows("id:send-status")).toBe(false); // the hold for Undo is not shown as "Sending…"
     await app.waitUntil(() => posts.length === 1, { timeout: 10000 });
     await app.waitFor("id:send-status >> text:Sent", { timeout: 8000 });
     expect(app.shows("label:Back to bottom")).toBe(true); // still reading where it was

@@ -1209,7 +1209,7 @@ type SendState = "sending" | "sent" | "failed";
 /** How long the floating status stays once the message is sent (or failed), fade-out included. */
 const SEND_STATUS_MS = 1600;
 /**
- * Above the composer while the reader is up in the history: 发送中… turns into 已发送, then fades away.
+ * Above the composer while the reader is up in the history: 已发送 (or 发送失败) once the hub answers, then fades away.
  * Glass like the back-to-bottom pill; it rises in, and the check pops in when the hub confirms.
  */
 function SendStatusPill(props: { state: SendState }) {
@@ -6795,7 +6795,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
               </View>
             </If>
 
-            <If when={sendStatus()}>
+            {/* No "Sending…": the hold before delivery is ours (it keeps Undo open), so only the outcome shows. */}
+            <If when={sendStatus() && sendStatus() !== "sending"}>
               <View style={{ position: "absolute", left: 0, right: 0, bottom: composerHeight() + (!atEnd() && shown().length > 0 ? 50 : 4), paddingVertical: 4, alignItems: "center", pointerEvents: "none" }}>
                 <SendStatusPill state={sendStatus()!} />
               </View>
