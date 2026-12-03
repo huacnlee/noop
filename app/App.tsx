@@ -1205,6 +1205,17 @@ function SentCheck() {
   );
 }
 
+/**
+ * A notice floating over the timeline (回到底部, 已发送, the connection notices): Liquid Glass where it is drawn, a light
+ * fill over it; Linux and Android before 12 draw no backdrop, so it stays opaque there or the messages show through.
+ */
+const noticeGlass = (cornerRadius: number): ViewStyle => ({
+  ...glass(colors.surface, cornerRadius),
+  backgroundColor: platform.os === "linux" || (platform.os === "android" && Number(platform.version) < 31) ? colors.surface : alpha(colors.surface, 0.25),
+  borderWidth: platform.os === "ios" || platform.os === "macos" ? 0 : 1,
+  boxShadow: "0 4px 16px rgba(0,0,0,0.08)",
+});
+
 type SendState = "sending" | "sent" | "failed";
 /** How long the floating status stays once the message is sent (or failed), fade-out included. */
 const SEND_STATUS_MS = 1600;
@@ -1243,10 +1254,7 @@ function SendStatusPill(props: { state: SendState }) {
         gap: 6,
         height: 32,
         paddingHorizontal: 14,
-        ...glass(colors.surface, 16),
-        backgroundColor: platform.os === "linux" || (platform.os === "android" && Number(platform.version) < 31) ? colors.surface : alpha(colors.surface, 0.25),
-        borderWidth: platform.os === "ios" || platform.os === "macos" ? 0 : 1,
-        boxShadow: "0 4px 16px rgba(0,0,0,0.08)",
+        ...noticeGlass(16),
         opacity: show,
         transform: [{ translateY: rise }],
       }}
@@ -6809,7 +6817,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
           >
             <View style={{ width: "100%", maxWidth: size.column, alignSelf: "center", gap: 8, pointerEvents: "box-none" }}>
               <If when={hub.conn() === "blocked"}>
-                <View style={{ gap: 6, paddingHorizontal: 14, paddingVertical: 10, borderRadius: radius.inset, backgroundColor: colors.surface, backgroundImage: `linear-gradient(${tints.danger}, ${tints.danger})` }}>
+                <View style={{ gap: 6, paddingHorizontal: 14, paddingVertical: 10, ...noticeGlass(radius.inset) }}>
                   <Text style={{ fontSize: 14, color: colors.danger }}>
                     {L(`This device's public IP ${hub.blockedIp()} isn't on the Worker's allow-list (HUB_ALLOW_IPS). Add it under Settings › IP allow-list on a device that can connect (or on the host); Noop reconnects by itself.`,
                       `这台设备的出口 IP ${hub.blockedIp()} 不在允许名单（HUB_ALLOW_IPS）里。在能连上的设备的 设置 › IP 白名单 里把它加进去（或在主机上加），Noop 会自动重连。`)}
@@ -6820,24 +6828,28 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                 </View>
               </If>
               <If when={hub.conn() === "offline" || hub.conn() === "unauthorized"}>
+                {/* A floating pill of glass, like 回到底部 and 已发送 above it, so the notices over the timeline read as one set. */}
                 <View
+                  testID="connection-notice"
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
-                    gap: 10,
-                    paddingHorizontal: 14,
-                    paddingVertical: 8,
-                    borderRadius: radius.inset,
-                    // over the timeline: the tint needs a solid base, or the messages show through
-                    backgroundColor: colors.surface,
-                    backgroundImage: `linear-gradient(${hub.conn() === "unauthorized" ? tints.danger : tints.warn}, ${hub.conn() === "unauthorized" ? tints.danger : tints.warn})`,
+                    alignSelf: "center",
+                    maxWidth: "100%",
+                    gap: 8,
+                    minHeight: 38,
+                    paddingLeft: 16,
+                    paddingRight: hub.conn() === "unauthorized" ? 4 : 16,
+                    paddingVertical: 4,
+                    ...noticeGlass(19),
                   }}
                 >
-                  <Text style={{ flex: 1, fontSize: 14, color: hub.conn() === "unauthorized" ? colors.danger : colors.warn }}>
+                  <If when={hub.conn() === "offline"}><Spinner size={12} tint={colors.warn} /></If>
+                  <Text style={{ flexShrink: 1, fontSize: 14, fontWeight: "500", color: hub.conn() === "unauthorized" ? colors.danger : colors.warn }}>
                     {hub.conn() === "unauthorized" ? L("Your session expired. Please sign in again.", "登录已过期，请重新登录。") : L("Lost connection to Noop. Reconnecting…", "与 Noop 的连接断开了，正在自动重连…")}
                   </Text>
                   <If when={hub.conn() === "unauthorized"}>
-                    <Button label={L("Sign in again", "重新登录")} variant="danger" onPress={props.onConnection} />
+                    <Button size="sm" label={L("Sign in again", "重新登录")} variant="danger" onPress={props.onConnection} />
                   </If>
                 </View>
               </If>
