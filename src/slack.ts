@@ -73,7 +73,7 @@ export type SlackState = {
   /** lines of the spool already handed to a task */
   acked: number;
   /** threads seen per key: the task that took them, and whether Noop already replied */
-  threads: Record<string, { task?: string; replied?: string; owner?: boolean }>;
+  threads: Record<string, { task?: string; replied?: string; owner?: boolean; asked?: string }>;
   /** automatic replies per day, "YYYY-MM-DD" → count */
   sent: Record<string, number>;
   task?: string;
@@ -120,7 +120,8 @@ export function writeState(s: SlackState) {
 export function spool(e: SlackEvent, s: SlackState) {
   mkdirSync(slackDir(), { recursive: true });
   appendFileSync(SPOOL(), JSON.stringify(e) + "\n");
-  s.threads[key(e)] ??= {};
+  const t = (s.threads[key(e)] ??= {});
+  if (!t.asked || Number(t.asked) < Number(e.ts)) t.asked = e.ts;
   const day = new Date().toISOString().slice(0, 10);
   s.received = { [day]: (s.received?.[day] ?? 0) + 1 };
 }
@@ -237,12 +238,21 @@ const COMMIT_RE = new RegExp([
 
 export type ReplyReq = { channel: string; thread: string; text: string; kind?: string; evidence?: string; decision?: string };
 
+/** Whether the owner spoke in the thread after its latest inbound message. An old owner reply above a newer question
+ *  does not count (T-12986); without a known inbound ts any owner reply still blocks. */
+export function ownerAnswered(k: string, s: SlackState): boolean {
+  const t = s.threads[k];
+  if (!t?.owner) return false;
+  const said = s.said?.[k];
+  return !said || !t.asked || Number(said) > Number(t.asked);
+}
+
 /** Returns why the reply may not be sent, or null when it may. Pure, so the rules are tested directly. */
 export function checkReply(r: ReplyReq, s: SlackState, cfg: Cfg, today: string, decision?: { answer?: string; task?: string }): string | null {
   const t = s.threads[`${r.channel}:${r.thread}`];
   if (!t) return "this thread did not come in through the Slack listener; Noop only replies where it was asked";
   if (t.replied) return `Noop already replied in this thread (${t.replied}); one reply per thread`;
-  if (t.owner) return "the owner already replied in this thread";
+  if (ownerAnswered(`${r.channel}:${r.thread}`, s)) return "the owner already replied in this thread after the latest message";
   if (!r.text.trim()) return "empty reply";
   if (r.decision) {
     // the owner chose this reply on a card: only the card's own task may send it
@@ -324,6 +334,8 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
   if (t) {
     const msgs = await c.thread(r.channel, r.thread);
     const last = msgs.filter((m) => m.user === self && !isOurs(s, m)).at(-1);
+    const asked = msgs.filter((m) => m.user !== self && !isOurs(s, m)).at(-1);
+    if (asked && (!t.asked || Number(t.asked) < Number(asked.ts))) t.asked = asked.ts;
     if (last) { ownerSpoke({ channel: r.channel, thread: r.thread, ts: last.ts, user: self, dm: false, mention: false, self: true, text: "" }, s); writeState(s); }
   }
   const why = checkReply(r, s, cfg, today, decision);

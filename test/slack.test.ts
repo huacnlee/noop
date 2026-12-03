@@ -62,6 +62,11 @@ test("automatic replies: facts and precedents with evidence, in an allowed place
     expect(checkReply({ ...ok, text: t }, s, cfg, today)).toContain("commits the owner");
   expect(checkReply(ok, st({ "C1:1.1": { replied: "2.0" } }), cfg, today)).toContain("one reply per thread");
   expect(checkReply(ok, st({ "C1:1.1": { owner: true } }), cfg, today)).toContain("owner already replied");
+  // an old owner reply above a newer question does not block; one after it does (T-12986)
+  const said = (ts: string, asked?: string) => ({ ...st({ "C1:1.1": { owner: true, asked } }), said: { "C1:1.1": ts } });
+  expect(checkReply(ok, said("1.5", "2.0"), cfg, today)).toBeNull();
+  expect(checkReply(ok, said("2.5", "2.0"), cfg, today)).toContain("owner already replied");
+  expect(checkReply(ok, said("1.5"), cfg, today)).toContain("owner already replied");
   expect(checkReply(ok, st({ "C1:1.1": {} }, { [today]: 2 }), cfg, today)).toContain("daily limit");
 });
 
