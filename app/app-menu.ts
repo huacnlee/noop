@@ -1,6 +1,6 @@
 // The application menu: macOS's menu bar (on Windows it is each window's bar, hidden here with the title bar; on Linux
 // only its shortcuts work). It follows NSH's standard layout: the app menu, Edit, View, Go, Window and Help, with the
-// platform's roles for the system's own items, labelled in the app's language.
+// platform's roles for the system's own items. Noop picks its language itself (./i18n), so the roles carry its labels.
 import { effect } from "nsh";
 import { isAvailable as hasWindow, Menu, type MenuItem } from "nsh/desktop";
 import { L } from "./i18n";
@@ -56,15 +56,23 @@ export function appMenu(chat: MenuChat | null, app: MenuApp): MenuItem[] {
         { label: L("Check for Updates…", "检查更新…"), onSelect: app.checkForUpdates },
         sep,
         { role: "hide", label: L("Hide Noop", "隐藏 Noop") },
-        { role: "hideOthers" },
-        { role: "showAll" },
+        { role: "hideOthers", label: L("Hide Others", "隐藏其他") },
+        { role: "showAll", label: L("Show All", "全部显示") },
         sep,
         { role: "quit", label: L("Quit Noop", "退出 Noop") },
       ],
     },
     {
       label: L("Edit", "编辑"),
-      submenu: [{ role: "undo" }, { role: "redo" }, sep, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }],
+      submenu: [
+        { role: "undo", label: L("Undo", "撤销") },
+        { role: "redo", label: L("Redo", "重做") },
+        sep,
+        { role: "cut", label: L("Cut", "剪切") },
+        { role: "copy", label: L("Copy", "拷贝") },
+        { role: "paste", label: L("Paste", "粘贴") },
+        { role: "selectAll", label: L("Select All", "全选") },
+      ],
     },
     {
       label: L("View", "显示"),
@@ -94,6 +102,7 @@ export function appMenu(chat: MenuChat | null, app: MenuApp): MenuItem[] {
           ],
         },
         sep,
+        // No label: AppKit titles it Enter / Exit Full Screen as the window's state changes.
         { role: "toggleFullScreen" },
       ],
     },
@@ -114,7 +123,12 @@ export function appMenu(chat: MenuChat | null, app: MenuApp): MenuItem[] {
     },
     {
       label: L("Window", "窗口"),
-      submenu: [{ role: "minimize" }, { role: "zoom" }, sep, { role: "close" }],
+      submenu: [
+        { role: "minimize", label: L("Minimize", "最小化") },
+        { role: "zoom", label: L("Zoom", "缩放") },
+        sep,
+        { role: "close", label: L("Close", "关闭") },
+      ],
     },
     {
       label: L("Help", "帮助"),

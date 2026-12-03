@@ -81,6 +81,9 @@ describe("application menu", () => {
     const calls: string[] = [];
     const m = appMenu(null, app(calls, { appearance: "dark", lang: "zh" }));
     expect(titles(m)).toEqual(["Noop", "编辑", "显示", "前往", "窗口", "帮助"]);
+    // the system's items speak the app's language too, not NSH's default English
+    expect(sub(m, "Noop").map((i) => (i as Item).label).filter(Boolean)).toEqual(["关于 Noop", "设置…", "检查更新…", "隐藏 Noop", "隐藏其他", "全部显示", "退出 Noop"]);
+    expect(sub(m, "编辑").every((i) => "type" in i || !!(i as Item).label)).toBe(true);
     const look = sub(sub(m, "显示"), "外观");
     expect(look.filter((i) => (i as Item).checked).map((i) => (i as Item).label)).toEqual(["深色"]);
     item(look, "浅色").onSelect!();
