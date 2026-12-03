@@ -130,6 +130,7 @@ function pending(s: SlackState): { events: SlackEvent[]; total: number } {
 
 const DIRS = ["inbox", "proposed", "active", "waiting", "blocked", "done", "failed"];
 const taskDir = (id?: string) => (id ? DIRS.find((d) => existsSync(P("tasks", d, `${id}.md`))) : undefined);
+const DEBOUNCE_MS = 3_000, RECHECK_MS = 5_000;
 const title = (n: number) => `Slack：${n} 条消息待看`;
 
 /** Hands the spooled events to the one standing Slack task, so the task list never fills up with a task per message
@@ -420,7 +421,7 @@ export function explain(e: unknown): string {
 }
 
 /** One connection attempt cycle with the given tokens, reconnecting with backoff until stopped. */
-function connectLoop(cfg: Cfg, host: string, tok: { app: string; user: string }): () => void {
+function connectLoop(cfg: Cfg, host: string, tok: { app: string; user: string }, onSpool: () => void = () => {}): () => void {
   let stopped = false, stopConn: (() => void) | undefined;
   const seen = new Set<string>(); // Slack redelivers an envelope it did not see acknowledged in time
   const onEvent = (e: SlackEvent) => {
@@ -433,7 +434,7 @@ function connectLoop(cfg: Cfg, host: string, tok: { app: string; user: string })
     }
     const mine = new Set(Object.entries(s.threads).filter(([, v]) => v.owner || v.replied).map(([k]) => k));
     if (!concernsOwner(e, mine)) return;
-    spool(e, s); writeState(s);
+    spool(e, s); writeState(s); onSpool();
   };
   (async () => {
     let backoff = 1000;
@@ -467,6 +468,18 @@ function connectLoop(cfg: Cfg, host: string, tok: { app: string; user: string })
  *  tokens pasted in Settings are picked up within a minute or two (the shared-key cache lasts a minute). */
 export function superviseSlack(host: string, hub: (fn: () => void) => Promise<unknown>, every = 60_000): () => void {
   let running: { sig: string; stop: () => void } | undefined;
+  // Messages are pushed by Slack in real time; hand them over within seconds instead of waiting for the minute tick
+  // (owner, T-12884). A short debounce groups a burst ("你好" then the question) into one run. While the Slack task is
+  // running, a local file check every few seconds hands the next batch over as soon as that run ends.
+  let handing = false, soon: ReturnType<typeof setTimeout> | undefined;
+  const handOver = async () => {
+    if (handing) return;
+    const s = readState();
+    if (!pending(s).events.length || taskDir(s.task) === "active") return;
+    handing = true;
+    try { await hub(() => flush(loadConfig(), host)); } catch (e) { journal(host, `⚠️ Slack batch: ${e}`); } finally { handing = false; }
+  };
+  const kick = () => { clearTimeout(soon); soon = setTimeout(() => void handOver(), DEBOUNCE_MS); };
   const tick = async () => {
     const cfg = loadConfig();
     const on = slackOn(cfg.slack);
@@ -476,13 +489,14 @@ export function superviseSlack(host: string, hub: (fn: () => void) => Promise<un
     if (running && running.sig !== sig) { running.stop(); running = undefined; live = { state: "off" }; }
     if (!on) { live = { state: "off" }; return; }
     if (!sig) { live = { state: "setup" }; return; }
-    if (!running) running = { sig, stop: connectLoop(cfg, host, { app: tok.app!, user: tok.user! }) };
+    if (!running) running = { sig, stop: connectLoop(cfg, host, { app: tok.app!, user: tok.user! }, kick) };
     if (live.state === "connected") await nameChannels(tok.user!, cfg.slack?.channels ?? []);
-    if (pending(readState()).events.length) await hub(() => flush(cfg, host)).catch((e) => journal(host, `⚠️ Slack batch: ${e}`));
+    await handOver();
   };
   void tick();
   const timer = setInterval(() => void tick(), every);
-  return () => { clearInterval(timer); running?.stop(); };
+  const fast = setInterval(() => void handOver(), Math.min(every, RECHECK_MS));
+  return () => { clearInterval(timer); clearInterval(fast); clearTimeout(soon); running?.stop(); };
 }
 
 /** Opens the "create app" page on api.slack.com with this manifest filled in: socket mode, the owner's own scopes and
