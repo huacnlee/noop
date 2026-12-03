@@ -84,6 +84,9 @@ export type SlackState = {
   ours?: string[];
   /** latest ts the owner spoke, per thread key and per DM channel: messages before it are already handled */
   said?: Record<string, string>;
+  /** display names learned from Slack, by user ID and by channel ID, so tasks and reports name people, not IDs */
+  people?: Record<string, string>;
+  rooms?: Record<string, string>;
 };
 
 /** Whether the owner spoke in this thread (or, in a DM, in this conversation) after the message: then the owner
@@ -173,13 +176,43 @@ export function flush(cfg: Cfg, host: string): string | null {
   return id;
 }
 
-const rows = (events: SlackEvent[]) =>
-  events.map((e) => `- ${e.channel} thread=${e.thread} ts=${e.ts} from=${e.user}${e.dm ? " (DM)" : ""}${e.mention ? " (@owner)" : ""}: ${e.text.slice(0, 300)}`);
+/** `Name (U…)` when the name is known, else the bare ID. */
+export const who = (id: string, s: Pick<SlackState, "people">) => s.people?.[id] ? `${s.people[id]} (${id})` : id;
+/** `<@U…>` mentions in a message, with names where known. */
+export const named = (text: string, s: Pick<SlackState, "people">) => text.replace(/<@([UW][A-Z0-9]+)>/g, (m, id) => s.people?.[id] ? `@${s.people[id]}` : m);
+
+const rows = (events: SlackEvent[], s: Pick<SlackState, "people" | "rooms"> = readState()) =>
+  events.map((e) => `- ${e.channel}${!e.dm && s.rooms?.[e.channel] ? ` (#${s.rooms[e.channel]})` : ""} thread=${e.thread} ts=${e.ts} from=${who(e.user, s)}${e.dm ? " (DM)" : ""}${e.mention ? " (@owner)" : ""}: ${named(e.text, s).slice(0, 300)}`);
+
+let peopleBlockedAt = -Infinity; // users.info needs `users:read`; an app installed before it was added gets missing_scope
+/** Learns the names of the users (sender and mentions) and the channel of a message not named yet, into the state.
+ *  One users.info / conversations.info per new ID, ever; a failure only leaves the ID in place. */
+export async function learnNames(user: string, e: Pick<SlackEvent, "channel" | "user" | "dm" | "text">, at = Date.now()): Promise<void> {
+  const known = readState();
+  const ids = [...new Set([e.user, ...[...e.text.matchAll(/<@([UW][A-Z0-9]+)>/g)].map((m) => m[1]!)])].filter((id) => id && !known.people?.[id]);
+  const people: Record<string, string> = {}, rooms: Record<string, string> = {};
+  if (at - peopleBlockedAt > 3_600_000) for (const id of ids) {
+    try {
+      const u = (await slackApi(user, "users.info", { user: id })).user ?? {};
+      const n = u.profile?.display_name || u.real_name || u.profile?.real_name || u.name;
+      if (n) people[id] = n;
+    } catch (err) { if (/missing_scope|not_allowed_token_type/.test(String(err))) { peopleBlockedAt = at; break; } }
+  }
+  if (!e.dm && !known.rooms?.[e.channel]) {
+    try { const n = (await slackApi(user, "conversations.info", { channel: e.channel })).channel?.name; if (n) rooms[e.channel] = n; } catch {}
+  }
+  if (!Object.keys(people).length && !Object.keys(rooms).length) return;
+  const s = readState(); // re-read: the listener may have written meanwhile
+  s.people = { ...s.people, ...people }; s.rooms = { ...s.rooms, ...rooms };
+  writeState(s);
+}
 
 export function batchBody(events: SlackEvent[], cfg: Cfg): string {
   return `New Slack messages that concern the owner (the listener already filtered out the owner's and Noop's own messages):
 
 ${rows(events).join("\n")}
+
+In your summary name people and channels as listed above (the name, or the channel's #name), never by bare Slack IDs; keep the IDs only in commands.
 
 Read each thread with \`noop slack thread --channel <channel> --thread <thread>\` (read-only). Never post to Slack any other way (no Slack connector or MCP — it appends its own footer —, no slackctl, no API calls): every reply goes through \`noop slack reply\`, which checks it in code and refuses what is not allowed.
 
@@ -268,7 +301,10 @@ function client(cfg: Cfg) {
 export async function threadCmd(cfg: Cfg, channel: string, thread: string): Promise<string> {
   await sharedSecrets(cfg);
   const msgs = await client(cfg).thread(channel, thread);
-  return msgs.map((m) => `${m.ts} ${m.user}: ${m.text}`).join("\n");
+  const user = slackTokens(cfg).user!;
+  for (const m of msgs) await learnNames(user, { channel, user: m.user, dm: channel.startsWith("D"), text: m.text });
+  const s = readState();
+  return msgs.map((m) => `${m.ts} ${who(m.user, s)}: ${named(m.text, s)}`).join("\n");
 }
 
 /** `noop slack reply`: the only way an agent posts to Slack. */
@@ -435,6 +471,7 @@ function connectLoop(cfg: Cfg, host: string, tok: { app: string; user: string },
     const mine = new Set(Object.entries(s.threads).filter(([, v]) => v.owner || v.replied).map(([k]) => k));
     if (!concernsOwner(e, mine)) return;
     spool(e, s); writeState(s); onSpool();
+    void learnNames(tok.user, e).catch(() => {}); // before the next minute's batch names the sender
   };
   (async () => {
     let backoff = 1000;
@@ -503,7 +540,7 @@ export function superviseSlack(host: string, hub: (fn: () => void) => Promise<un
  *  message events, and no bot user. */
 export const SLACK_MANIFEST = {
   display_information: { name: "Noop", description: "Brings Slack messages that need you to your Noop team" },
-  oauth_config: { scopes: { user: ["channels:history", "groups:history", "im:history", "mpim:history", "chat:write", "channels:read", "groups:read"] } },
+  oauth_config: { scopes: { user: ["channels:history", "groups:history", "im:history", "mpim:history", "chat:write", "channels:read", "groups:read", "users:read"] } },
   settings: {
     event_subscriptions: { user_events: ["message.channels", "message.groups", "message.im", "message.mpim"] },
     socket_mode_enabled: true, org_deploy_enabled: false, token_rotation_enabled: false,

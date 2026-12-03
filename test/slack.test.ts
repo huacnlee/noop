@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Cfg } from "../src/core";
-import { answered, batchBody, checkReply, checkSlack, concernsOwner, explain, fromSocket, isOurs, MARK, ownerSpoke, modelLabel, nameChannels, replyBlocks, signature, SLACK_MANIFEST, slackOn, slackTokens, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
+import { answered, batchBody, who, named, checkReply, checkSlack, concernsOwner, explain, fromSocket, isOurs, MARK, ownerSpoke, modelLabel, nameChannels, replyBlocks, signature, SLACK_MANIFEST, slackOn, slackTokens, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
 
 const ev = (o: Record<string, unknown> = {}) => fromSocket({ type: "message", channel: "C1", channel_type: "channel", ts: "2.2", thread_ts: "1.1", user: "U2", text: "fyi", ...o }, "U1") as SlackEvent;
 
@@ -200,4 +200,12 @@ test("messages the owner answered after they arrived are not handed to the agent
   ownerSpoke({ ...dm, ts: "5.5", thread: "5.5", self: true }, s);
   expect(answered(dm, s)).toBe(true);
   expect(answered({ ...dm, ts: "6.6", thread: "6.6" }, s)).toBe(false);
+});
+
+test("reports name Slack people and mentions once their names are known", () => {
+  const s = { people: { U1: "Alice" } };
+  expect(who("U1", s)).toBe("Alice (U1)");
+  expect(who("U2", s)).toBe("U2");
+  expect(named("hi <@U1> and <@U2>", s)).toBe("hi @Alice and <@U2>");
+  expect(SLACK_MANIFEST.oauth_config.scopes.user).toContain("users:read");
 });
