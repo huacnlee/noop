@@ -72,6 +72,7 @@ import { type Channel, channelDigest, sortChannels } from "./channels";
 import { briefItems, briefLabel, briefStart, briefUnread } from "./briefing";
 import { isRead, markRead, unreadEvents, toggleMessageRead, type MessageReadState as ReadState } from "./read";
 import { keepMainWindow, setupTray, type TrayChat } from "./tray";
+import { setupAppMenu, type MenuChat } from "./app-menu";
 import { createTimelineWindow } from "./timeline";
 import { ShellUpdate } from "./shell-update";
 import { CHECK_EVERY_MS, createUpdates, shellLine, type ShellInfo, type UpdateState } from "./update";
@@ -5741,7 +5742,7 @@ const drawerGlass = (): ViewStyle => ({
   boxShadow: iosGlass ? "none" : "0 0 32px rgba(0,0,0,0.12)",
 });
 
-function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => void; onDisconnect: () => void; onTray?: (chat: TrayChat | null) => void }) {
+function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => void; onDisconnect: () => void; onTray?: (chat: TrayChat | null) => void; onMenu?: (chat: MenuChat | null) => void }) {
   const hub = props.hub;
   const settings = createSettings(hub);
   const push = createPush(hub, settings.toast.show);
@@ -6547,6 +6548,23 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   // The tray menu counts the decisions waiting and opens the one the keys act on, or the team settings.
   effect(() => props.onTray?.({ pending: waitingCount(), review: () => { const ref = untracked(target); if (ref) pick(ref); }, settings: openTeam }));
   cleanup(() => props.onTray?.(null));
+  // The application menu runs the same commands as the keys below (and names their keystrokes).
+  effect(() => props.onMenu?.({
+    sidebar: sidebarOpen(),
+    pending: waitingCount(),
+    settings: openTeam,
+    toggleSidebar: () => setSidebarOpen(!untracked(sidebarOpen)),
+    channel: () => openScope(null),
+    tasks: () => show({ name: "tasks" }),
+    memory: () => openRules(),
+    next: () => step(1),
+    previous: () => step(-1),
+    reply: () => { const ref = untracked(target); if (ref) reply(ref); },
+    bottom: jumpToEnd,
+    compose: () => composer?.focus(),
+    shortcuts: () => help.set(true),
+  }));
+  cleanup(() => props.onMenu?.(null));
 
   // Shortcuts. Single keys never fire while typing (`notEditing`).
   keymap.bind("mod+enter", submit, { when: "always" });
@@ -7709,7 +7727,7 @@ function Login(props: { url: string; served: boolean; email: string; notice?: st
 
 // ---------------------------------------------------------------- app
 
-function Connected(props: { config: Config; openRef: string | null; onExpired: () => void; onLogout: () => void; onTray: (chat: TrayChat | null) => void }) {
+function Connected(props: { config: Config; openRef: string | null; onExpired: () => void; onLogout: () => void; onTray: (chat: TrayChat | null) => void; onMenu: (chat: MenuChat | null) => void }) {
   const hub = createHub(props.config);
   cleanup(hub.dispose);
   // The service worker answers decisions from notifications with the session.
@@ -7724,6 +7742,7 @@ function Connected(props: { config: Config; openRef: string | null; onExpired: (
       openRef={props.openRef}
       onConnection={props.onExpired}
       onTray={props.onTray}
+      onMenu={props.onMenu}
       onDisconnect={async () => {
         const off = await hostCall<{ endpoint: string | null }>("pushDisable");
         if (off?.endpoint) await hub.api("POST", "/api/push/unsubscribe", { endpoint: off.endpoint });
@@ -7752,6 +7771,16 @@ function App() {
   watchUpdates();
   const trayChat = signal<TrayChat | null>(null);
   setupTray(trayChat);
+  const menuChat = signal<MenuChat | null>(null);
+  setupAppMenu(menuChat, () => ({
+    appearance: themePref(),
+    setAppearance: setTheme,
+    toggleAppearance: toggleTheme,
+    lang: lang(),
+    setLang: pickLang,
+    checkForUpdates: () => void (promptForUpdate ? askForUpdate(false) : updates.check()),
+    open: (url) => void openUrl(url).catch(() => {}),
+  }));
   const ready = signal(false);
   const config = signal<Config | null>(null);
   const url = signal("");
@@ -7807,7 +7836,7 @@ function App() {
             />
           }
         >
-          {(c) => <Connected config={c()} openRef={openRef} onExpired={() => forget(L("Your session expired. Please sign in again.", "登录已过期，请重新登录"))} onLogout={() => forget("")} onTray={(chat) => trayChat.set(chat)} />}
+          {(c) => <Connected config={c()} openRef={openRef} onExpired={() => forget(L("Your session expired. Please sign in again.", "登录已过期，请重新登录"))} onLogout={() => forget("")} onTray={(chat) => trayChat.set(chat)} onMenu={(chat) => menuChat.set(chat)} />}
         </If>
       </If>
     </View>
