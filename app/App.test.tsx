@@ -237,6 +237,15 @@ describe("login", () => {
     await app.press("id:settings");
     await app.waitUntil(() => !app.shows("id:user-sheet"));
   });
+  test("the iOS account sheet opens memory and closes", async () => {
+    const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 390, height: 844, platform: "ios" });
+    await app.press("label:Menu");
+    await app.press("id:user-menu");
+    await app.waitFor("id:user-sheet");
+    await app.press("id:menu-memory");
+    await app.waitUntil(() => !app.shows("id:user-sheet"));
+    await app.waitFor("id:rules");
+  });
   for (const platform of ["android"] as const) {
     test(`the mobile account menu on ${platform} switches appearance and language`, async () => {
       const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 1200, height: 844, platform });
@@ -2356,11 +2365,12 @@ describe("rules and memory", () => {
     return routes;
   }
 
-  test("desktop: the sidebar opens the grouped list; an item renders its markdown", async () => {
+  test("desktop: the account menu opens the grouped list; an item renders its markdown", async () => {
     const reads: string[] = [];
     const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: rulesServer(reads) });
     await app.waitFor("id:composer");
-    await app.press("label:Memory");
+    await app.press("id:user-menu");
+    await app.press("id:menu-memory");
     await app.waitFor("id:rules-policies");
     for (const t of ["Rules", "My preferences", "Agents", "Precedents", "fleet", "projects/app", "owner", "dev · Profile", "dev · Memory", "Nothing yet"]) expect(app.shows(`id:rules >> text:${t}`)).toBe(true);
     expect(app.shows("text:notes")).toBe(false);
@@ -2379,7 +2389,8 @@ describe("rules and memory", () => {
       network: { ...rulesServer([]), [`GET ${URL}/api/files/list?prefix=${enc("decisions/closed/")}`]: { body: { files: precedentList } } },
     });
     await app.waitFor("id:composer");
-    await app.press("label:Memory");
+    await app.press("id:user-menu");
+    await app.press("id:menu-memory");
     await app.waitFor("id:rules-decisions");
     expect(app.shows("id:rule-memory/owner.md")).toBe(true);
     expect(app.shows("id:rule-memory/archive/taste-2026-11-27.md")).toBe(false);

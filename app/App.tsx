@@ -2804,7 +2804,6 @@ function Sidebar(props: {
   machine: () => string | null;
   onMachine: (host: string) => void;
   onSettings: () => void;
-  rules: () => boolean;
   onRules: () => void;
   tasks: () => boolean;
   onTasks: () => void;
@@ -2898,10 +2897,6 @@ function Sidebar(props: {
               <If when={props.unread()}>
                 <Count testID="channel-unread" accessibilityLabel={L(`${props.unread()} unread`, `${props.unread()} 条未读`)} value={props.unread()} />
               </If>
-            </SidebarRow>
-            <SidebarRow onPress={props.onRules} selected={props.rules()} title={L("Memory", "记忆")}>
-              <Icon name="scroll" size={17} tint={props.rules() ? colors.text : colors.muted} />
-              <Text style={rowText()}>{L("Memory", "记忆")}</Text>
             </SidebarRow>
           </View>
           <SideHeading title={L("Needs your decision", "待你决定")} count={waits().length || undefined} accent />
@@ -3056,15 +3051,15 @@ function Sidebar(props: {
         }}
       >
         <View style={{ flex: 1, minWidth: 0 }}>
-          <UserMenu hub={props.hub} onSettings={props.onSettings} reads={props.channels.reads} />
+          <UserMenu hub={props.hub} onSettings={props.onSettings} onRules={props.onRules} reads={props.channels.reads} />
         </View>
       </View>
     </View>
   );
 }
 
-/** The sidebar account, opening the user menu (settings, appearance, language). */
-function UserMenu(props: { hub: Hub; onSettings: () => void; reads: MessageReads }) {
+/** The sidebar account, opening the user menu (memory, settings, appearance, language). */
+function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void; reads: MessageReads }) {
   /** The signed-in account: its email, shown as the local part; the server address stays out of the UI. */
   const email = signal("");
   void Storage.getItem(KEYS.email).then((e) => email.set(isDemo(props.hub.cfg.url) ? DEMO_EMAIL : e ?? ""));
@@ -3177,7 +3172,8 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; reads: MessageReads
                     onPick={(id) => pickLang(id)} />}
             </Section>
             <Section glass>
-              <SetRow first label={L("Settings", "设置")} leading={icon("settings")} inset={48} chevron onPress={then(props.onSettings)} testID="settings" />
+              <SetRow first label={L("Memory", "记忆")} leading={icon("scroll")} inset={48} chevron onPress={then(props.onRules)} testID="menu-memory" />
+              <SetRow label={L("Settings", "设置")} leading={icon("settings")} inset={48} chevron onPress={then(props.onSettings)} testID="settings" />
               <SetRow label={L("Mark all as read", "全部已读")} leading={icon("check")} inset={48} disabled={!props.reads.main().length} onPress={then(props.reads.all)} testID="mark-all-read" />
             </Section>
           </View>
@@ -3215,6 +3211,9 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; reads: MessageReads
       <View style={touch ? { backgroundColor: group(), borderRadius: 12, borderCurve: "continuous" } : {}}>
         <MenuItem testID="mark-all-read" disabled={!props.reads.main().length} onSelect={props.reads.all} hoverStyle={menuRowHover()} activeStyle={menuRowHover()} disabledStyle={{ opacity: 0.4 }} style={row()}>
           {lead("check")}{label(L("Mark all as read", "全部已读"))}
+        </MenuItem>
+        <MenuItem testID="menu-memory" onSelect={props.onRules} hoverStyle={menuRowHover()} activeStyle={menuRowHover()} style={row()}>
+          {lead("scroll")}{label(L("Memory", "记忆"))}
         </MenuItem>
         <MenuItem testID="settings" onSelect={props.onSettings} hoverStyle={menuRowHover()} activeStyle={menuRowHover()} style={row()}>
           {lead("settings")}
@@ -6752,7 +6751,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     const c = choicesOf(e)[n];
     if (c) answer(e.ref!, c);
   }
-  /** 记忆: from the sidebar in place; from settings on top (back returns to settings). */
+  /** 记忆: from the account menu in place; from settings on top (back returns to settings). */
   const openRules = (fromSettings = false) => {
     if (fromSettings) { drawer.set(false); nav.push({ name: "rules" }); }
     else show({ name: "rules" });
@@ -6840,7 +6839,6 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       machine={() => { const t = top(); return t.name === "host" ? t.host : null; }}
       onMachine={openHost}
       onSettings={openTeam}
-      rules={() => { const n = top().name; return n === "rules" || n === "doc"; }}
       onRules={() => openRules()}
       tasks={() => top().name === "tasks"}
       onTasks={() => show({ name: "tasks" })}
