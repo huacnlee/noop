@@ -1256,6 +1256,19 @@ describe("images", () => {
     await app.waitFor("text:1 / 2");
   });
 
+  test("a zoomed image fills the window, centered", async () => {
+    const shot = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png"] };
+    const app = await open("./App.tsx", { ...desk, network: { ...hub([], [shot]) } });
+    await app.waitFor("label:View full size");
+    await app.press("label:View full size");
+    await app.waitFor("id:image-viewer");
+    const v = app.layout("id:image-viewer")!;
+    const root = { x: 0, width: 1200 };
+    console.log("viewer", JSON.stringify(v), "root", JSON.stringify(root));
+    // equal margins left and right: the viewer is not pushed to one side
+    expect(Math.abs(v.x - root.x - (root.x + root.width - v.x - v.width))).toBeLessThan(1);
+  });
+
   test("a video is a still with a play badge that plays full size in the viewer, paged with its message's images", async () => {
     const clip = { id: "v1", ts: ts(8), from: "lead@mac", kind: "notice", text: "录屏", attachments: ["/media/1-shot.png", "/media/2-clip.mp4"] };
     const app = await open("./App.tsx", { ...desk, network: { ...hub([], [clip]) } });

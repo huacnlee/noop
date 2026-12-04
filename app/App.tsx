@@ -818,7 +818,10 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
       backdropClass="bg-scrim"
       style={{ flex: 1, padding: 24, pointerEvents: "box-none" }}
     >
-      <ImagePager urls={media().map((p) => mediaUrl(props.hub.cfg.url, props.hub.cfg.token, p))} start={() => Math.max(0, media().indexOf(props.path))} shown={zoomed} onClose={() => zoomed.set(false)} />
+      {/* laid out afresh at each opening: a pager kept from an earlier, smaller window sat off-center */}
+      <If when={zoomed()}>
+        <ImagePager urls={media().map((p) => mediaUrl(props.hub.cfg.url, props.hub.cfg.token, p))} start={() => Math.max(0, media().indexOf(props.path))} shown={zoomed} onClose={() => zoomed.set(false)} />
+      </If>
     </Dialog>
   );
   if (isVideo(props.path)) {
@@ -959,7 +962,7 @@ function ImagePager(props: { urls: string[]; start: () => number; /** The viewer
     alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.45), cursor: "pointer",
   });
   return (
-    <Carousel testID="image-viewer" index={index()} looping onChange={({ index: i }) => index.set(i)} accessibilityLabel={L("Images", "图片")} style={{ flex: 1 }}>
+    <Carousel testID="image-viewer" index={index()} looping={many} onChange={({ index: i }) => index.set(i)} accessibilityLabel={L("Images", "图片")} style={{ flex: 1 }}>
       <CarouselContent style={{ flex: 1 }}>
         <Each of={props.urls}>
           {(p, i) => (
@@ -7290,7 +7293,9 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                       backdropClass="bg-scrim"
                       style={{ flex: 1, padding: 24, pointerEvents: "box-none" }}
                     >
-                      <ImagePager urls={imageAttachments().map((a) => a.preview)} start={viewingIndex} onClose={() => viewing.set(null)} />
+                      <If when={viewing() != null}>
+                        <ImagePager urls={imageAttachments().map((a) => a.preview)} start={viewingIndex} onClose={() => viewing.set(null)} />
+                      </If>
                     </Dialog>
                   </>
                 </If>
