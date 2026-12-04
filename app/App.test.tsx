@@ -1786,6 +1786,29 @@ describe("team settings", () => {
     expect(puts).toEqual([{ fleet: { host_priority: { mini: 2 } } }]);
   });
 
+  test("edits a machine's tags", async () => {
+    const puts: unknown[] = [];
+    let view = { current: {} as Record<string, unknown>, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2, hosts: [{ host: "mini", priority: 0, primary: true, tags: [], caps: ["os:macos", "host:mini", "cli:gh", "ios", "android"] }, { host: "box", priority: 0, tags: ["bench"], caps: ["os:linux", "bench"] }] }, options: { clis: [], autonomy: [] } };
+    const app = await open("./App.tsx", {
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
+      network: {
+        ...hub([]),
+        [`GET ${URL}/api/settings`]: () => ({ body: view }),
+        [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => { puts.push(JSON.parse(r.body!)); return { body: view }; },
+      },
+    });
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.press("id:settings-tab-parallel");
+    await app.waitFor("text:Machine tags");
+    await app.waitFor("id:tags-row-mini");
+    await app.type("id:tags-mini", "Android, windows-vm");
+    expect(puts).toEqual([]); // typing stays a draft
+    await app.press("id:tags-save");
+    await app.waitUntil(() => puts.length === 1);
+    expect(puts).toEqual([{ fleet: { host_tags: { mini: ["android", "windows-vm"] } } }]);
+  });
+
   test("picks how long images are kept", async () => {
     const puts: unknown[] = [];
     let view = { current: {} as Record<string, unknown>, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2 }, options: { clis: [], autonomy: [] } };

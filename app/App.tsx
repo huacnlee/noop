@@ -3405,6 +3405,59 @@ function HostPriorityRows(props: { hosts: { host: string; priority: number; prim
     </>
   );
 }
+type HostRow = { host: string; priority: number; primary?: boolean; tags?: string[]; caps?: string[] };
+/** What a machine can do, as the scheduler sees it: its OS plus every tag it reported (detected or the owner's). */
+const hostAbilities = (h: HostRow) => (h.caps ?? []).filter((c) => !/^(host|arch|cli):/.test(c)).map((c) => c.replace(/^os:/, ""));
+const tagsText = (tags: string[] | undefined) => (tags ?? []).join(", ");
+const tagsList = (text: string) => [...new Set(text.split(/[\s,]+/).map((t) => t.trim().toLowerCase()).filter(Boolean))];
+/** Machine tags: what each machine can do (Android emulator, iOS simulator, Windows guest, benchmarks…). Tasks name a tag in
+ *  `requires`, so the scheduler only sends Android work to a machine tagged android. Edits stay a draft until Save. */
+function HostTagRows(props: { hosts: HostRow[]; save: (patch: Record<string, unknown>) => Promise<void> }) {
+  const draft = signal<Record<string, string>>({});
+  const busy = signal(false);
+  const changed = () => Object.entries(draft()).filter(([host, v]) => tagsText(tagsList(v)) !== tagsText(props.hosts.find((h) => h.host === host)?.tags));
+  const commit = async () => {
+    const table = Object.fromEntries(changed().map(([h, v]) => [h, tagsList(v)]));
+    if (!Object.keys(table).length || busy()) return;
+    busy.set(true);
+    try { await props.save({ fleet: { host_tags: table } }); draft.set({}); } finally { busy.set(false); }
+  };
+  return (
+    <>
+      <Each of={props.hosts}>
+        {(h, i) => (
+          <View testID={`tags-row-${h().host}`} style={{ gap: 8, paddingHorizontal: 14, paddingVertical: 11, borderTopWidth: i() === 0 ? 0 : 1, borderColor: colors.border }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <Text style={{ fontSize: 14.5, color: colors.text, marginRight: 4 }}>{h().host}</Text>
+              <Each of={hostAbilities(h())}>{(t) => <Badge label={t()} variant="neutral" size="sm" />}</Each>
+            </View>
+            <Input
+              testID={`tags-${h().host}`}
+              accessibilityLabel={L(`Tags of ${h().host}`, `${h().host} 的标签`)}
+              value={draft()[h().host] ?? tagsText(h().tags)}
+              onChange={({ value }) => draft.update((d) => ({ ...d, [h().host]: value }))}
+              placeholder={L("e.g. android, bench, windows-vm", "例如：android, bench, windows-vm")}
+              class="placeholder:text-faint"
+              hoverStyle={fieldHover()}
+              focusStyle={focusRing()}
+              style={{ ...fieldLook(), height: 32, fontSize: touch ? 16 : 13.5 }}
+            />
+          </View>
+        )}
+      </Each>
+      <If when={changed().length > 0}>
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, paddingHorizontal: 16, paddingVertical: 12 }}>
+          <Button testID="tags-reset" label={L("Discard", "放弃")} variant="ghost" disabled={busy()} onPress={() => draft.set({})} />
+          <Button testID="tags-save" label={L("Save", "保存")} variant="primary" disabled={busy()} onPress={commit} />
+        </View>
+      </If>
+    </>
+  );
+}
+const TAGS_HINT = () => L(
+  "Badges show what each machine reported (detected: android, ios, xcode, docker). Add tags it can't detect, comma-separated; tasks that require a tag only run on machines that have it. \"-tag\" hides a wrong detected one.",
+  "标签是机器实际上报的能力（自动探测 android、ios、xcode、docker）。探测不到的能力在输入框里补，逗号分隔；要求某个标签的任务只派给有这个标签的机器。写 \"-标签\" 可去掉误判的探测结果。",
+);
 const PRIORITY_HINT = () => L(
   "Higher takes tasks first. While a higher machine is online, can run the task and isn't overloaded, others wait up to 10 minutes. 0 by default; a task's required or named machine still wins.",
   "数字大的机器先接任务：它在线、能跑这个任务且不忙时，其他机器最多等 10 分钟。默认 0；任务指定的机器或硬性要求仍然优先。",
@@ -3824,7 +3877,7 @@ const TAB_WORDS: Record<SettingsTab, string> = {
   notify: "push quiet hours alerts 推送 免打扰 提醒",
   members: "agents model autonomy roles cli 角色 模型 自主",
   routines: "schedule cron timer 定时 计划",
-  parallel: "machines priority concurrency hosts 机器 优先级 并发",
+  parallel: "machines priority tags concurrency hosts android ios 机器 优先级 标签 并发",
   commands: "slash prompts 指令 斜杠",
   mcp: "servers tools keys secrets oauth 服务 工具 密钥",
   claude: "token api key subscription account 令牌 订阅 账号",
@@ -4039,6 +4092,9 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
                 </View>
               </Group>
               <If when={(e().hosts ?? []).length > 0}>
+              <Group title={L("Machine tags", "机器标签")} hint={TAGS_HINT()}>
+                <HostTagRows hosts={e().hosts ?? []} save={save} />
+              </Group>
               <Group title={L("Machine priority", "机器优先级")} hint={PRIORITY_HINT()}>
                 <HostPriorityRows hosts={e().hosts ?? []} save={save} row={(host, _i, input, primary) => (
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 11 }}>
@@ -5528,6 +5584,9 @@ function PhoneSettingsSection(props: { section: PhoneSection; hub: Hub; push: Pu
                   />
                 </Section>
                 <If when={(e().hosts ?? []).length > 0}>
+                  <Section title={L("Machine tags", "机器标签")} hint={TAGS_HINT()}>
+                    <HostTagRows hosts={e().hosts ?? []} save={save} />
+                  </Section>
                   <Section title={L("Machine priority", "机器优先级")} hint={PRIORITY_HINT()}>
                     <HostPriorityRows hosts={e().hosts ?? []} save={save} row={(host, i, input, primary) => <SetRow first={i === 0} label={host} badge={primary ? <PrimaryBadge host={host} /> : undefined} trailing={input} />} />
                   </Section>

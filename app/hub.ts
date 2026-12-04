@@ -325,7 +325,7 @@ export type SettingsView = {
     max_parallel: number | null;
     media_days?: number;
     /** Machines and their task priority (higher takes tasks first; 0 by default). */
-    hosts?: { host: string; priority: number; primary?: boolean }[];
+    hosts?: { host: string; priority: number; primary?: boolean; tags?: string[]; caps?: string[] }[];
     /** The primary's Slack connection and rules (src/slack.ts); absent on an older primary. */
     slack?: SlackView;
   };

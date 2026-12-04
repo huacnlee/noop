@@ -886,7 +886,7 @@ test("a followup whose requires is a list or another non-string cannot abort the
   // an agent told "leave requires empty" sent `"requires": []`; `.split` on an array killed the worker three times
   // (each time after a long run, so the whole run was requeued)
   expect(read(newTask("empty list", "", { requires: [] as any })).requires).toBe("");
-  expect(read(newTask("listed", "", { requires: ["os:windows", " cli:claude "] as any })).requires).toBe("os:windows,cli:claude");
+  expect(read(newTask("listed", "", { requires: ["os:macos", " cli:claude "] as any })).requires).toBe("os:macos,cli:claude");
   expect(read(newTask("string still works", "", { requires: "os:macos, host:Mac" })).requires).toBe("os:macos,host:Mac");
   // the other string-typed fields come from the same untrusted JSON
   const odd = read(newTask("odd fields", "", { requires: 7 as any, repo: [] as any, agent: 3 as any, host: ["a"] as any, priority: { p: 1 } as any }));
