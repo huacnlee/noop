@@ -177,6 +177,13 @@ export const timeOf = (iso: string) => {
   const d = new Date(iso);
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
+/** A moment with its date, e.g. "Dec 5 16:02" / "12 月 5 日 16:02"; the year only when it is not this year. */
+export function dateTimeOf(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  const mon = MONTHS[d.getMonth()], m = d.getMonth() + 1, day = d.getDate(), y = d.getFullYear();
+  const date = y === now.getFullYear() ? L(`${mon} ${day}`, `${m} 月 ${day} 日`) : L(`${mon} ${day}, ${y}`, `${y} 年 ${m} 月 ${day} 日`);
+  return `${date} ${timeOf(iso)}`;
+}
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function dayLabel(key: string, now = new Date()): string {
   if (key === dayKey(now.toISOString())) return L("Today", "今天");

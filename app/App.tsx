@@ -168,6 +168,7 @@ import {
   type Status,
   TAGS,
   timeOf,
+  dateTimeOf,
   waiting,
   wsUrl,
   autonomyLabel,
@@ -2740,7 +2741,7 @@ function MachineDetail(props: { hub: Hub; host: string; wide: boolean; onTask: (
                             <If when={a().active || pinned(a())} else={<If when={list().length > 1}>
                               <Button size="sm" variant="secondary" label={L("Use", "使用")} disabled={pending() === c()} onPress={() => void switchAuth(c(), pinOf(a()))} testID={`auth-use-${c()}-${a().name}`} />
                             </If>}><View testID={`auth-badge-${c()}-${a().name}`}><Badge label={pinned(a()) ? L("Pinned", "已固定") : L("In use", "使用中")} variant="info" /></View></If>
-                            <Badge label={`${ACCOUNT_STATE()[a().state]?.[0] ?? a().state}${a().until ? L(` until ${timeOf(a().until!)}`, ` 至 ${timeOf(a().until!)}`) : ""}`} variant={ACCOUNT_STATE()[a().state]?.[1] ?? "neutral"} />
+                            <Badge label={`${ACCOUNT_STATE()[a().state]?.[0] ?? a().state}${a().until ? L(` until ${dateTimeOf(a().until!)}`, ` 至 ${dateTimeOf(a().until!)}`) : ""}`} variant={ACCOUNT_STATE()[a().state]?.[1] ?? "neutral"} />
                           </View>
                         )}
                       </Each>
