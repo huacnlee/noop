@@ -1278,6 +1278,12 @@ describe("images", () => {
     expect(app.shows("text:alpha.md")).toBe(false);
     await app.press("id:doc-list-item >> nth=1");
     await app.waitUntil(() => app.shows("text:Alpha body"));
+    // the list folds away for a wider text, and the title switches reports meanwhile
+    await app.press("id:doc-list-toggle");
+    await app.waitUntil(() => !app.shows("id:doc-list"));
+    await app.waitFor("id:doc-switch");
+    await app.press("id:doc-list-toggle");
+    await app.waitFor("id:doc-list");
     await app.keyboard.press("Shift+Escape");
     await app.waitFor("label:Restore reader");
     await app.keyboard.press("Shift+Escape");

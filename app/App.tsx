@@ -1126,6 +1126,8 @@ const releaseKeyboard = () => { if (platform.os === "macos") Keyboard.dismiss();
 const DOC_SCALES = [0.875, 1, 1.125, 1.25, 1.4];
 /** The narrowest reader that also lists recent reports: a 220pt list plus room for the text. */
 const DOC_LIST_MIN_PANE = 600;
+/** The reader's report list is folded away to give the text the whole pane; kept for the session. */
+const docListShut = signal(false);
 /** A report's day in the switcher: "12-01 14:05". */
 const docDay = (ts: string) => { const d = new Date(ts); const p = (n: number) => String(n).padStart(2, "0"); return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 /** The report sheet, with independent text zoom and panel maximization. */
@@ -1136,7 +1138,8 @@ const docDay = (ts: string) => { const d = new Date(ts); const p = (n: number) =
 function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpand: () => void; onClose: () => void; /** The last 7 days' reports, newest first, to switch between. */ docs?: (DocRef & { ts: string })[]; onPick?: (d: DocRef) => void; /** The pane's width beside the chat. */ width?: number }) {
   const others = () => props.docs ?? [];
   // the list beside the text only while the text keeps a reading width; narrower, the title switches reports
-  const listed = () => props.wide && others().length > 1 && (props.width ?? Infinity) >= DOC_LIST_MIN_PANE;
+  const listable = () => props.wide && others().length > 1 && (props.width ?? Infinity) >= DOC_LIST_MIN_PANE;
+  const listed = () => listable() && !docListShut();
   const at = () => others().findIndex((d) => d.src === props.doc.src);
   // older is further down the list; the buttons wrap at neither end
   const go = (by: number) => { const i = at() + by; const d = others()[i]; if (i >= 0 && d) props.onPick?.(d); };
@@ -1144,6 +1147,15 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
   // looked up once per report, so a re-render never fetches again by itself
   const cell = computed(() => { const src = props.doc.src; return untracked(() => docBody(src)); });
   const body = () => cell()();
+  // a switch shows the new title and a loading line at once; the report's text renders on the next frame, so a long
+  // report never holds up the click
+  const shown = signal("");
+  effect(() => {
+    const src = props.doc.src;
+    const t = setTimeout(() => shown.set(src), 16);
+    cleanup(() => clearTimeout(t));
+  });
+  const ready = () => shown() === props.doc.src && body().text !== null;
   const btn = (p: { id: string; icon: IconName; label: string; on?: boolean; disabled?: boolean; pop?: boolean; onPress: () => void }) => (
     <IconButton testID={p.id} icon={p.icon} label={p.label} size="sm" selected={p.on} disabled={p.disabled} pop={p.pop} onPress={p.onPress} />
   );
@@ -1153,7 +1165,9 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
         desktop={props.wide ? { windowDrag: true } : undefined}
         style={{ flexDirection: "row", alignItems: "center", gap: 2, height: size.bar, paddingLeft: 14, paddingRight: (props.wide && hasWindow ? titleBar().right : 0) + 8, borderBottomWidth: 0.5, borderColor: surfaceEdge(), backgroundColor: colors.background }}
       >
-        <Icon name="document" size={16} tint={colors.muted} />
+        <If when={listable()} else={<Icon name="document" size={16} tint={colors.muted} />}>
+          {btn({ id: "doc-list-toggle", icon: "sidebar", label: docListShut() ? L("Show report list", "显示报告列表") : L("Hide report list", "隐藏报告列表"), pop: false, onPress: () => docListShut.set(!docListShut()) })}
+        </If>
         <If when={!listed() && others().length > 1} else={
           <Text testID="doc-title" style={{ flex: 1, minWidth: 0, marginLeft: 8, marginRight: 6, fontSize: 13.5, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.doc.name}</Text>
         }>
@@ -1215,9 +1229,12 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
       </If>
       <Scroll style={{ flex: 1 }} onTouchStartCapture={releaseKeyboard}>
         <View selectable style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: 12, paddingHorizontal: props.wide ? 28 : 20, paddingTop: 28, paddingBottom: 48 }}>
-          <If when={body().text !== null} else={
+          <If when={ready()} else={
             <View style={{ gap: 10, alignItems: "flex-start" }}>
-              <Text testID="doc-status" style={{ fontSize: 14, color: body().error ? colors.danger : colors.faint }}>{body().error || L("Loading…", "读取中…")}</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <If when={!body().error}><Spinner size={12} tint={colors.faint} /></If>
+                <Text testID="doc-status" style={{ fontSize: 14, color: body().error ? colors.danger : colors.faint }}>{body().error || L("Loading…", "读取中…")}</Text>
+              </View>
               <If when={body().error}>
                 <Button label={L("Retry", "重试")} onPress={() => retryDoc(props.doc.src, cell())} testID="doc-retry" />
               </If>
