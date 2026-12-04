@@ -858,7 +858,7 @@ describe("channel", () => {
     await app.waitFor("Channel");
     await app.press("label:Insights");
     await app.waitFor("1.8%");
-    expect(app.shows("Finished tasks you reopened · prev 5.1%")).toBe(true);
+    expect(app.shows("-3.3%")).toBe(true);
     expect(app.shows("2d left")).toBe(true);
     expect(app.shows("截图不对")).toBe(true);
     await app.press("id:insight-verify-macos-send");
