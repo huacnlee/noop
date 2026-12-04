@@ -182,7 +182,7 @@ describe("login", () => {
       },
     });
     await app.press("id:user-menu");
-    expect(app.shows("text:****")).toBe(true);
+    expect(app.shows("text:****")).toBe(false); // the account menu shows only the user name
     expect(app.shows("example")).toBe(false);
     await app.press("id:settings");
     await app.press("id:settings-tab-account");
