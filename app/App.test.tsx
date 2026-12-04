@@ -839,6 +839,35 @@ describe("channel", () => {
     await app.waitFor("早就做完了");
   });
 
+  test("insights: trends, verification debt sent as one message, experiments by kill date, rework", async () => {
+    const posts: { text: string }[] = [];
+    const app = await open("./App.tsx", {
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
+      network: {
+        ...hub(posts),
+        [`GET ${URL}/api/insights`]: { body: {
+          generated: ts(1),
+          metrics: [{ key: "rework", weeks: [2.4, 6.4, 5.1, 1.8], ids: ["T-2001"] }, { key: "unverified", weeks: [86, 88, 208, 245], ids: [] }],
+          verify: [{ key: "macos", ids: ["T-2002", "T-2003"], oldestDays: 9 }],
+          experiments: [{ name: "Nightly sweep", link: "", metric: "5 issues a week", kill: "2026-12-18", state: "running", daysLeft: 2 }],
+          rework: [{ id: "T-2001", title: "修复登录页", at: "2026-12-04", reason: "截图不对", kind: "reopen" }],
+        } },
+        [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-2001", title: "修复登录页", agent: "lead", state: "done", created: ts(1), runs: [] } },
+      },
+    });
+    await app.waitFor("Channel");
+    await app.press("label:Insights");
+    await app.waitFor("1.8%");
+    expect(app.shows("Finished tasks you reopened · prev 5.1%")).toBe(true);
+    expect(app.shows("2d left")).toBe(true);
+    expect(app.shows("截图不对")).toBe(true);
+    await app.press("id:insight-verify-macos-send");
+    await app.waitFor("Sent");
+    expect(posts.at(-1)!.text).toContain("T-2002, T-2003");
+    await app.press("id:insight-rework-T-2001");
+    await app.waitFor("Task T-2001");
+  });
+
   test("all tasks: Return searches, the result line names the query, and clearing brings every task back", async () => {
     const row = (i: number) => ({ id: `T-${1000 + i}`, title: `旧任务 ${i}`, agent: "lead", state: "done", updated: ts(1) });
     const app = await open("./App.tsx", {

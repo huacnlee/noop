@@ -2087,6 +2087,136 @@ function ChannelHeader(props: { channels: Channels; slug: string }) {
   );
 }
 
+type InsightData = {
+  generated: string;
+  metrics: { key: string; weeks: (number | null)[]; ids: string[] }[];
+  verify: { key: string; ids: string[]; oldestDays: number }[];
+  experiments: { name: string; link: string; metric: string; kill: string; state: string; daysLeft: number | null }[];
+  rework: { id: string; title: string; at: string; reason: string; kind: string }[];
+};
+
+/** 看板: what the Sidebar cannot show. Totals and 4-week trends, verification debt by kind, experiments by kill date,
+ *  and what came back for rework. No per-task status (that is the Sidebar's job, #536 was cut for repeating it). */
+function InsightsPane(props: { hub: Hub; wide: boolean; onTask: (id: string) => void }) {
+  const data = signal<InsightData | null>(null);
+  const error = signal("");
+  const sent = signal<Record<string, boolean>>({});
+  const open = signal<string | null>(null); // the metric whose tasks are listed
+  void props.hub.api("GET", "/api/insights").then((r) => {
+    if (!r.ok) error.set(r.status ? L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`) : L("Can’t reach the server", "连不上服务器"));
+    else if (!r.data || !(r.data as Partial<InsightData>).metrics) error.set(L("No numbers yet: the main machine sends them every 15 minutes", "还没有数据：主机每 15 分钟上传一次"));
+    else data.set(r.data as unknown as InsightData);
+  });
+  const METRIC = (): Record<string, [string, string, string, boolean]> => ({ // title, unit, meaning, lower is better
+    rework: [L("Rework", "返工率"), "%", L("Finished tasks you reopened", "完成后被你重开的任务占比"), true],
+    decision: [L("Time to decide", "决定用时"), "h", L("Median from card to your answer", "决策卡到你回答的中位时长"), true],
+    unverified: [L("Shipped unverified", "交付未验证"), "", L("Results that say what was not checked", "结果里写明没验证的交付"), true],
+    blocked: [L("Waiting on a device", "等设备验收"), "h", L("Task hours waiting for a Mac, phone or unlocked screen", "等 Mac、手机或解锁屏幕的任务小时"), true],
+    rounds: [L("Reviews past 3 rounds", "审查超 3 轮"), "", L("PRs reviewed on more than 3 heads", "审过超过 3 个提交的 PR"), true],
+  });
+  const VERIFY = (): Record<string, string> => ({ macos: L("macOS window", "macOS 真实窗口"), windows: "Windows", mobile: L("iOS / Android device", "iOS / Android 真机"), screenshot: L("Screenshot or recording", "截图或录屏"), other: L("Other", "其他") });
+  const fmt = (v: number | null, unit: string) => (v === null ? "–" : `${v}${unit}`);
+  const dispatch = async (key: string, ids: string[]) => {
+    const text = L(`Verify these delivered-but-unchecked tasks (${VERIFY()[key]}), on a machine that can: ${ids.join(", ")}. Close each with the evidence, or reopen what fails.`,
+      `请把这些交付了但没验证的任务（${VERIFY()[key]}）派给能做的主机补验收：${ids.join("、")}。每个附上证据，验证不过的重开。`);
+    const r = await props.hub.api("POST", "/api/messages", { text });
+    if (r.ok) sent.update((m) => ({ ...m, [key]: true }));
+    else error.set(L("Send failed", "发送失败"));
+  };
+  const section = (title: string, hint: string) => (
+    <View style={{ gap: 2, marginTop: 8 }}>
+      <Text style={{ fontSize: 15, fontWeight: "600", color: colors.text }}>{title}</Text>
+      <Text style={{ fontSize: 12.5, color: colors.faint }}>{hint}</Text>
+    </View>
+  );
+  const card = { padding: 12, borderRadius: radius.inset, borderCurve: "continuous" as const, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface };
+  const idLinks = (ids: string[]) => (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      {ids.slice(0, 40).map((id) => <Text testID={`insight-task-${id}`} role="button" onPress={() => props.onTask(id)} style={{ fontFamily: MONO, fontSize: 12, color: colors.accent }}>{id}</Text>)}
+      <If when={ids.length > 40}><Text style={{ fontSize: 12, color: colors.faint }}>{`+${ids.length - 40}`}</Text></If>
+    </View>
+  );
+  return (
+    <Scroll testID="insights" style={{ flex: 1 }}>
+      <View style={{ width: "100%", maxWidth: size.column, alignSelf: "center", gap: 12, paddingHorizontal: props.wide ? 32 : 16, paddingVertical: 20 }}>
+        <If when={error()}><Text testID="insights-error" style={{ fontSize: 13, color: colors.muted }}>{error()}</Text></If>
+        <If when={data()}>
+          {section(L("Bottlenecks, last 4 weeks", "瓶颈数，近 4 周"), L("Each bar is a week; the number is this week", "每根柱是一周，数字是本周"))}
+          <View style={{ flexDirection: props.wide ? "row" : "column", flexWrap: "wrap", gap: 10 }}>
+            <Each of={data()!.metrics} key={(m) => m.key}>
+              {(m) => {
+                const [title, unit, meaning] = METRIC()[m().key] ?? [m().key, "", "", true];
+                const max = Math.max(1, ...m().weeks.map((v) => v ?? 0));
+                return (
+                  <View testID={`insight-metric-${m().key}`} role={m().ids.length ? "button" : undefined} onPress={() => open.set(open() === m().key ? null : m().key)}
+                    hoverStyle={m().ids.length ? hovered() : undefined} accessibilityLabel={`${title}: ${fmt(m().weeks.at(-1) ?? null, unit)}`}
+                    style={{ ...card, flexGrow: 1, flexBasis: props.wide ? 180 : undefined, gap: 6 }}>
+                    <Text style={{ fontSize: 12.5, color: colors.muted }}>{title}</Text>
+                    <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 10 }}>
+                      <Text testID={`insight-metric-${m().key}-value`} style={{ fontSize: 22, fontWeight: "600", color: colors.text, fontVariant: ["tabular-nums"] }}>{fmt(m().weeks.at(-1) ?? null, unit)}</Text>
+                      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 3, height: 26 }}>
+                        {m().weeks.map((v, i) => <View style={{ width: 6, height: Math.max(2, Math.round(((v ?? 0) / max) * 26)), borderRadius: 1, backgroundColor: i === m().weeks.length - 1 ? colors.accent : colors.border }} />)}
+                      </View>
+                    </View>
+                    <Text style={{ fontSize: 12, color: colors.faint }}>{`${meaning} · ${L("prev", "上周")} ${fmt(m().weeks.at(-2) ?? null, unit)}`}</Text>
+                    <If when={open() === m().key}>{idLinks(m().ids)}</If>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+
+          {section(L("Verification debt, last 14 days", "待验收，近 14 天"), L("Grouped by what the check needs; send a group to a machine that can do it", "按需要的检查分组，可整组派给能做的主机"))}
+          <If when={!data()!.verify.length}><Text style={{ fontSize: 13, color: colors.faint }}>{L("Nothing left unchecked", "没有未验收的交付")}</Text></If>
+          <Each of={data()!.verify} key={(g) => g.key}>
+            {(g) => (
+              <View testID={`insight-verify-${g().key}`} style={{ ...card, gap: 8 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                  <Text style={{ flex: 1, fontSize: 13.5, color: colors.text }}>{`${VERIFY()[g().key] ?? g().key} · ${g().ids.length}`}</Text>
+                  <Text style={{ fontSize: 12, color: colors.faint }}>{L(`oldest ${g().oldestDays}d`, `最久 ${g().oldestDays} 天`)}</Text>
+                  <Button testID={`insight-verify-${g().key}-send`} variant="secondary" disabled={!!sent()[g().key]} onPress={() => void dispatch(g().key, g().ids)}
+                    label={sent()[g().key] ? L("Sent", "已派出") : L("Send to verify", "派去验收")} />
+                </View>
+                {idLinks(g().ids)}
+              </View>
+            )}
+          </Each>
+
+          {section(L("Experiments", "实验"), L("Every new mechanism keeps a metric and a kill date", "每个新机制都有保留标准和到期日"))}
+          <Each of={data()!.experiments} key={(e) => e.name}>
+            {(e) => (
+              <View testID="insight-experiment" style={{ ...card, gap: 4, opacity: e().daysLeft === null ? 0.6 : 1 }}>
+                <View style={{ flexDirection: "row", gap: 10 }}>
+                  <Text style={{ flex: 1, fontSize: 13.5, color: colors.text }}>{e().name}</Text>
+                  <Text style={{ fontSize: 12, color: e().daysLeft !== null && e().daysLeft! <= 3 ? colors.warn : colors.faint }}>
+                    {e().daysLeft === null ? e().state : e().daysLeft! < 0 ? L(`overdue since ${e().kill}`, `已过期（${e().kill}）`) : L(`${e().daysLeft}d left`, `剩 ${e().daysLeft} 天`)}
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 12.5, color: colors.muted }}>{e().metric}</Text>
+              </View>
+            )}
+          </Each>
+
+          {section(L("Came back, last 14 days", "返工，近 14 天"), L("Tasks you reopened and reverts, with what you said", "你重开的任务和回滚，附当时的话"))}
+          <If when={!data()!.rework.length}><Text style={{ fontSize: 13, color: colors.faint }}>{L("Nothing came back", "没有返工")}</Text></If>
+          <Each of={data()!.rework} key={(w) => w.id}>
+            {(w) => (
+              <View testID={`insight-rework-${w().id}`} role="button" onPress={() => props.onTask(w().id)} hoverStyle={hovered()} style={{ ...card, gap: 4 }}>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <Text style={{ fontFamily: MONO, fontSize: 12, color: colors.faint }}>{w().id}</Text>
+                  <Text style={{ flex: 1, fontSize: 13.5, color: colors.text, numberOfLines: 1 }}>{w().title || (w().kind === "revert" ? L("Revert", "回滚") : "")}</Text>
+                  <Text style={{ fontSize: 12, color: colors.faint }}>{w().at}</Text>
+                </View>
+                <Text style={{ fontSize: 12.5, color: colors.muted, numberOfLines: 2 }}>{w().reason}</Text>
+              </View>
+            )}
+          </Each>
+        </If>
+      </View>
+    </Scroll>
+  );
+}
+
 /** 全部任务: every task the team has, newest first, a page at a time. */
 function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => void }) {
   const tasks = signal<TaskInfo[]>([]);
@@ -2678,6 +2808,8 @@ function Sidebar(props: {
   onRules: () => void;
   tasks: () => boolean;
   onTasks: () => void;
+  insights: () => boolean;
+  onInsights: () => void;
   channels: Channels;
   channel: () => string | null;
   onChannel: (slug: string) => void;
@@ -2880,6 +3012,10 @@ function Sidebar(props: {
             </If>
           </If>
 
+          <SidebarRow onPress={props.onInsights} selected={props.insights()} title={L("Insights", "看板")}>
+            <Icon name="chart" size={17} tint={colors.muted} />
+            <Text style={{ ...rowText(), color: colors.muted }}>{L("Insights", "看板")}</Text>
+          </SidebarRow>
           <SidebarRow onPress={props.onTasks} selected={props.tasks()} title={L("All tasks", "全部任务")}>
             <Icon name="layers" size={17} tint={colors.muted} />
             <Text style={{ ...rowText(), color: colors.muted }}>{L("All tasks", "全部任务")}</Text>
@@ -5805,6 +5941,7 @@ type Route =
   | { name: "routine"; routine: string }
   | { name: "rules" }
   | { name: "tasks" }
+  | { name: "insights" }
   | { name: "doc"; path: string };
 const CHANNEL: Route = { name: "channel" };
 
@@ -5899,7 +6036,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   /** A task: from a machine's page it goes on top (back returns to the machine), else in place. */
   const openTask = (id: string) => {
     const t = untracked(top);
-    if (t.name === "host" || t.name === "tasks" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
+    if (t.name === "host" || t.name === "tasks" || t.name === "insights" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
     else show({ name: "task", id });
   };
   taskLink = openTask;
@@ -6707,6 +6844,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       onRules={() => openRules()}
       tasks={() => top().name === "tasks"}
       onTasks={() => show({ name: "tasks" })}
+      insights={() => top().name === "insights"}
+      onInsights={() => show({ name: "insights" })}
       channels={channels}
       channel={() => (onChannel() ? scope() : null)}
       onChannel={(slug) => openScope(slug)}
@@ -7159,6 +7298,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "team": return wide() ? L("Team settings", "团队设置") : L("Settings", "设置");
       case "task": return L(`Task ${r.id}`, `任务 ${r.id}`);
       case "tasks": return L("All tasks", "全部任务");
+      case "insights": return L("Insights", "看板");
       case "host": return L(`Machine ${r.host}`, `机器 ${r.host}`);
       case "notify": return L("Notifications", "通知");
       case "settings": return phoneSectionTitle(r.section);
@@ -7169,7 +7309,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     }
   };
   /** The back button's label, the page below's short name. */
-  const backTitle = (r: Route | undefined) => (!r ? "" : r.name === "channel" ? L("Channel", "主会话") : r.name === "team" ? L("Settings", "设置") : r.name === "host" ? L("Machines", "机器") : r.name === "rules" ? L("Memory", "记忆") : r.name === "tasks" ? L("All tasks", "全部任务") : titleOf(r));
+  const backTitle = (r: Route | undefined) => (!r ? "" : r.name === "channel" ? L("Channel", "主会话") : r.name === "team" ? L("Settings", "设置") : r.name === "host" ? L("Machines", "机器") : r.name === "rules" ? L("Memory", "记忆") : r.name === "tasks" ? L("All tasks", "全部任务") : r.name === "insights" ? L("Insights", "看板") : titleOf(r));
   const below = (r: Route) => { const rs = nav.routes(); const i = rs.indexOf(r); return i > 0 ? rs[i - 1] : undefined; };
   /** A folded page's compact title in its bar: pressing it scrolls back to the head. Centered in two lines in a phone's system header. */
   const FoldedTitle = (p: { folded: Folded; stacked?: boolean }) => (
@@ -7257,6 +7397,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "channel": return channelPage();
       case "task": return <TaskDetail hub={hub} id={r.id} wide={wide()} onFold={(f) => taskFolds.update((m) => ({ ...m, [r.id]: f }))} onActions={(a) => taskActs.update((m) => ({ ...m, [r.id]: a }))} />;
       case "tasks": return <TaskHistory hub={hub} wide={wide()} onTask={openTask} />;
+      case "insights": return <InsightsPane hub={hub} wide={wide()} onTask={openTask} />;
       case "host": return <MachineDetail hub={hub} host={r.host} wide={wide()} onTask={openTask} />;
       case "team":
         return (

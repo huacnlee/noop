@@ -959,6 +959,7 @@ export class Hub extends DurableObject<Env> {
       this.sql.exec("DELETE FROM mcp_oauth WHERE name = ?", url.searchParams.get("name") ?? "");
       return json({ servers: await this.mcpOAuthList() });
     }
+    if (p === "/api/insights" && m === "GET") return json(this.get("insights") ?? null);
     if (p === "/api/settings" && m === "GET") return json(this.get("settings") ?? { current: {}, effective: {}, options: {} });
     if (p === "/api/tasks" && m === "GET") {
       return json(taskHistory(this.mcp.store(), { query: url.searchParams.get("q") ?? "", offset: Number(url.searchParams.get("offset")), limit: Number(url.searchParams.get("limit")) }));
@@ -1059,11 +1060,12 @@ export class Hub extends DurableObject<Env> {
       return json(this.append(e));
     }
     if (p === "/api/host/state" && m === "PUT") {
-      const { status, settings } = (await req.json()) as { status?: unknown; settings?: unknown };
+      const { status, settings, insights } = (await req.json()) as { status?: unknown; settings?: unknown; insights?: unknown };
       // over budget the dashboard refreshes at most every 10 minutes
       const shed = this.level() === "shed" && Date.now() - (this.flushed.get("status_at") ?? 0) < 10 * 60_000;
       if (status && !shed) { this.flushed.set("status_at", Date.now()); this.set("status", status); this.mcp.onChanged(["noop://status"]); this.pushStatus(); }
       if (settings) this.set("settings", settings);
+      if (insights) this.set("insights", insights);
       this.touchHost();
       // watchers: owner clients connected right now. With none, the primary skips live-activity-only refreshes.
       return json({ ok: true, watchers: this.ctx.getWebSockets("owner").length, level: this.level() });
