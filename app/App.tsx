@@ -535,7 +535,8 @@ const surfaceEdge = () => colors.line;
  */
 const paneGlass = (): ViewStyle => {
   const glass = platform.os === "macos";
-  // Without glass the card needs a firmer rim and a soft drop shadow to read as raised over the window's base.
+  // Without glass the card needs a firmer rim to read as raised over the window's base; its shadow stays a faint
+  // contact line, as a wide dark drop shadow reads as a heavy smudge around the card.
   const rim = alpha(colors.text, glass ? (isDark() ? 0.07 : 0.04) : (isDark() ? 0.12 : 0.08));
   return {
     marginTop: sidebarInset, marginRight: sidebarInset, marginBottom: sidebarInset,
@@ -544,8 +545,8 @@ const paneGlass = (): ViewStyle => {
     // Windows and Linux draw no glass: the card is the app's background on the window's sidebar color
     ...(glass ? { backgroundColor: "transparent", glassEffect: "regular" } : { backgroundColor: colors.background }),
     boxShadow: glass ? undefined : isDark()
-      ? "0 1px 2px rgba(0, 0, 0, 0.5), 0 6px 20px rgba(0, 0, 0, 0.45)"
-      : "0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 20px rgba(0, 0, 0, 0.08)",
+      ? "0 1px 3px rgba(0, 0, 0, 0.2)"
+      : "0 1px 3px rgba(0, 0, 0, 0.05)",
   };
 };
 /** The report reader's width when it first opens. */
