@@ -22,8 +22,8 @@ export function avatarOf(from: string): string | null {
   return BY_NAME[id] ?? BY_NAME[ID_TO_NAME[id] ?? ""] ?? null;
 }
 
-const ZH_BY_NAME: Record<string, string> = { argus: "悟空", atlas: "沙僧", bridge: "小白龙", daedalus: "太上老君", ferris: "八戒", hermes: "哪吒", iris: "土地公", kai: "唐僧", mimir: "红孩儿", scribe: "太白金星", sentinel: "二郎神", echo: "顺风耳", zhenyuan: "镇元子", medic: "郎中" };
-const EN_BY_NAME: Record<string, string> = { argus: "Monkey", atlas: "Sandy", bridge: "Dragon", daedalus: "Laozi", ferris: "Pigsy", hermes: "Nezha", iris: "Tudi", kai: "Tripitaka", mimir: "Redboy", scribe: "Venus", sentinel: "Erlang", echo: "Shunfeng", zhenyuan: "Zhenyuan", medic: "Medic" };
+const ZH_BY_NAME: Record<string, string> = { argus: "悟空", atlas: "沙僧", bridge: "小白龙", daedalus: "太上老君", ferris: "八戒", hermes: "哪吒", iris: "土地公", kai: "唐僧", mimir: "红孩儿", scribe: "太白金星", sentinel: "二郎神", echo: "顺风耳", zhenyuan: "镇元子", medic: "寿星" };
+const EN_BY_NAME: Record<string, string> = { argus: "Monkey", atlas: "Sandy", bridge: "Dragon", daedalus: "Laozi", ferris: "Pigsy", hermes: "Nezha", iris: "Tudi", kai: "Tripitaka", mimir: "Redboy", scribe: "Venus", sentinel: "Erlang", echo: "Shunfeng", zhenyuan: "Zhenyuan", medic: "Shouxing" };
 /** An agent's display name in the client's language ("Tripitaka@host" → "唐僧" in Chinese); other senders pass through. */
 export function agentDisplayName(from: string, zh: boolean): string {
   const raw = from.replace(/@.*/, "");
