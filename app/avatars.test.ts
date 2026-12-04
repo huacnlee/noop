@@ -11,7 +11,7 @@ test("every fleet agent id and name has an avatar", () => {
 test("the planner is shown as Zhenyuan", () => {
   expect(agentDisplayName("Zhenyuan@host", false)).toBe("Zhenyuan");
   expect(agentDisplayName("planner", true)).toBe("镇元子");
-  expect(agentDisplayName("medic@huacnlee-omarchy-lb", true)).toBe("寿星");
-  expect(agentDisplayName("medic@huacnlee-omarchy-lb", false)).toBe("Shouxing");
+  expect(agentDisplayName("medic@huacnlee-omarchy-lb", true)).toBe("千里眼");
+  expect(agentDisplayName("medic@huacnlee-omarchy-lb", false)).toBe("Qianli");
   expect(avatarOf("medic@host")).toBeNull();
 });
