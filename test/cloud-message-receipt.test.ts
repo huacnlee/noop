@@ -51,3 +51,21 @@ test("cloud channel feeds use indexed channel and reference lookups", async () =
     expect(plan).not.toContain("SCAN events");
   } finally { db.close(); }
 });
+
+test("daily report Web Push checks machine authorization and keeps one receipt per task", async () => {
+  const saved = new Map<string, unknown>();
+  let pushes = 0;
+  const host = {
+    get: (key: string) => saved.get(key), set: (key: string, value: unknown) => saved.set(key, value),
+    notification: () => ({ payload: {}, urgency: "normal" }),
+    pushAll: async () => { pushes++; await Bun.sleep(5); return { sent: 1, total: 1, removed: 0 }; },
+  };
+  const path = "/api/push/daily-report";
+  const send = (who: unknown, ref = "T-99101") => Hub.prototype.push.call(host,
+    path, new Request("https://example.test" + path, { method: "POST", body: JSON.stringify({ ref, text: "summary" }) }), who);
+  expect((await send({ session: "owner" })).status).toBe(403);
+  expect((await send("machine", "invalid")).status).toBe(400);
+  await Promise.all([send("machine"), send("machine")]);
+  expect(await (await send("machine")).json()).toEqual({ sent: 1, total: 1, removed: 0 });
+  expect(pushes).toBe(1);
+});

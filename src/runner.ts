@@ -136,6 +136,7 @@ Working directory: ${workspaceNote(meta, ROOT)}   Host capabilities: ${meta.host
 Priority: ${meta.priority}   Source: ${meta.source}
 
 ${body}
+${meta.source === "routine:daily-report" ? "Return the summary and report attachment in your result. The daemon sends the independent notification on completion and records its receipt. Leave sending to the daemon, including when the routine asks for a separate notification." : ""}
 
 ${RESULT_SPEC()}`;
 }

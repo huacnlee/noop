@@ -10,6 +10,7 @@ import {
   list, loadConfig, locked, newTask, now, onlineHosts, pickTask, pull, readDoc, remember, writeDoc,
 } from "./core";
 import { amendDecision, closeDecision, IGNORE, ignoreDecision, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
+import { queueDailyReport, deliverDailyReports } from "./daily-report";
 import { notify, openDecisionIds, pollReplies } from "./notify";
 import { type Brief, briefFor } from "./briefing";
 import { RUN_LIMIT, STALLED, type Result, agentProcs, ask, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
@@ -395,10 +396,14 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     const folder = res.status === "done" ? "done" : "failed";
     const { brief, note } = briefFor(meta, res, agent);
     if (note) journal(host, note);
+    const dailyReport = res.status === "done" && meta.source === "routine:daily-report";
+    if (dailyReport) queueDailyReport(meta.id, res.summary);
     writeDoc(P("tasks", folder, `${meta.id}.md`), done, body + runNote);
     journal(host, `${res.status === "done" ? "✅" : "❌"} ${meta.id} ${res.summary}`);
     // the owner asked for this (and it is not an internal sub-step) → bring back the result
-    if (res.status === "done" && !res.attachments?.length && !res.followups?.length && isNoChangeRoutine(meta.source, res.summary)) {} // journal only
+    if (dailyReport) {
+      await notify(`${meta.title}\n${res.summary}`, cfg, { kind: "system", ref: meta.id, from: `${agentName(agent)}@${host}`, attachments: res.attachments, brief, quiet: true });
+    } else if (res.status === "done" && !res.attachments?.length && !res.followups?.length && isNoChangeRoutine(meta.source, res.summary)) {} // journal only
     else if (res.status === "done" && ((ownerWork && !meta.parent) || brief))
       void notify(meta.source === "owner@chat" ? res.summary : `${meta.title}\n${res.summary}`, cfg, { kind: "notice", ref: meta.id, attachments: res.attachments, from: `${agentName(agent)}@${host}`, brief });
     // every other finished task (routines, follow-ups, sub-steps) → a quiet result line in the team channel, no push
@@ -931,6 +936,7 @@ export async function tick(cfg: Cfg, background = false) {
     }
     await _commitPush(`[${host}] tick`);
   });
+  if (primary) await deliverDailyReports(cfg);
   pruneMediaHourly(cfg);
   await retryLogins(cfg);
   if (primary || pendingLoginIds().size) await handleReplies(cfg, host);
