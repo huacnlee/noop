@@ -3070,8 +3070,8 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; reads: MessageReads
       <View style={{ ...(touch ? {} : { minWidth: 254 }), flexDirection: "row", alignItems: "center", gap: touch ? 12 : 10, paddingHorizontal: m.padX, paddingTop: touch ? 12 : 6, paddingBottom: touch ? 24 : 7 }}>
         <View style={{ flex: 1, minWidth: 0, gap: touch ? 4 : 1 }}>
           <Text style={{ fontSize: m.name, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{account() || L("Account", "账户")}</Text>
-          <If when={email()}>
-            <Text style={{ fontSize: m.mail, color: colors.muted, numberOfLines: 1 }}>{priv(email())}</Text>
+          <If when={revealed() && email()}>
+            <Text style={{ fontSize: m.mail, color: colors.muted, numberOfLines: 1 }}>{email()}</Text>
           </If>
         </View>
       </View>
