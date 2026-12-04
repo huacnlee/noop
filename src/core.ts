@@ -456,7 +456,22 @@ function yieldHeavy(meta: Record<string, string>, cfg: Cfg, myLoad: number, heav
     && heartPressure(h.stats) + 0.2 < myLoad && h.busy === 0);
 }
 
-export function pickTask(cfg: Cfg, myLoad = 0, heavyOk = true): string | null {
+/** `weight: exclusive` is for benchmarks that must run undisturbed. It starts only on a host with 0 running tasks, and
+ *  while it runs the host starts nothing else (see `exclusiveRunning`). Anti-starvation is kept simple and priority-based:
+ *  when the best candidate this host could run is exclusive and the host is busy, the host starts nothing and drains;
+ *  a lower-ranked exclusive task never holds the queue, it waits behind the others like any task. */
+export const isExclusive = (meta: Record<string, string>): boolean => meta.weight === "exclusive";
+
+/** The exclusive task currently running on this host, if any (the tick loop starts nothing else while it runs). */
+export function exclusiveRunning(host: string, ids?: Set<string>): string | null {
+  for (const p of list(P("tasks", "active"), /^T-.*\.md$/)) {
+    const m = readDoc(p).meta;
+    if (m.claimed_by === host && isExclusive(m) && (!ids || ids.has(m.id))) return m.id;
+  }
+  return null;
+}
+
+export function pickTask(cfg: Cfg, myLoad = 0, heavyOk = true, running = 0): string | null {
   const caps = hostCaps(cfg);
   const rank: Record<string, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
   const cands = list(P("tasks", "inbox"), /^T-.*\.md$/)
@@ -464,7 +479,10 @@ export function pickTask(cfg: Cfg, myLoad = 0, heavyOk = true): string | null {
     // the planner decides where a task runs first; unplanned tasks wait for it (at most plan_wait_minutes)
     .filter(({ m }) => (m.planned || Date.now() - Date.parse(m.created ?? "") > (cfg.fleet?.plan_wait_minutes ?? 3) * 60_000) && matches(m, caps) && chooseCli(m, cfg) && !yieldToPreferred(m, caps, cfg) && !yieldToPriority(m, cfg) && !yieldHeavy(m, cfg, myLoad, heavyOk))
     .sort((a, b) => (rank[a.m.priority] ?? 2) - (rank[b.m.priority] ?? 2) || a.p.localeCompare(b.p));
-  return cands[0]?.p ?? null;
+  const top = cands[0];
+  if (!top) return null;
+  if (running > 0 && isExclusive(top.m)) return null; // drain this host for the waiting exclusive task
+  return (running > 0 ? cands.find(({ m }) => !isExclusive(m)) : top)?.p ?? null;
 }
 
 /** Move inbox → active and push. The Worker's compare-and-swap commit is the distributed lock between machines. */
