@@ -147,7 +147,8 @@ function rosterLine(): string {
       const prof = readIf(P("agents", d.name, "profile.md"), 100000);
       const first = prof.split("\n").find((l) => l.startsWith("# ")) ?? d.name;
       return `- \`${d.name}\` ${agentName(d.name)}: ${first.replace(/^# /, "")}`;
-    }).join("\n");
+    }).join("\n")
+    + "\n- `medic` 郎中 (system role, not routable): host self-repair — wakes when install, self-update or the daemon breaks, fixes it and opens a framework PR (src/medic.ts)";
 }
 
 /** workspace-write only covers the cwd and /tmp; agents also need project checkouts, scratch, the hub, its feed
