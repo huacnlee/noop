@@ -69,6 +69,7 @@ import { attachmentName, docTitle, isDoc, isImage, recentDocs } from "./files";
 import { parseHubMarkdown } from "./markdown";
 import { messageTags, taskTagId } from "./message-tags";
 import { type Channel, channelDigest, sortChannels } from "./channels";
+import { board, BOARD_COLUMNS, type BoardColumn } from "./board";
 import { briefItems, briefLabel, briefStart, briefUnread } from "./briefing";
 import { isRead, markRead, unreadEvents, toggleMessageRead, type MessageReadState as ReadState } from "./read";
 import { keepMainWindow, setupTray, type TrayChat } from "./tray";
@@ -2087,6 +2088,54 @@ function ChannelHeader(props: { channels: Channels; slug: string }) {
   );
 }
 
+/** The Board: open work as one column per stage, so a pile-up (on the owner, a machine, CI, or unchecked results) shows. */
+function BoardPane(props: { hub: Hub; wide: boolean; onTask: (id: string) => void }) {
+  const b = () => board(props.hub.status());
+  const TITLE = (): Record<BoardColumn, [string, IndicatorStatus, string]> => ({
+    decide: [L("Needs you", "等你决定"), "waiting", L("Cards waiting for your answer", "等你回答的决策卡")],
+    running: [L("Running", "进行中"), "running", L("Being worked on now", "正在做")],
+    waiting: [L("Waiting", "等待"), "waiting", L("On CI, a release, a machine or sub-tasks", "等 CI、发布、机器或子任务")],
+    queued: [L("Queued", "排队"), "queued", L("Not started yet", "还没开始")],
+    check: [L("To verify", "待验收"), "done", L("Finished in the last 7 days, but the result says what was not checked", "近 7 天完成，但结果里写明了没验证的部分")],
+  });
+  const column = (k: BoardColumn) => (
+    <View testID={`board-${k}`} style={{ flex: props.wide ? 1 : undefined, minWidth: 0, gap: 6 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28 }} accessibilityLabel={`${TITLE()[k][0]}: ${TITLE()[k][2]}`}>
+        <Indicator status={TITLE()[k][1]} />
+        <Text style={{ fontSize: 13, fontWeight: "600", color: colors.text }}>{TITLE()[k][0]}</Text>
+        <Text testID={`board-${k}-count`} style={{ fontSize: 13, color: colors.faint, fontVariant: ["tabular-nums"] }}>{String(b()[k].length)}</Text>
+      </View>
+      <If when={!b()[k].length}><Text style={{ fontSize: 13, color: colors.faint, paddingVertical: 6 }}>{L("Empty", "无")}</Text></If>
+      <Each of={b()[k]} key={(c) => c.id}>
+        {(c) => (
+          <View
+            role="button"
+            testID={`board-${k}-${c().id}`}
+            accessibilityLabel={`${c().id} ${c().title}`}
+            onPress={() => { if (c().id.startsWith("T-")) props.onTask(c().id); }}
+            hoverStyle={hovered()}
+            style={{ gap: 4, padding: 10, borderRadius: radius.inset, borderCurve: "continuous", borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}
+          >
+            <Text style={{ fontSize: 13.5, color: colors.text, numberOfLines: 2 }}>{c().title}</Text>
+            <If when={c().question && c().question !== c().title}><Text style={{ fontSize: 12.5, color: colors.muted, numberOfLines: 2 }}>{c().question!}</Text></If>
+            <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+              <Text style={{ fontFamily: MONO, fontSize: 12, color: colors.faint }}>{c().id}</Text>
+              <Text style={{ flex: 1, fontSize: 12, color: colors.faint, numberOfLines: 1 }}>{[c().agent ? displayName(c().agent!) : "", c().why ? needsLabel(c().why) : "", c().at ? since(c().at) : ""].filter(Boolean).join(" · ")}</Text>
+            </View>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+  return (
+    <Scroll testID="board" style={{ flex: 1 }}>
+      <View style={{ flexDirection: props.wide ? "row" : "column", alignItems: props.wide ? "flex-start" : "stretch", gap: props.wide ? 14 : 22, paddingHorizontal: props.wide ? 24 : 16, paddingVertical: 20 }}>
+        {BOARD_COLUMNS.map(column)}
+      </View>
+    </Scroll>
+  );
+}
+
 /** 全部任务: every task the team has, newest first, a page at a time. */
 function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => void }) {
   const tasks = signal<TaskInfo[]>([]);
@@ -2678,6 +2727,8 @@ function Sidebar(props: {
   onRules: () => void;
   tasks: () => boolean;
   onTasks: () => void;
+  board: () => boolean;
+  onBoard: () => void;
   channels: Channels;
   channel: () => string | null;
   onChannel: (slug: string) => void;
@@ -2880,6 +2931,10 @@ function Sidebar(props: {
             </If>
           </If>
 
+          <SidebarRow onPress={props.onBoard} selected={props.board()} title={L("Board", "看板")}>
+            <Icon name="board" size={17} tint={colors.muted} />
+            <Text style={{ ...rowText(), color: colors.muted }}>{L("Board", "看板")}</Text>
+          </SidebarRow>
           <SidebarRow onPress={props.onTasks} selected={props.tasks()} title={L("All tasks", "全部任务")}>
             <Icon name="layers" size={17} tint={colors.muted} />
             <Text style={{ ...rowText(), color: colors.muted }}>{L("All tasks", "全部任务")}</Text>
@@ -5805,6 +5860,7 @@ type Route =
   | { name: "routine"; routine: string }
   | { name: "rules" }
   | { name: "tasks" }
+  | { name: "board" }
   | { name: "doc"; path: string };
 const CHANNEL: Route = { name: "channel" };
 
@@ -5899,7 +5955,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   /** A task: from a machine's page it goes on top (back returns to the machine), else in place. */
   const openTask = (id: string) => {
     const t = untracked(top);
-    if (t.name === "host" || t.name === "tasks" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
+    if (t.name === "host" || t.name === "tasks" || t.name === "board" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
     else show({ name: "task", id });
   };
   taskLink = openTask;
@@ -6707,6 +6763,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       onRules={() => openRules()}
       tasks={() => top().name === "tasks"}
       onTasks={() => show({ name: "tasks" })}
+      board={() => top().name === "board"}
+      onBoard={() => show({ name: "board" })}
       channels={channels}
       channel={() => (onChannel() ? scope() : null)}
       onChannel={(slug) => openScope(slug)}
@@ -7159,6 +7217,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "team": return wide() ? L("Team settings", "团队设置") : L("Settings", "设置");
       case "task": return L(`Task ${r.id}`, `任务 ${r.id}`);
       case "tasks": return L("All tasks", "全部任务");
+      case "board": return L("Board", "看板");
       case "host": return L(`Machine ${r.host}`, `机器 ${r.host}`);
       case "notify": return L("Notifications", "通知");
       case "settings": return phoneSectionTitle(r.section);
@@ -7169,7 +7228,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     }
   };
   /** The back button's label, the page below's short name. */
-  const backTitle = (r: Route | undefined) => (!r ? "" : r.name === "channel" ? L("Channel", "主会话") : r.name === "team" ? L("Settings", "设置") : r.name === "host" ? L("Machines", "机器") : r.name === "rules" ? L("Memory", "记忆") : r.name === "tasks" ? L("All tasks", "全部任务") : titleOf(r));
+  const backTitle = (r: Route | undefined) => (!r ? "" : r.name === "channel" ? L("Channel", "主会话") : r.name === "team" ? L("Settings", "设置") : r.name === "host" ? L("Machines", "机器") : r.name === "rules" ? L("Memory", "记忆") : r.name === "tasks" ? L("All tasks", "全部任务") : r.name === "board" ? L("Board", "看板") : titleOf(r));
   const below = (r: Route) => { const rs = nav.routes(); const i = rs.indexOf(r); return i > 0 ? rs[i - 1] : undefined; };
   /** A folded page's compact title in its bar: pressing it scrolls back to the head. Centered in two lines in a phone's system header. */
   const FoldedTitle = (p: { folded: Folded; stacked?: boolean }) => (
@@ -7257,6 +7316,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "channel": return channelPage();
       case "task": return <TaskDetail hub={hub} id={r.id} wide={wide()} onFold={(f) => taskFolds.update((m) => ({ ...m, [r.id]: f }))} onActions={(a) => taskActs.update((m) => ({ ...m, [r.id]: a }))} />;
       case "tasks": return <TaskHistory hub={hub} wide={wide()} onTask={openTask} />;
+      case "board": return <BoardPane hub={hub} wide={wide()} onTask={openTask} />;
       case "host": return <MachineDetail hub={hub} host={r.host} wide={wide()} onTask={openTask} />;
       case "team":
         return (

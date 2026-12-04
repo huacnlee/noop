@@ -72,9 +72,13 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         request: L("The login test fails one run in ten on CI. Find out why and fix it.", "登录测试在 CI 上十次挂一次，查清原因并修好。"),
         runs: [{ ts: iso(40), host: "linux-box", cli: "claude", status: "done", summary: L("Fixed: the test raced the session cookie. PR #42 waits for it; 50 CI runs passed.", "修好了：测试和 session cookie 有竞争。PR #42 改为等待 cookie，CI 连跑 50 次全过。") }],
       }),
-      t("T-0115", L("Compress the website images", "压缩网站图片"), "lead", "done", 180, { channel: "website" }),
+      t("T-0115", L("Compress the website images", "压缩网站图片"), "lead", "done", 180, {
+        channel: "website",
+        runs: [{ ts: iso(180), host: "studio", cli: "claude", status: "done", summary: L("Images are 62% smaller and PR #41 is merged. Not yet verified on a real iPhone.", "图片小了 62%，PR #41 已合并。还没在真 iPhone 上看过。") }],
+      }),
       t("T-0114", L("Summarise this week's issues", "汇总本周 issue"), "lead", "done", 60 * 26),
       t("T-0113", L("Translate the docs into Chinese", "把文档翻译成中文"), "lead", "inbox", 3),
+      t("T-0112", L("Release the docs site", "发布文档站"), "dev", "parked", 12),
     );
     channels.push({ slug: "website", name: L("Website", "网站改版"), goal: L("Launch the new website by Friday", "周五前上线新网站"), created: iso(60 * 50), archived: false });
     cards.push(
@@ -154,7 +158,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     return {
       tasks: { proposed: 0, inbox: count("inbox"), active: count("active"), blocked: 0, failed: 0, done: count("done") + 40 },
       active,
-      recent: tasks.filter((t) => t.state === "done").sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
+      recent: tasks.filter((t) => t.state !== "active").sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
       decisions: cards.filter((c) => c.open).map(({ id, kind, question, held, task }) => ({ id, kind, question, held, ...(task ? { task } : {}) })),
       hosts: [host("studio", "macos", "arm64", ["claude", "codex"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
       hub: { online: true, seen: iso(0) },

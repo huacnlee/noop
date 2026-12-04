@@ -57,6 +57,18 @@ describe("demo in the app", () => {
     expect(app.storage()["hub.email"]).toBe("demo@noop.dev");
   });
 
+  test("the Board shows open work by stage, and finished work that left a gap to verify", async () => {
+    const app = await open("./App.tsx", { network: {}, width: 1400, height: 820, platform: "macos" });
+    await app.waitFor("id:try-demo");
+    await app.press("id:try-demo");
+    await app.waitFor("id:composer");
+    await app.press("text:Board");
+    await app.waitFor("id:board");
+    expect(app.shows("id:board-decide")).toBe(true);
+    for (const id of ["running-T-0117", "running-T-0118", "queued-T-0113", "waiting-T-0112", "check-T-0115"]) expect(app.shows(`id:board-${id}`)).toBe(true);
+    expect(app.shows("id:board-check-T-0116")).toBe(false); // finished with nothing left unchecked
+  });
+
   test("the visible Try the demo link opens the demo on every platform", async () => {
     const app = await open("./App.tsx", { network: {} });
     await app.waitFor("id:try-demo");
