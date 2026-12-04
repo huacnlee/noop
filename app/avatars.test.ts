@@ -12,6 +12,6 @@ test("the planner is shown as Zhenyuan", () => {
   expect(agentDisplayName("Zhenyuan@host", false)).toBe("Zhenyuan");
   expect(agentDisplayName("planner", true)).toBe("镇元子");
   expect(agentDisplayName("medic@huacnlee-omarchy-lb", true)).toBe("寿星");
-  expect(agentDisplayName("medic@huacnlee-omarchy-lb", false)).toBe("Medic");
+  expect(agentDisplayName("medic@huacnlee-omarchy-lb", false)).toBe("Shouxing");
   expect(avatarOf("medic@host")).toBeNull();
 });
