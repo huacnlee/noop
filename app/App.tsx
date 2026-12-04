@@ -878,7 +878,6 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
  * itself, instead of handing it to the image decoder and reporting the load as an expired image.
  */
 function FileAttachment(props: { src: string; name: string }) {
-  const ext = () => (props.name.match(/\.(\w{1,5})$/)?.[1] ?? "FILE").toUpperCase();
   return (
     <View
       testID="file-attachment"
@@ -891,10 +890,7 @@ function FileAttachment(props: { src: string; name: string }) {
         borderRadius: radius.inset, borderCurve: "continuous", cursor: "pointer", backgroundColor: alpha(colors.text, 0.04),
       }}
     >
-      <View style={{ width: 32, flexShrink: 0, alignItems: "center", justifyContent: "center", gap: 3 }}>
-        <Icon name="document" size={18} tint={colors.muted} />
-        <Text style={{ fontFamily: MONO, fontSize: 8, fontWeight: "600", letterSpacing: 0.5, color: colors.faint }}>{ext()}</Text>
-      </View>
+      <Icon name="document" size={18} tint={colors.muted} />
       <Text style={{ flex: 1, minWidth: 0, fontSize: 14, lineHeight: 19, fontWeight: "600", color: colors.text, numberOfLines: 2 }}>{props.name}</Text>
       <Icon name="download" size={14} tint={colors.faint} />
     </View>
@@ -1089,7 +1085,6 @@ function PastedDoc(props: { name: string; size: number }) {
   return (
     <View testID="pasted-doc" accessibilityLabel={props.name} style={{ width: props.size, height: props.size, borderRadius: radius.inset, borderCurve: "continuous", borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", gap: 3 }}>
       <Icon name="document" size={18} tint={colors.muted} />
-      <Text style={{ fontFamily: MONO, fontSize: 8, fontWeight: "600", letterSpacing: 0.5, color: colors.faint }}>MD</Text>
     </View>
   );
 }
@@ -1111,10 +1106,7 @@ function DocAttachment(props: { src: string; name: string }) {
         backgroundColor: active() ? alpha(colors.info, 0.08) : alpha(colors.text, 0.04),
       }}
     >
-      <View style={{ width: 32, flexShrink: 0, alignItems: "center", justifyContent: "center", gap: 3 }}>
-        <Icon name="document" size={18} tint={active() ? colors.info : colors.muted} />
-        <Text style={{ fontFamily: MONO, fontSize: 8, fontWeight: "600", letterSpacing: 0.5, color: colors.faint }}>MD</Text>
-      </View>
+      <Icon name="document" size={18} tint={active() ? colors.info : colors.muted} />
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={{ fontSize: 14, lineHeight: 19, fontWeight: "600", color: colors.text, numberOfLines: 2 }}>{stem()}</Text>
         <Text style={{ fontSize: 12, lineHeight: 16, color: active() ? colors.info : colors.faint }}>
