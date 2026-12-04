@@ -26,6 +26,7 @@ import { checkUnrunnable, supervise } from "./supervisor";
 import { collect, LEARN_PROMPT } from "./sessions";
 import { medic } from "./medic";
 import { githubStarved } from "./github";
+import { prMergeCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
 import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, onSettingsSaved, startServer, status as hubStatus } from "./server";
@@ -1440,6 +1441,7 @@ const HELP = `Noop — your own AI team
   noop usage                  weekly usage report (also posted every Monday by the built-in routine)
   noop agents                 list fleet members
   noop workspaces             where task worktrees live (~/.noop/work) and any left outside it, e.g. next to your repos (lists only)
+  noop pr merge <PR url> [--dry-run]  merge a green PR in a repo listed in [gates] agent_merge (gh pr merge stays denied to agents)
   noop notify "text"          test Slack/Discord
   noop security [--json]      check this Noop deployment (2FA, sessions, OAuth clients, allow-lists) and this machine's Noop setup
   noop 2fa setup              bind (or re-bind) the authenticator app every sign-in requires; noop 2fa confirm <code> · noop 2fa status
@@ -1604,6 +1606,12 @@ async function main() {
       }
       if (rest[0] !== "reply" || !v.channel || !v.thread || !v.text) { console.error("usage: noop slack thread --channel <c> --thread <ts>\n       noop slack reply --channel <c> --thread <ts> --text <reply> (--kind fact|precedent --evidence <link> | --decision <D-id>)"); process.exitCode = 2; return; }
       try { console.log(await replyCmd(cfg, v as any, hostName(cfg))); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
+      return;
+    }
+    case "pr": { // noop pr merge <url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]
+      const { values: v, positionals } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { repo: { type: "string", short: "R" }, method: { type: "string" }, "dry-run": { type: "boolean" } } });
+      if (rest[0] !== "merge" || !positionals[0]) { console.error("usage: noop pr merge <PR url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]"); process.exitCode = 2; return; }
+      try { console.log(await prMergeCmd(cfg, positionals[0], { repo: v.repo, method: v.method, dryRun: v["dry-run"] })); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
       return;
     }
     case "notify": return void console.log(await notify(rest.join(" "), cfg));

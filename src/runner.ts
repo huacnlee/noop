@@ -9,6 +9,7 @@ import {
   promptStdin,
 } from "./core";
 import { claudeDisallowed } from "./gates";
+import { mergePrompt } from "./merge";
 import { channelPrompt } from "./channels";
 import { claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
 import { accountEnv, claudeAuthArgs, onAccounts } from "./accounts";
@@ -123,7 +124,7 @@ ${signature(agent, host, cfg)}
 Git commits you create must carry the trailer:  Agent: ${agent}
 Outside the hub you are Noop: never use your agent name (${agentName(agent)}) or any other agent's name in GitHub text, commits or messages.
 
-# Resource budget
+${mergePrompt(cfg)}# Resource budget
 ${resourceNote}
 
 # Run deadline
