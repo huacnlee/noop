@@ -54,14 +54,15 @@ exit 1
 `);
   writeFileSync(claude, `#!/bin/sh
 cat >/dev/null
-printf '\`\`\`json\\n{"verdict":"hold","answer":"A","reason":"fallback claude ran","args":"%s"}\\n\`\`\`\\n' "$*"
+printf '%s' "$*" > "$0.args"
+printf '\`\`\`json\\n{"verdict":"hold","answer":"A","reason":"fallback claude ran"}\\n\`\`\`\\n'
 `);
   chmodSync(codex, 0o755);
   chmodSync(claude, 0o755);
   try {
     const proc = Bun.spawnSync([process.execPath, "--preload", "./test/preload.ts", "--eval", `
       import assert from "node:assert/strict";
-      import { mkdirSync } from "node:fs";
+      import { mkdirSync, readFileSync } from "node:fs";
       import { ask } from "./src/runner";
       import { P, ROOT } from "./src/core";
       mkdirSync(P("journal"), { recursive: true });
@@ -69,8 +70,9 @@ printf '\`\`\`json\\n{"verdict":"hold","answer":"A","reason":"fallback claude ra
       const res = await ask("judge this", cfg, P("logs", "runs", "judge.log"));
       assert.equal(res?.verdict, "hold");
       assert.equal(res?.reason, "fallback claude ran");
-      assert.match(res?.args ?? "", /--model claude-opus-5-5/);
-      assert.doesNotMatch(res?.args ?? "", /gpt-custom-judge/);
+      const args = readFileSync(${JSON.stringify(claude + ".args")}, "utf8");
+      assert.match(args, /--model claude-opus-5-5/);
+      assert.doesNotMatch(args, /gpt-custom-judge/);
     `], {
       cwd: resolve(import.meta.dir, ".."),
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
