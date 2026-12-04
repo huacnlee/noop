@@ -73,14 +73,33 @@ export type TaskInfo = {
   steps?: { day?: string; time?: string; host?: string; kind?: string; text: string }[];
 };
 
+const ATTACHED = /\n*Attached images from the owner \(absolute paths[^\n]*\n((?:- [^\n]*(?:\n|$))+)/;
+
+/**
+ * A task request made from a chat message lists the owner's images as host paths for the agent (server `withAttachments`).
+ * The app cannot open those: it drops the list from the text and shows the images from the server's media instead, which
+ * keeps the same file names.
+ */
+export function requestAttachments(request: string): { text: string; attachments: string[] } {
+  const m = request.match(ATTACHED);
+  if (!m) return { text: request, attachments: [] };
+  const attachments = m[1].split("\n").map((l) => l.replace(/^- /, "").trim())
+    .filter((l) => l.startsWith("/") && !l.startsWith("("))
+    .map((l) => `/media/${l.slice(l.lastIndexOf("/") + 1)}`);
+  return { text: request.replace(m[0], m.index! + m[0].length < request.length ? "\n\n" : "").trim(), attachments };
+}
+
 /** A task is one chronological conversation, including results missing from the live feed. */
 export function taskConversation(task: TaskInfo, events: HubEvent[]): HubEvent[] {
   const all = [...events];
   const same = (text: string) => all.some((e) => e.text.trim() === text.trim());
-  if (task.request && !same(task.request)) all.push({
-    id: `request:${task.id}`, ts: task.created ?? task.started ?? events[0]?.ts ?? "1970-01-01T00:00:00Z",
-    from: "owner", kind: "owner", ref: task.id, text: task.request,
-  });
+  if (task.request && !same(task.request)) {
+    const { text, attachments } = requestAttachments(task.request);
+    all.push({
+      id: `request:${task.id}`, ts: task.created ?? task.started ?? events[0]?.ts ?? "1970-01-01T00:00:00Z",
+      from: "owner", kind: "owner", ref: task.id, text, ...(attachments.length ? { attachments } : {}),
+    });
+  }
   for (const [i, run] of (task.runs ?? []).entries()) {
     if (!run.summary || same(run.summary)) continue;
     all.push({ id: `run:${task.id}:${i}:${run.ts}`, ts: run.ts, from: `${task.agent}@${run.host}`,
