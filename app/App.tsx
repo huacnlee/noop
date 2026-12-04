@@ -887,12 +887,11 @@ function FileAttachment(props: { src: string; name: string }) {
       onPress={() => void openUrl(props.src).catch(() => {})}
       hoverStyle={hovered()}
       style={{
-        flexDirection: "row", alignItems: "center", gap: 10, width: 344, maxWidth: "100%", padding: 12,
-        borderRadius: radius.inset, borderCurve: "continuous", borderWidth: 1, cursor: "pointer",
-        borderColor: colors.border, backgroundColor: colors.background,
+        flexDirection: "row", alignItems: "center", gap: 10, width: 480, maxWidth: "100%", paddingVertical: 8, paddingHorizontal: 10,
+        borderRadius: radius.inset, borderCurve: "continuous", cursor: "pointer", backgroundColor: alpha(colors.text, 0.04),
       }}
     >
-      <View style={{ width: 40, height: 44, flexShrink: 0, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", gap: 3 }}>
+      <View style={{ width: 32, flexShrink: 0, alignItems: "center", justifyContent: "center", gap: 3 }}>
         <Icon name="document" size={18} tint={colors.muted} />
         <Text style={{ fontFamily: MONO, fontSize: 8, fontWeight: "600", letterSpacing: 0.5, color: colors.faint }}>{ext()}</Text>
       </View>
@@ -906,7 +905,19 @@ function FileAttachment(props: { src: string; name: string }) {
  * A message's attachments on one line: a single one as is; several in NSH's `Carousel`, a row that scrolls (touchpad,
  * swipe) and pages with the side arrows on hover instead of wrapping onto more lines and stretching the timeline.
  */
-function MediaRow(props: { hub: Hub; paths: string[]; gap: number }) {
+function MediaRow(props: { hub: Hub; paths: string[]; gap: number; align?: "flex-start" | "flex-end" }) {
+  // images and videos page in one row; files and reports never join it: each gets its own line, as wide as the column allows
+  const media = props.paths.filter((p) => isImage(p) || isVideo(p));
+  const files = props.paths.filter((p) => !isImage(p) && !isVideo(p));
+  return (
+    <View testID="attachments" style={{ gap: props.gap, alignItems: props.align ?? "flex-start", alignSelf: "stretch", minWidth: 0 }}>
+      <If when={media.length}><MediaStrip hub={props.hub} paths={media} gap={props.gap} /></If>
+      <Each of={files}>{(a) => <Media hub={props.hub} path={a()} siblings={props.paths} />}</Each>
+    </View>
+  );
+}
+
+function MediaStrip(props: { hub: Hub; paths: string[]; gap: number }) {
   if (props.paths.length <= 1) return <Each of={props.paths}>{(a) => <Media hub={props.hub} path={a()} siblings={props.paths} />}</Each>;
   const over = signal(false);
   const side = (left: boolean): ViewStyle => ({
@@ -1093,15 +1104,14 @@ function DocAttachment(props: { src: string; name: string }) {
       accessibilityLabel={L(`Open ${props.name}`, `打开 ${props.name}`)}
       accessibilityState={{ selected: active() }}
       onPress={() => reading.set(active() ? null : { src: props.src, name: props.name, at: readerAt() })}
-      hoverStyle={active() ? undefined : { borderColor: colors.fieldBorder, backgroundColor: alpha(colors.text, 0.03) }}
+      hoverStyle={active() ? undefined : { backgroundColor: alpha(colors.text, 0.07) }}
       style={{
-        flexDirection: "row", alignItems: "center", gap: 10, width: 344, maxWidth: "100%", padding: 12,
-        borderRadius: radius.inset, borderCurve: "continuous", borderWidth: 1, cursor: "pointer",
-        borderColor: active() ? alpha(colors.info, 0.35) : colors.border,
-        backgroundColor: active() ? alpha(colors.info, 0.04) : colors.background,
+        flexDirection: "row", alignItems: "center", gap: 10, width: 480, maxWidth: "100%", paddingVertical: 8, paddingHorizontal: 10,
+        borderRadius: radius.inset, borderCurve: "continuous", cursor: "pointer",
+        backgroundColor: active() ? alpha(colors.info, 0.08) : alpha(colors.text, 0.04),
       }}
     >
-      <View style={{ width: 40, height: 44, flexShrink: 0, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", gap: 3 }}>
+      <View style={{ width: 32, flexShrink: 0, alignItems: "center", justifyContent: "center", gap: 3 }}>
         <Icon name="document" size={18} tint={active() ? colors.info : colors.muted} />
         <Text style={{ fontFamily: MONO, fontSize: 8, fontWeight: "600", letterSpacing: 0.5, color: colors.faint }}>MD</Text>
       </View>
@@ -1658,8 +1668,8 @@ function OwnerBubble(props: { hub: Hub; event: HubEvent; out?: Outgoing; onRetry
           </Popover>
         </If>
         <If when={e.attachments?.length}>
-          <View testID="owner-images" style={{ flexDirection: "row", justifyContent: "flex-end", alignSelf: "stretch", opacity: props.out ? 0.65 : 1 }}>
-            <MediaRow hub={props.hub} paths={e.attachments ?? []} gap={6} />
+          <View testID="owner-images" style={{ alignSelf: "stretch", opacity: props.out ? 0.65 : 1 }}>
+            <MediaRow hub={props.hub} paths={e.attachments ?? []} gap={6} align="flex-end" />
           </View>
         </If>
         <If when={e.text.trim() || e.ref}>
@@ -1723,9 +1733,7 @@ function Message(props: {
     <View selectable style={{ gap: 10 }}>
       <Rich text={ask ? e.text.replace(/\n*^(?:建议：|Recommended: ).*$/m, "").trimEnd() : e.text} muted={e.kind === "system" && isHub(e.from)} context={about()} />
       <If when={e.attachments?.length}>
-        <View style={{ flexDirection: "row" }}>
-          <MediaRow hub={props.hub} paths={e.attachments ?? []} gap={10} />
-        </View>
+        <MediaRow hub={props.hub} paths={e.attachments ?? []} gap={10} />
       </If>
     </View>
   );

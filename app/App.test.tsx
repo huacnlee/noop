@@ -1192,6 +1192,20 @@ describe("images", () => {
     expect(app.openedUrls()[1]).toBe(`${secure}/media/1794484440777-report.md?token=tok`);
   });
 
+  test("images page in one row and each file gets its own line below it", async () => {
+    const mixed = {
+      id: "f2", ts: ts(8), from: "lead@mac", kind: "notice", text: "图表",
+      attachments: ["/media/1-a.png", "/media/2-b.png", "/media/3-report.md", "/media/4-verify.log"],
+    };
+    const app = await open("./App.tsx", { ...desk, network: hub([], [mixed]) });
+    await app.waitFor("id:doc-attachment");
+    expect(app.count("id:media-row")).toBe(1);
+    expect(app.count("id:file-attachment")).toBe(1);
+    // the row pages only the two images; the report and the log are cards outside it
+    expect(app.count("id:media-row >> id:doc-attachment")).toBe(0);
+    expect(app.count("id:media-row >> id:file-attachment")).toBe(0);
+  });
+
   test("a zoomed image pages through its message's images in a loop", async () => {
     const shots = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png", "/media/2-b.png"] };
     const app = await open("./App.tsx", { ...desk, network: { ...hub([], [shots]) } });
