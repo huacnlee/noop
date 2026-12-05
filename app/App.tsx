@@ -947,9 +947,19 @@ function MediaStrip(props: { hub: Hub; paths: string[]; gap: number }) {
   );
 }
 
+/** The full-size viewer's zoom: up to 4x, the desktop buttons step by 1.5x. */
+const ZOOM_MAX = 4;
+const ZOOM_STEP = 1.5;
+const zoomButton = (off: boolean): ViewStyle => ({
+  width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center",
+  backgroundColor: alpha("#000000", 0.45), opacity: off ? 0.4 : 1, cursor: off ? "default" : "pointer",
+});
+
 /**
  * Images and videos full size, paged in a loop (NSH's `Carousel`): swipe, the arrow keys or the side buttons (desktop only) move on,
- * past the last back to the first; a press on an image or the close button closes it. A video plays with the system's
+ * past the last back to the first; a press on an image or the close button closes it. An image zooms (a zoomable `Scroll`):
+ * a pinch on touch screens and trackpads, Control + wheel on macOS and the zoom buttons on desktops; zoomed in, a swipe pans
+ * it, a press zooms back out, and leaving the page resets it (the pager is made afresh at each opening). A video plays with the system's
  * controls, mounted only while it is the page on screen and the viewer is open. A message's attachments and the composer's own
  * thumbnails both open it, so it takes ready URLs rather than hub paths.
  */
@@ -958,6 +968,27 @@ function ImagePager(props: { urls: string[]; start: () => number; /** The viewer
   // the viewer stays mounted between openings: follow the image the caller last pressed
   effect(() => index.set(props.start()));
   const many = props.urls.length > 1;
+  const touch = platform.os === "ios" || platform.os === "android";
+  // per page: the zoom scroll view, its scale, and the page's size (the zoomed content's unzoomed size)
+  const zooms: (ScrollRef | undefined)[] = [];
+  const scales = props.urls.map(() => signal(1));
+  const page = signal({ width: 0, height: 0 });
+  const zoomed = () => (scales[index()]?.() ?? 1) > 1.01;
+  const atMax = () => (scales[index()]?.() ?? 1) >= ZOOM_MAX - 0.01;
+  // a page left behind starts unzoomed when it comes back
+  let shownAt = index();
+  effect(() => {
+    const at = index();
+    if (at !== shownAt && untracked(() => scales[shownAt]?.() ?? 1) !== 1) {
+      zooms[shownAt]?.zoomTo({ scale: 1, animated: false });
+      scales[shownAt]?.set(1);
+    }
+    shownAt = at;
+  });
+  const zoomBy = (step: number) => {
+    const at = index();
+    zooms[at]?.zoomTo({ scale: Math.min(ZOOM_MAX, Math.max(1, (scales[at]?.() ?? 1) * step)) });
+  };
   const side = (left: boolean): ViewStyle => ({
     position: "absolute", top: "50%", marginTop: -20, [left ? "left" : "right"]: 8, width: 40, height: 40, borderRadius: 20,
     alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.45), cursor: "pointer",
@@ -967,7 +998,11 @@ function ImagePager(props: { urls: string[]; start: () => number; /** The viewer
       <CarouselContent style={{ flex: 1 }}>
         <Each of={props.urls}>
           {(p, i) => (
-            <CarouselItem accessibilityLabel={`${i() + 1} / ${props.urls.length}`} style={{ width: "100%", height: "100%" }}>
+            <CarouselItem
+              accessibilityLabel={`${i() + 1} / ${props.urls.length}`}
+              onLayout={({ bounds }) => { if (i() === 0) page.set({ width: bounds.size.width, height: bounds.size.height }); }}
+              style={{ width: "100%", height: "100%" }}
+            >
               <If
                 when={!isVideo(p())}
                 else={
@@ -982,9 +1017,25 @@ function ImagePager(props: { urls: string[]; start: () => number; /** The viewer
                   </If>
                 }
               >
-                <View accessibilityLabel={L("Close image", "关闭大图")} onPress={props.onClose} style={{ flex: 1, alignItems: "center", justifyContent: "center", cursor: "zoom-out" }}>
-                  <Image src={p()} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
-                </View>
+                <Scroll
+                  ref={(r: ScrollRef) => { zooms[i()] = r; }}
+                  testID={`image-zoom-${i()}`}
+                  minimumZoomScale={1}
+                  maximumZoomScale={ZOOM_MAX}
+                  centerContent
+                  scrollEventThrottle={50}
+                  onScroll={(e) => scales[i()]?.set(e.zoomScale)}
+                  style={{ flex: 1 }}
+                >
+                  <View
+                    accessibilityLabel={L("Close image", "关闭大图")}
+                    // zoomed in, a press zooms back out; at full view it closes
+                    onPress={() => ((scales[i()]?.() ?? 1) > 1.01 ? zooms[i()]?.zoomTo({ scale: 1 }) : props.onClose())}
+                    style={{ width: page().width || "100%", height: page().height || "100%", alignItems: "center", justifyContent: "center", cursor: "zoom-out" }}
+                  >
+                    <Image src={p()} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+                  </View>
+                </Scroll>
               </If>
             </CarouselItem>
           )}
@@ -1003,9 +1054,20 @@ function ImagePager(props: { urls: string[]; start: () => number; /** The viewer
         </View>
       </If>
       {/* phones page by swipe: the side arrows only cover the image there */}
-      <If when={many && !(platform.os === "ios" || platform.os === "android")}>
+      <If when={many && !touch}>
         <CarouselPrevious testID="image-prev" accessibilityLabel={L("Previous image", "上一张")} style={side(true)}><Icon name="back" size={18} tint="#ffffff" /></CarouselPrevious>
         <CarouselNext testID="image-next" accessibilityLabel={L("Next image", "下一张")} style={side(false)}><Icon name="chevron" size={18} tint="#ffffff" /></CarouselNext>
+      </If>
+      {/* desktops: a mouse has no pinch (only macOS zooms on Control + wheel), so zoom buttons; phones pinch */}
+      <If when={!touch && !isVideo(props.urls[index()] ?? "")}>
+        <View style={{ position: "absolute", bottom: 8, right: 8, flexDirection: "row", gap: 6 }}>
+          <View testID="image-zoom-out" role="button" accessibilityLabel={L("Zoom out", "缩小")} disabled={!zoomed()} onPress={() => zoomBy(1 / ZOOM_STEP)} style={zoomButton(!zoomed())}>
+            <Text style={{ fontSize: 18, lineHeight: 20, color: "#ffffff" }}>−</Text>
+          </View>
+          <View testID="image-zoom-in" role="button" accessibilityLabel={L("Zoom in", "放大")} disabled={atMax()} onPress={() => zoomBy(ZOOM_STEP)} style={zoomButton(atMax())}>
+            <Text style={{ fontSize: 18, lineHeight: 20, color: "#ffffff" }}>+</Text>
+          </View>
+        </View>
       </If>
       <If when={many}>
         <View style={{ position: "absolute", bottom: 8, alignSelf: "center", paddingHorizontal: 10, height: 24, borderRadius: 12, justifyContent: "center", backgroundColor: alpha("#000000", 0.45) }}>

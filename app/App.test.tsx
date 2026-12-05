@@ -1286,6 +1286,31 @@ describe("images", () => {
     await app.waitFor("text:2 / 2");
   });
 
+  test("desktops get zoom buttons over an image that fills the page; at full view a press still closes it", async () => {
+    // (a headless run does not zoom: the zoom itself was checked in a macOS window, PR #548)
+    const shot = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png"] };
+    const app = await open("./App.tsx", { ...desk, network: { ...hub([], [shot]) } });
+    await app.waitFor("label:View full size");
+    await app.press("label:View full size");
+    await app.waitFor("id:image-zoom-in");
+    expect(app.shows("id:image-zoom-out")).toBe(true);
+    const page = app.layout("id:image-zoom-0")!;
+    const img = app.layout("label:Close image")!;
+    expect(Math.abs(img.width - page.width)).toBeLessThan(1);
+    expect(Math.abs(img.height - page.height)).toBeLessThan(1);
+    await app.press("label:Close image");
+    await app.waitFor("id:image-viewer", { state: "gone" });
+  });
+
+  test("phones have no zoom buttons: images zoom by pinch", async () => {
+    const shot = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png"] };
+    const app = await open("./App.tsx", { storage: STORAGE, width: 390, height: 844, platform: "ios", network: { ...hub([], [shot]) } });
+    await app.waitFor("label:View full size");
+    await app.press("label:View full size >> nth=0");
+    await app.waitFor("id:image-zoom-0");
+    expect(app.shows("id:image-zoom-in")).toBe(false);
+  });
+
   test("a zoomed image fills the window, centered", async () => {
     const shot = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png"] };
     const app = await open("./App.tsx", { ...desk, network: { ...hub([], [shot]) } });
