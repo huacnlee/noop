@@ -42,9 +42,14 @@ test("insights: unchecked results by machine, oldest first, and only experiments
 
   // the owner ignores one: it leaves Insights for good, the rest stay; unknown or repeated ids change nothing
   expect(dismissVerify(["T-0003", "T-9999", "bad"], root, NOW)).toEqual(["T-0003"]);
-  expect(readFileSync(join(root, "tasks/done/T-0003.md"), "utf8")).toContain("verified: owner 2026-12-04");
+  expect(readFileSync(join(root, "tasks/done/T-0003.md"), "utf8")).toContain("verified: owner 2026-12-04 for ");
   expect(dismissVerify(["T-0003"], root, NOW)).toEqual([]);
   expect(computeInsights(root, NOW).verify.find((g) => g.key === "macos")).toMatchObject({ key: "macos", ids: ["T-0001"] });
+
+  // reopened and delivered again: the old dismissal does not cover the new delivery
+  const f = join(root, "tasks/done/T-0003.md");
+  writeFileSync(f, readFileSync(f, "utf8").replace(/^finished: .*$/m, `finished: ${new Date(NOW - 3600_000).toISOString()}`));
+  expect(computeInsights(root, NOW).verify.find((g) => g.key === "macos")?.ids).toEqual(["T-0001", "T-0003"]);
 });
 
 test("verifyKey: phone checks win over the Mac they run on, and an unnamed machine is dropped", () => {

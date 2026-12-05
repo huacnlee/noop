@@ -68,7 +68,7 @@ export function computeInsights(root = DATA, now = Date.now()): Insights {
     const { meta, body } = readDoc(p);
     const finished = t(meta.finished);
     if (finished === null || finished < since || String(meta.source ?? "").startsWith("routine:")) continue;
-    if (meta.verified) continue; // the owner said it is finished: no check needed
+    if (ignored(meta)) continue; // the owner said this delivery is finished: no check needed
     const key = verifyKey(lastResult(meta, body));
     if (!key) continue;
     const g = groups.get(key) ?? [];
@@ -90,6 +90,13 @@ export function computeInsights(root = DATA, now = Date.now()): Insights {
   return { generated: new Date(now).toISOString(), verify, experiments };
 }
 
+/** A dismissal covers only the delivery it was made for: reopening the task and finishing again gives a new
+ *  `finished`, so the new delivery is counted again until the owner ignores it too. */
+export function ignored(meta: Record<string, unknown>): boolean {
+  const v = String(meta.verified ?? "");
+  return !!v && !!meta.finished && v.endsWith(` for ${meta.finished}`);
+}
+
 /** The owner marks delivered tasks as finished without a check: `verified: owner <date>` in each task's front matter,
  *  so Insights, the verify dispatch and fleet metrics stop counting them. Returns the ids it changed. */
 export function dismissVerify(ids: string[], root = DATA, now = Date.now()): string[] {
@@ -99,8 +106,8 @@ export function dismissVerify(ids: string[], root = DATA, now = Date.now()): str
     const p = join(root, "tasks", "done", `${id}.md`);
     if (!existsSync(p)) continue;
     const { meta, body } = readDoc(p);
-    if (meta.verified) continue;
-    writeDoc(p, { ...meta, verified: `owner ${new Date(now).toISOString().slice(0, 10)}` }, body);
+    if (ignored(meta)) continue;
+    writeDoc(p, { ...meta, verified: `owner ${new Date(now).toISOString().slice(0, 10)} for ${meta.finished}` }, body);
     changed.push(id);
   }
   if (changed.length) cache = null;
