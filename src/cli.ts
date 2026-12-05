@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 // hub — CLI + daemon for the agent fleet.
+import { plannerPins, relaxablePins } from "./pins";
 import { usageHeartbeat } from "./telemetry";
 import { guestCmd } from "./guest";
 import { $ } from "bun";
@@ -537,21 +538,21 @@ export function reapStale(cfg: Cfg, host: string, ownOnly = false) {
 }
 
 /** Tasks whose hard requirements no online host satisfies: note once, never block the queue.
- *  A pin to one machine (host:X) is a preference once X has been offline for a while: if an online host meets
- *  every other requirement (os, cli…), the pin becomes `prefer` so the task moves to another machine. */
+ *  A pin the planner added (host:X, listed in `soft_pins`) is a preference once X has been offline for a while: if an
+ *  online host meets every other requirement, it becomes `prefer`. A pin the task was created with stays (src/pins.ts). */
 function noteUnservable(cfg: Cfg, host: string) {
   const hosts = onlineHosts(cfg);
   const graceMs = (cfg.fleet?.host_pin_wait_minutes ?? 20) * 60_000;
   for (const p of list(P("tasks", "inbox"), /^T-.*\.md$/)) {
     const { meta, body } = readDoc(p);
     const reqs = (meta.requires ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-    const pins = reqs.filter((r) => r.startsWith("host:"));
+    const pins = relaxablePins(meta);
     if (!pins.length || hosts.some((h) => reqs.every((r) => capOk(r, h.caps)))) continue;
-    const rest = reqs.filter((r) => !r.startsWith("host:"));
+    const rest = reqs.filter((r) => !pins.includes(r));
     const since = Date.parse(meta.parked ?? meta.created ?? "") || Date.now();
     if (Date.now() - since < graceMs || !hosts.some((h) => rest.every((r) => capOk(r, h.caps)))) continue;
     const prefer = [...new Set([...(meta.prefer ?? "").split(","), ...pins].map((x) => x.trim()).filter(Boolean))].join(",");
-    writeDoc(p, { ...meta, requires: rest.join(",") || undefined, prefer, parked: undefined }, body);
+    writeDoc(p, { ...meta, requires: rest.join(",") || undefined, prefer, soft_pins: undefined, parked: undefined }, body);
     journal(host, L(`🔀 ${meta.id} ${pins.join("+")} offline for over ${Math.round(graceMs / 60_000)} minutes, moved to another online machine`, `🔀 ${meta.id} ${pins.join("+")} 离线超过 ${Math.round(graceMs / 60_000)} 分钟，改由其他在线机器执行`));
   }
   for (const p of list(P("tasks", "inbox"), /^T-.*\.md$/)) {
@@ -1065,7 +1066,8 @@ Reply with exactly one fenced json block: {"<task id>": {"requires": "", "cli": 
       const per = fixed.get(t.meta.agent || "lead");
       const hint = v.cli === "codex" || v.cli === "claude" ? v.cli : "";
       const channelSlugs = taskChannels(t.meta, v.channels);
-      writeDoc(t.p, { ...readDoc(t.p).meta, channels: channelSlugs, requires: req,
+      const soft = plannerPins(t.meta.requires, req);
+      writeDoc(t.p, { ...readDoc(t.p).meta, channels: channelSlugs, requires: req, ...(soft.length ? { soft_pins: soft.join(",") } : {}),
         ...cliHintPatch(t.meta, per, v.cli, clis),
         ...(v.difficulty === "hard" ? { difficulty: "hard" } : {}), planned: now() }, t.body);
       // what will actually run — plus the planner's raw answer when the owner's policy overruled it, so it stays traceable

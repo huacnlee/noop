@@ -1,4 +1,5 @@
 // Builds the prompt for an agent, runs Claude Code / Codex headless, parses the structured result.
+import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { codexMessage, codexTurnError } from "./codex-output";
@@ -358,9 +359,13 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   // A work deadline is a checkpoint signal, not a quiet-process stall: the caller gets the reserved recovery window.
   const timer = setTimeout(() => { timedOut = true; proc.kill(); }, timeoutMs);
   // a run that has gone quiet: no output at all, and nothing slow in flight (a sub-agent may work quietly for long)
+  const sleepState = { lastActivity: act.at, lastTick: Date.now() };
   const watch = setInterval(() => {
     const slow = [...inFlight.values()].some((n) => /^(Task|Agent)$/.test(n));
-    if (!slow && Date.now() - act.at > stallMs) { stalled = true; proc.kill(); }
+    if (act.at > sleepState.lastActivity) sleepState.lastActivity = act.at;
+    const quiet = stallCheck(sleepState, Date.now(), 30_000, stallMs);
+    act.at = sleepState.lastActivity;
+    if (!slow && quiet) { stalled = true; proc.kill(); }
   }, 30_000);
   const [raw, err] = await Promise.all([read(proc.stdout, json, true), read(proc.stderr, false)]);
   const code = await proc.exited;

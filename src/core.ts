@@ -185,7 +185,7 @@ export function idTagFor(cfg: Cfg, host: string): string {
 
 // ------------------------------------------------------------------ tasks
 export type TaskOpts = {
-  agent?: string; cli?: string; host?: string; requires?: string; prefer?: string; weight?: string; repo?: string; priority?: string; source?: string;
+  agent?: string; cli?: string; host?: string; requires?: string; soft_pins?: string; prefer?: string; weight?: string; repo?: string; priority?: string; source?: string;
   extra?: Record<string, string>;
 };
 
