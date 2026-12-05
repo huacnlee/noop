@@ -848,8 +848,9 @@ describe("channel", () => {
     await app.waitFor("早就做完了");
   });
 
-  test("insights: unchecked work by machine with its oldest tasks, one verify message per group, due experiments only", async () => {
+  test("insights: unchecked work by machine with its oldest tasks, ignore what is finished, one verify message per group, due experiments only", async () => {
     const posts: { text: string }[] = [];
+    const dismissed: string[][] = [];
     const app = await open("./App.tsx", {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
       network: {
@@ -858,7 +859,8 @@ describe("channel", () => {
           generated: ts(1),
           verify: [
             { key: "macos", ids: ["T-2002", "T-2003", "T-2004", "T-2005"], oldestDays: 9, oldest: [
-              { id: "T-2002", title: "修复登录页", days: 9 }, { id: "T-2003", title: "调整侧栏", days: 4 }, { id: "T-2004", title: "改按钮", days: 2 }] },
+              { id: "T-2002", title: "修复登录页", days: 9 }, { id: "T-2003", title: "调整侧栏", days: 4 }, { id: "T-2004", title: "改按钮", days: 2 }], tasks: [
+              { id: "T-2002", title: "修复登录页", days: 9 }, { id: "T-2003", title: "调整侧栏", days: 4 }, { id: "T-2004", title: "改按钮", days: 2 }, { id: "T-2005", title: "换图标", days: 1 }] },
             { key: "other", ids: ["T-2009"], oldestDays: 3 }, // from a main machine on the old version: not shown
           ],
           experiments: [
@@ -867,20 +869,28 @@ describe("channel", () => {
           ],
         } },
         [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-2002", title: "修复登录页", agent: "lead", state: "done", created: ts(1), runs: [] } },
+        [`POST ${URL}/api/insights/dismiss`]: (r: { body?: string | null }) => { dismissed.push(JSON.parse(r.body!).ids); return { body: { ok: true } }; },
       },
     });
     await app.waitFor("Channel");
     await app.press("label:Insights");
     await app.waitFor("修复登录页");
     expect(app.shows("4 · oldest 9 days")).toBe(true);
-    expect(app.shows("1 more")).toBe(true);
+    expect(app.shows("换图标")).toBe(false);
+    await app.press("id:insight-verify-macos-more");
+    await app.waitFor("换图标");
+    await app.press("id:insight-task-T-2005-ignore");
+    await app.waitFor("3 · oldest 9 days");
+    expect(dismissed).toEqual([["T-2005"]]);
+    expect(app.shows("换图标")).toBe(false);
     expect(app.shows("Other")).toBe(false);
     expect(app.shows("2d left")).toBe(true);
     expect(app.shows("Now：3 this week")).toBe(true);
     expect(app.shows("Later one")).toBe(false);
     await app.press("id:insight-verify-macos-send");
     await app.waitFor("Sent");
-    expect(posts.at(-1)!.text).toContain("T-2002, T-2003, T-2004, T-2005");
+    expect(posts.at(-1)!.text).toContain("T-2002, T-2003, T-2004");
+    expect(posts.at(-1)!.text).not.toContain("T-2005");
     await app.press("id:insight-task-T-2002");
     await app.waitFor("Task T-2002");
   });

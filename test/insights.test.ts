@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { computeInsights, parseExperiments, verifyKey } from "../src/insights";
+import { computeInsights, dismissVerify, parseExperiments, verifyKey } from "../src/insights";
+import { readFileSync } from "node:fs";
 
 const NOW = Date.parse("2026-12-04T12:00:00Z");
 const iso = (daysAgo: number) => new Date(NOW - daysAgo * 86400e3).toISOString().replace(/\.\d+Z$/, "Z");
@@ -31,13 +32,19 @@ test("insights: unchecked results by machine, oldest first, and only experiments
 
   const r = computeInsights(root, NOW);
   expect(r.verify).toEqual([
-    { key: "macos", ids: ["T-0003", "T-0001"], oldestDays: 3, oldest: [{ id: "T-0003", title: "T-0003 title", days: 3 }, { id: "T-0001", title: "T-0001 title", days: 1 }] },
-    { key: "ios", ids: ["T-0002"], oldestDays: 5, oldest: [{ id: "T-0002", title: "T-0002 title", days: 5 }] },
-    { key: "android", ids: ["T-0009"], oldestDays: 4, oldest: [{ id: "T-0009", title: "T-0009 title", days: 4 }] },
-    { key: "screenshot", ids: ["T-0008"], oldestDays: 1, oldest: [{ id: "T-0008", title: "T-0008 title", days: 1 }] },
+    { key: "macos", ids: ["T-0003", "T-0001"], oldestDays: 3, oldest: [{ id: "T-0003", title: "T-0003 title", days: 3 }, { id: "T-0001", title: "T-0001 title", days: 1 }], tasks: [{ id: "T-0003", title: "T-0003 title", days: 3 }, { id: "T-0001", title: "T-0001 title", days: 1 }] },
+    { key: "ios", ids: ["T-0002"], oldestDays: 5, oldest: [{ id: "T-0002", title: "T-0002 title", days: 5 }], tasks: [{ id: "T-0002", title: "T-0002 title", days: 5 }] },
+    { key: "android", ids: ["T-0009"], oldestDays: 4, oldest: [{ id: "T-0009", title: "T-0009 title", days: 4 }], tasks: [{ id: "T-0009", title: "T-0009 title", days: 4 }] },
+    { key: "screenshot", ids: ["T-0008"], oldestDays: 1, oldest: [{ id: "T-0008", title: "T-0008 title", days: 1 }], tasks: [{ id: "T-0008", title: "T-0008 title", days: 1 }] },
   ]);
   expect(r.experiments.map((e) => [e.name, e.daysLeft, e.current])).toEqual([["Overdue", -3, ""], ["Sweep", 2, "3 this week"]]);
   expect(JSON.stringify(r)).not.toContain("metrics");
+
+  // the owner ignores one: it leaves Insights for good, the rest stay; unknown or repeated ids change nothing
+  expect(dismissVerify(["T-0003", "T-9999", "bad"], root, NOW)).toEqual(["T-0003"]);
+  expect(readFileSync(join(root, "tasks/done/T-0003.md"), "utf8")).toContain("verified: owner 2026-12-04");
+  expect(dismissVerify(["T-0003"], root, NOW)).toEqual([]);
+  expect(computeInsights(root, NOW).verify.find((g) => g.key === "macos")).toMatchObject({ key: "macos", ids: ["T-0001"] });
 });
 
 test("verifyKey: phone checks win over the Mac they run on, and an unnamed machine is dropped", () => {

@@ -4,12 +4,13 @@
 // pushes it to the cloud with the status.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { DATA, list, readDoc } from "./core";
+import { DATA, list, readDoc, writeDoc } from "./core";
 
 export type VerifyKey = "macos" | "ios" | "android" | "windows" | "screenshot";
 export type VerifyTask = { id: string; title: string; days: number };
-/** `oldest` holds the 3 longest-waiting tasks; `ids` is every task, for the dispatch message. */
-export type VerifyGroup = { key: VerifyKey; ids: string[]; oldestDays: number; oldest: VerifyTask[] };
+/** `oldest` holds the 3 longest-waiting tasks; `tasks` every task, oldest first (the "show all" list); `ids` the same
+ *  tasks' ids, for the dispatch message. */
+export type VerifyGroup = { key: VerifyKey; ids: string[]; oldestDays: number; oldest: VerifyTask[]; tasks: VerifyTask[] };
 /** `current` is the ledger's "now: …" segment, or "" when nobody has measured it yet. */
 export type Experiment = { name: string; link: string; metric: string; kill: string; checker: string; state: string; current: string; daysLeft: number | null };
 export type Insights = { generated: string; verify: VerifyGroup[]; experiments: Experiment[] };
@@ -67,6 +68,7 @@ export function computeInsights(root = DATA, now = Date.now()): Insights {
     const { meta, body } = readDoc(p);
     const finished = t(meta.finished);
     if (finished === null || finished < since || String(meta.source ?? "").startsWith("routine:")) continue;
+    if (meta.verified) continue; // the owner said it is finished: no check needed
     const key = verifyKey(lastResult(meta, body));
     if (!key) continue;
     const g = groups.get(key) ?? [];
@@ -76,7 +78,8 @@ export function computeInsights(root = DATA, now = Date.now()): Insights {
   const days = (at: number) => Math.floor((now - at) / DAY);
   const verify = [...groups].map(([key, xs]) => {
     xs.sort((a, b) => a.finished - b.finished);
-    return { key, ids: xs.map((x) => x.id), oldestDays: days(xs[0].finished), oldest: xs.slice(0, 3).map((x) => ({ id: x.id, title: x.title, days: days(x.finished) })) };
+    const tasks = xs.map((x) => ({ id: x.id, title: x.title, days: days(x.finished) }));
+    return { key, ids: xs.map((x) => x.id), oldestDays: days(xs[0].finished), oldest: tasks.slice(0, 3), tasks };
   }).sort((a, b) => b.ids.length - a.ids.length || b.oldestDays - a.oldestDays);
 
   const expPath = join(root, "memory", "experiments.md");
@@ -85,6 +88,23 @@ export function computeInsights(root = DATA, now = Date.now()): Insights {
     .sort((a, b) => a.daysLeft! - b.daysLeft!);
 
   return { generated: new Date(now).toISOString(), verify, experiments };
+}
+
+/** The owner marks delivered tasks as finished without a check: `verified: owner <date>` in each task's front matter,
+ *  so Insights, the verify dispatch and fleet metrics stop counting them. Returns the ids it changed. */
+export function dismissVerify(ids: string[], root = DATA, now = Date.now()): string[] {
+  const changed: string[] = [];
+  for (const id of new Set(ids)) {
+    if (!/^T-[\w]*\d{4}$/.test(id)) continue;
+    const p = join(root, "tasks", "done", `${id}.md`);
+    if (!existsSync(p)) continue;
+    const { meta, body } = readDoc(p);
+    if (meta.verified) continue;
+    writeDoc(p, { ...meta, verified: `owner ${new Date(now).toISOString().slice(0, 10)}` }, body);
+    changed.push(id);
+  }
+  if (changed.length) cache = null;
+  return changed;
 }
 
 let cache: { at: number; value: Insights } | null = null;

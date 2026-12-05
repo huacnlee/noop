@@ -15,7 +15,7 @@ import { writeHubToml } from "./sync";
 import { build as telemetryBuild, telemetryEnabled } from "./telemetry";
 import { ensureWebClient } from "./webclient";
 import { checkSlack, slackStatus } from "./slack";
-import { insights } from "./insights";
+import { dismissVerify, insights } from "./insights";
 import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettings, setMirror, settingsView, status, cancelTask, setHostAuth, updateFleet } from "./server";
 
 const base = (cfg: Cfg) => String(cfg.cloud?.url ?? "").replace(/\/$/, "");
@@ -132,6 +132,8 @@ export function startCloudBridge(cfg: Cfg) {
       await setHostAuth(it.host, it.cli, it.mode);
     } else if (it.type === "brief" && typeof it.agent === "string") {
       await locked(async () => { briefFeedback(it.agent, it.useful === true); await _commitPush(`briefing feedback ${it.agent}`); });
+    } else if (it.type === "dismiss_verify" && Array.isArray(it.ids)) {
+      await locked(async () => { const d = dismissVerify(it.ids.map(String)); if (d.length) await _commitPush(`verified by owner ${d.join(" ")}`); });
     } else if (it.type === "update") {
       await updateFleet();
     } else if (it.type === "slack_check") { // Settings → Slack → Check: the result rides on the Slack status, pushed when it changes

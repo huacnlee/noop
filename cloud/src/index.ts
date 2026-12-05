@@ -960,6 +960,21 @@ export class Hub extends DurableObject<Env> {
       return json({ servers: await this.mcpOAuthList() });
     }
     if (p === "/api/insights" && m === "GET") return json(this.get("insights") ?? null);
+    if (p === "/api/insights/dismiss" && m === "POST") { // owner: "finished, no check needed"; the primary writes the tasks
+      if (who === "machine") return json({ error: "forbidden" }, 403);
+      const { ids: raw } = (await req.json().catch(() => ({}))) as { ids?: unknown };
+      const ids = Array.isArray(raw) ? raw.map(String).filter((id) => /^T-[\w]*\d{4}$/.test(id)).slice(0, 500) : [];
+      if (!ids.length) return json({ error: "ids required" }, 400);
+      this.toInbox({ type: "dismiss_verify", ids });
+      // drop them from the stored copy now, so a reload before the primary's next push doesn't bring them back
+      const cur = this.get("insights") as { verify?: { ids: string[]; oldest?: { id: string }[]; tasks?: { id: string }[] }[] } | null;
+      if (cur?.verify) {
+        const gone = new Set(ids);
+        cur.verify = cur.verify.map((g) => ({ ...g, ids: g.ids.filter((i) => !gone.has(i)), oldest: g.oldest?.filter((t) => !gone.has(t.id)), tasks: g.tasks?.filter((t) => !gone.has(t.id)) })).filter((g) => g.ids.length);
+        this.set("insights", cur);
+      }
+      return json({ ok: true, ids });
+    }
     if (p === "/api/settings" && m === "GET") return json(this.get("settings") ?? { current: {}, effective: {}, options: {} });
     if (p === "/api/tasks" && m === "GET") {
       return json(taskHistory(this.mcp.store(), { query: url.searchParams.get("q") ?? "", offset: Number(url.searchParams.get("offset")), limit: Number(url.searchParams.get("limit")) }));

@@ -2164,7 +2164,7 @@ function ChannelHeader(props: { channels: Channels; slug: string }) {
 type InsightTask = { id: string; title: string; days: number };
 type InsightData = {
   generated: string;
-  verify: { key: string; ids: string[]; oldestDays: number; oldest?: InsightTask[] }[];
+  verify: { key: string; ids: string[]; oldestDays: number; oldest?: InsightTask[]; tasks?: InsightTask[] }[];
   experiments: { name: string; link: string; metric: string; kill: string; state: string; current?: string; daysLeft: number | null }[];
 };
 const VERIFY_KEYS = ["macos", "ios", "android", "windows", "screenshot", "mobile"]; // "mobile": a main machine on the old version
@@ -2176,6 +2176,16 @@ function InsightsPane(props: { hub: Hub; wide: boolean; onTask: (id: string) => 
   const data = signal<InsightData | null>(null);
   const error = signal("");
   const sent = signal<Record<string, boolean>>({});
+  const open = signal<Record<string, boolean>>({}); // groups showing every task, not just the 3 oldest
+  const gone = signal<Record<string, boolean>>({}); // ignored here, before the main machine's next push
+  // a task the owner ignored leaves its group (and the group leaves when it empties), so "Verify" never sends it
+  const groups = () => (data()?.verify ?? []).map((g) => ({ ...g, ids: g.ids.filter((id) => !gone()[id]),
+    oldest: g.oldest?.filter((t) => !gone()[t.id]), tasks: g.tasks?.filter((t) => !gone()[t.id]) })).filter((g) => g.ids.length);
+  const ignore = async (id: string) => {
+    gone.update((m) => ({ ...m, [id]: true }));
+    const r = await props.hub.api("POST", "/api/insights/dismiss", { ids: [id] });
+    if (!r.ok) { gone.update((m) => ({ ...m, [id]: false })); error.set(L("Couldn’t ignore it", "忽略失败")); }
+  };
   void props.hub.api("GET", "/api/insights").then((r) => {
     const d = r.data as Partial<InsightData> | undefined;
     if (!r.ok) error.set(r.status ? L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`) : L("Can’t reach the server", "连不上服务器"));
@@ -2205,19 +2215,19 @@ function InsightsPane(props: { hub: Hub; wide: boolean; onTask: (id: string) => 
     <Scroll testID="insights" style={{ flex: 1 }}>
       <View style={{ width: "100%", maxWidth: size.column, alignSelf: "center", gap: 32, paddingHorizontal: props.wide ? 32 : 16, paddingTop: 20, paddingBottom: 40 }}>
         <If when={error()}><Text testID="insights-error" style={{ paddingHorizontal: 4, fontSize: 13, color: colors.muted }}>{error()}</Text></If>
-        <If when={data() && !data()!.verify.length && !data()!.experiments.length}>
+        <If when={data() && !groups().length && !data()!.experiments.length}>
           {heading(L("Nothing needs you", "没有要你处理的事"), L("No delivery is waiting for a check, and no experiment is due this week.", "没有等待验收的交付，本周也没有到期要定去留的实验。"))}
         </If>
-        <If when={data()?.verify.length}>
+        <If when={groups().length}>
           <View style={{ gap: 20 }}>
-            {heading(L("To verify", "待验收"), L("Delivered in the last 14 days but not checked yet, by the machine the check needs.", "近 14 天交付了、但还没验收的任务，按验收需要的机器分组。"))}
-            <Each of={data()!.verify} key={(g) => g.key}>
+            {heading(L("To verify", "待验收"), L("Delivered in the last 14 days but not checked yet, by the machine the check needs. Ignore the ones you know are finished.", "近 14 天交付了、但还没验收的任务，按验收需要的机器分组。确定已经完成的点「忽略」，不再派去验收。"))}
+            <Each of={groups()} key={(g) => g.key}>
               {(g) => {
-                const oldest = g().oldest ?? [];
-                const more = g().ids.length - oldest.length;
+                const all = () => g().tasks ?? g().oldest ?? [];
+                const rows = () => (open()[g().key] ? all() : all().slice(0, 3));
+                const more = () => g().ids.length - rows().length;
                 return (
                   <SettingsGroup testID={`insight-verify-${g().key}`} title={NAME(g().key)}
-                    hint={more > 0 && oldest.length ? L(`${more} more`, `另有 ${more} 条`) : undefined}
                     aside={
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                         <Text testID={`insight-verify-${g().key}-count`} style={quiet}>{L(`${g().ids.length} · oldest ${days(g().oldestDays)}`, `${g().ids.length} 条 · 最久 ${days(g().oldestDays)}`)}</Text>
@@ -2226,14 +2236,21 @@ function InsightsPane(props: { hub: Hub; wide: boolean; onTask: (id: string) => 
                           accessibilityLabel={L(`Send all ${g().ids.length} ${NAME(g().key)} tasks to verify`, `把 ${g().ids.length} 条${NAME(g().key)}任务派去验收`)} />
                       </View>
                     }>
-                    <Each of={oldest} key={(x) => x.id}>
+                    <Each of={rows()} key={(x) => x.id}>
                       {(x, i) => (
-                        <SettingsItem first={i() === 0} testID={`insight-task-${x().id}`} onPress={() => props.onTask(x().id)} style={{ flexDirection: "row", alignItems: "center" }}>
+                        <SettingsItem first={i() === 0} testID={`insight-task-${x().id}`} onPress={() => props.onTask(x().id)} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                           <Text style={{ flex: 1, fontSize: 14, color: colors.text, numberOfLines: 1 }}>{x().title || x().id}</Text>
                           <Text style={{ ...quiet, color: colors.faint }}>{days(x().days)}</Text>
+                          <Button testID={`insight-task-${x().id}-ignore`} variant="ghost" size="sm" onPress={() => void ignore(x().id)}
+                            label={L("Ignore", "忽略")} accessibilityLabel={L(`Finished, no check needed: ${x().title || x().id}`, `已完成、不用验收：${x().title || x().id}`)} />
                         </SettingsItem>
                       )}
                     </Each>
+                    <If when={more() > 0 || (open()[g().key] && all().length > 3)}>
+                      <SettingsItem testID={`insight-verify-${g().key}-more`} onPress={() => open.update((m) => ({ ...m, [g().key]: !m[g().key] }))}>
+                        <Text style={{ fontSize: 13, color: colors.muted }}>{open()[g().key] ? L("Show fewer", "收起") : L(`Show all ${g().ids.length}`, `显示全部 ${g().ids.length} 条`)}</Text>
+                      </SettingsItem>
+                    </If>
                   </SettingsGroup>
                 );
               }}

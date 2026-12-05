@@ -22,7 +22,7 @@ import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isEnglish, a
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
 import { readable, validPath } from "../cloud/src/files";
-import { insights } from "./insights";
+import { dismissVerify, insights } from "./insights";
 import { channelDigest, channelsView, parseTaskBody, taskHistory, taskInfo } from "../cloud/src/tools";
 import { channels, updateChannel } from "./channels";
 import { localStore } from "./brain";
@@ -596,6 +596,12 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       if (url.pathname === "/api/feed") return json({ events: feed(url.searchParams.get("since") ?? undefined) });
       if (url.pathname === "/api/status") return json(status());
       if (url.pathname === "/api/insights" && req.method === "GET") return json(insights());
+      if (url.pathname === "/api/insights/dismiss" && req.method === "POST") { // owner: "finished, no check needed"
+        const { ids } = (await req.json().catch(() => ({}))) as { ids?: unknown };
+        if (!Array.isArray(ids) || !ids.length) return json({ error: "ids required" }, 400);
+        const done = await locked(async () => { const d = dismissVerify(ids.map(String)); if (d.length) await _commitPush(`verified by owner ${d.join(" ")}`); return d; });
+        return json({ ok: true, ids: done });
+      }
       if (url.pathname === "/api/files/list" && req.method === "GET") {
         const files = listDataFiles(url.searchParams.get("prefix") ?? "");
         return files ? json({ files }) : json({ error: "prefix not readable" }, 403);
