@@ -848,7 +848,7 @@ describe("channel", () => {
     await app.waitFor("早就做完了");
   });
 
-  test("insights: trends, verification debt sent as one message, experiments by kill date, rework", async () => {
+  test("insights: unchecked work by machine with its oldest tasks, one verify message per group, due experiments only", async () => {
     const posts: { text: string }[] = [];
     const app = await open("./App.tsx", {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
@@ -856,25 +856,43 @@ describe("channel", () => {
         ...hub(posts),
         [`GET ${URL}/api/insights`]: { body: {
           generated: ts(1),
-          metrics: [{ key: "rework", weeks: [2.4, 6.4, 5.1, 1.8], ids: ["T-2001"] }, { key: "unverified", weeks: [86, 88, 208, 245], ids: [] }],
-          verify: [{ key: "macos", ids: ["T-2002", "T-2003"], oldestDays: 9 }],
-          experiments: [{ name: "Nightly sweep", link: "", metric: "5 issues a week", kill: "2026-12-18", state: "running", daysLeft: 2 }],
-          rework: [{ id: "T-2001", title: "修复登录页", at: "2026-12-04", reason: "截图不对", kind: "reopen" }],
+          verify: [
+            { key: "macos", ids: ["T-2002", "T-2003", "T-2004", "T-2005"], oldestDays: 9, oldest: [
+              { id: "T-2002", title: "修复登录页", days: 9 }, { id: "T-2003", title: "调整侧栏", days: 4 }, { id: "T-2004", title: "改按钮", days: 2 }] },
+            { key: "other", ids: ["T-2009"], oldestDays: 3 }, // from a main machine on the old version: not shown
+          ],
+          experiments: [
+            { name: "Nightly sweep", link: "", metric: "5 issues a week", kill: "2026-12-07", state: "running", current: "3 this week", daysLeft: 2 },
+            { name: "Later one", link: "", metric: "x", kill: "2026-12-30", state: "running", daysLeft: 20 },
+          ],
         } },
-        [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-2001", title: "修复登录页", agent: "lead", state: "done", created: ts(1), runs: [] } },
+        [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-2002", title: "修复登录页", agent: "lead", state: "done", created: ts(1), runs: [] } },
       },
     });
     await app.waitFor("Channel");
     await app.press("label:Insights");
-    await app.waitFor("1.8%");
-    expect(app.shows("-3.3%")).toBe(true);
+    await app.waitFor("修复登录页");
+    expect(app.shows("4 · oldest 9 days")).toBe(true);
+    expect(app.shows("1 more")).toBe(true);
+    expect(app.shows("Other")).toBe(false);
     expect(app.shows("2d left")).toBe(true);
-    expect(app.shows("截图不对")).toBe(true);
+    expect(app.shows("Now：3 this week")).toBe(true);
+    expect(app.shows("Later one")).toBe(false);
     await app.press("id:insight-verify-macos-send");
     await app.waitFor("Sent");
-    expect(posts.at(-1)!.text).toContain("T-2002, T-2003");
-    await app.press("id:insight-rework-T-2001");
-    await app.waitFor("Task T-2001");
+    expect(posts.at(-1)!.text).toContain("T-2002, T-2003, T-2004, T-2005");
+    await app.press("id:insight-task-T-2002");
+    await app.waitFor("Task T-2002");
+  });
+
+  test("insights: nothing to act on reads as one left-aligned line", async () => {
+    const app = await open("./App.tsx", {
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
+      network: { ...hub([]), [`GET ${URL}/api/insights`]: { body: { generated: ts(1), verify: [], experiments: [] } } },
+    });
+    await app.waitFor("Channel");
+    await app.press("label:Insights");
+    await app.waitFor("Nothing needs you");
   });
 
   test("all tasks: Return searches, the result line names the query, and clearing brings every task back", async () => {

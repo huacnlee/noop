@@ -2093,170 +2093,103 @@ function ChannelHeader(props: { channels: Channels; slug: string }) {
   );
 }
 
+type InsightTask = { id: string; title: string; days: number };
 type InsightData = {
   generated: string;
-  metrics: { key: string; weeks: (number | null)[]; ids: string[] }[];
-  verify: { key: string; ids: string[]; oldestDays: number }[];
-  experiments: { name: string; link: string; metric: string; kill: string; state: string; daysLeft: number | null }[];
-  rework: { id: string; title: string; at: string; reason: string; kind: string }[];
+  verify: { key: string; ids: string[]; oldestDays: number; oldest?: InsightTask[] }[];
+  experiments: { name: string; link: string; metric: string; kill: string; state: string; current?: string; daysLeft: number | null }[];
 };
+const VERIFY_KEYS = ["macos", "ios", "android", "windows", "screenshot", "mobile"]; // "mobile": a main machine on the old version
 
-/** 看板: what the Sidebar cannot show. Totals and 4-week trends, verification debt by kind, experiments by kill date,
- *  and what came back for rework. No per-task status (that is the Sidebar's job, #536 was cut for repeating it).
- *  Each series keeps one hue across the page; numbers lead, words stay in labels. */
+/** 看板: only what the owner can act on. Unchecked deliveries by the machine that can check them, each group one
+ *  "verify" message away, and experiments whose keep-or-kill call is due within a week. Team trends (rework rate, time
+ *  to decide, review rounds) live in the weekly report; per-task status is the Sidebar's job (#536 was cut for that). */
 function InsightsPane(props: { hub: Hub; wide: boolean; onTask: (id: string) => void }) {
   const data = signal<InsightData | null>(null);
   const error = signal("");
   const sent = signal<Record<string, boolean>>({});
-  const open = signal<string | null>(null); // the metric whose tasks are listed
   void props.hub.api("GET", "/api/insights").then((r) => {
+    const d = r.data as Partial<InsightData> | undefined;
     if (!r.ok) error.set(r.status ? L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`) : L("Can’t reach the server", "连不上服务器"));
-    else if (!r.data || !(r.data as Partial<InsightData>).metrics) error.set(L("No numbers yet: the main machine sends them every 15 minutes", "还没有数据：主机每 15 分钟上传一次"));
-    else data.set(r.data as unknown as InsightData);
+    else if (!d || !Array.isArray(d.verify)) error.set(L("No numbers yet: the main machine sends them every 15 minutes", "还没有数据：主机每 15 分钟上传一次"));
+    // a main machine still on the old version sends "other" groups, no oldest tasks and every experiment: keep what this page shows
+    else data.set({ generated: d.generated ?? "", verify: d.verify.filter((g) => VERIFY_KEYS.includes(g.key)),
+      experiments: (d.experiments ?? []).filter((e) => e.daysLeft !== null && e.daysLeft <= 7 && /^running/.test(e.state)) });
   });
-  const METRIC = (): Record<string, [string, string, string, string]> => ({ // title, unit, meaning (accessibility only), hue
-    rework: [L("Rework", "返工率"), "%", L("Finished tasks you reopened", "完成后被你重开的任务占比"), tileColors.pink],
-    decision: [L("Time to decide", "决定用时"), "h", L("Median from card to your answer", "决策卡到你回答的中位时长"), tileColors.blue],
-    unverified: [L("Unverified", "未验证"), "", L("Results that say what was not checked", "结果里写明没验证的交付"), tileColors.orange],
-    blocked: [L("Device wait", "等设备"), "h", L("Task hours waiting for a Mac, phone or unlocked screen", "等 Mac、手机或解锁屏幕的任务小时"), tileColors.purple],
-    rounds: [L("Review > 3 rounds", "审查超 3 轮"), "", L("PRs reviewed on more than 3 heads", "审过超过 3 个提交的 PR"), tileColors.teal],
-  });
-  const VERIFY = (): Record<string, [string, string]> => ({
-    macos: ["macOS", tileColors.blue], windows: ["Windows", tileColors.teal], mobile: [L("iOS / Android", "iOS / Android"), tileColors.purple],
-    screenshot: [L("Screenshot", "截图录屏"), tileColors.orange], other: [L("Other", "其他"), tileColors.pink],
-  });
-  const fmt = (v: number | null, unit: string) => (v === null ? "–" : `${v}${unit}`);
-  const round1 = (v: number) => Math.round(v * 10) / 10;
+  const NAME = (key: string) => ({ macos: "macOS", ios: "iOS", android: "Android", windows: "Windows", screenshot: L("Screenshots", "截图录屏"), mobile: "iOS / Android" } as Record<string, string>)[key] ?? key;
+  const days = (n: number) => L(n === 1 ? "1 day" : `${n} days`, `${n} 天`);
+  const left = (n: number) => (n < 0 ? L(`${-n}d overdue`, `过期 ${-n} 天`) : n === 0 ? L("Due today", "今天到期") : L(`${n}d left`, `剩 ${n} 天`));
   const dispatch = async (key: string, ids: string[]) => {
-    const name = VERIFY()[key]?.[0] ?? key;
-    const text = L(`Verify these delivered-but-unchecked tasks (${name}), on a machine that can: ${ids.join(", ")}. Close each with the evidence, or reopen what fails.`,
-      `请把这些交付了但没验证的任务（${name}）派给能做的主机补验收：${ids.join("、")}。每个附上证据，验证不过的重开。`);
+    const text = L(`Verify these delivered-but-unchecked tasks (${NAME(key)}), on a machine that can: ${ids.join(", ")}. Close each with the evidence, or reopen what fails.`,
+      `请把这些交付了但没验证的任务（${NAME(key)}）派给能做的主机补验收：${ids.join("、")}。每个附上证据，验证不过的重开。`);
     const r = await props.hub.api("POST", "/api/messages", { text });
     if (r.ok) sent.update((m) => ({ ...m, [key]: true }));
     else error.set(L("Send failed", "发送失败"));
   };
-  const section = (title: string, aside?: JSX.Element) => (
-    <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8, marginTop: 14 }}>
-      <Text style={{ flex: 1, fontSize: 15, fontWeight: "600", color: colors.text }}>{title}</Text>
-      {aside}
+  const heading = (title: string, hint: string) => (
+    <View style={{ gap: 4, paddingHorizontal: 4 }}>
+      <Text style={{ fontSize: 17, fontWeight: "600", color: colors.text }}>{title}</Text>
+      <Text style={{ fontSize: 13, lineHeight: 18, color: colors.muted }}>{hint}</Text>
     </View>
   );
-  const card = { padding: 14, borderRadius: radius.inset, borderCurve: "continuous" as const, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface };
-  const pill = (text: string, hue: string, testID?: string) => (
-    <View testID={testID} style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 99, backgroundColor: alpha(hue, 0.14) }}>
-      <Text style={{ fontSize: 11.5, fontWeight: "600", color: hue, fontVariant: ["tabular-nums"] }}>{text}</Text>
-    </View>
-  );
-  const idLinks = (ids: string[]) => (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {ids.slice(0, 40).map((id) => <Text testID={`insight-task-${id}`} role="button" onPress={() => props.onTask(id)} style={{ fontFamily: MONO, fontSize: 12, color: colors.accent }}>{id}</Text>)}
-      <If when={ids.length > 40}><Text style={{ fontSize: 12, color: colors.faint }}>{`+${ids.length - 40}`}</Text></If>
-    </View>
-  );
-  const BARS = 54;
+  const quiet = { fontSize: 12.5, color: colors.muted, fontVariant: ["tabular-nums" as const] };
   return (
     <Scroll testID="insights" style={{ flex: 1 }}>
-      <View style={{ width: "100%", maxWidth: size.column, alignSelf: "center", gap: 10, paddingHorizontal: props.wide ? 32 : 16, paddingVertical: 20 }}>
-        <If when={error()}><Text testID="insights-error" style={{ fontSize: 13, color: colors.muted }}>{error()}</Text></If>
-        <If when={data()}>
-          {section(L("Last 4 weeks", "近 4 周"))}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-            <Each of={data()!.metrics} key={(m) => m.key}>
-              {(m) => {
-                const [title, unit, meaning, hue] = METRIC()[m().key] ?? [m().key, "", "", colors.accent];
-                const now = m().weeks.at(-1) ?? null, prev = m().weeks.at(-2) ?? null;
-                const max = Math.max(1, ...m().weeks.map((v) => v ?? 0));
-                const delta = now !== null && prev !== null ? round1(now - prev) : null;
-                // Every metric here is better when lower: a fall is green, a rise is red.
-                const tone = delta === null || delta === 0 ? colors.faint : delta < 0 ? colors.up : colors.danger;
+      <View style={{ width: "100%", maxWidth: size.column, alignSelf: "center", gap: 32, paddingHorizontal: props.wide ? 32 : 16, paddingTop: 20, paddingBottom: 40 }}>
+        <If when={error()}><Text testID="insights-error" style={{ paddingHorizontal: 4, fontSize: 13, color: colors.muted }}>{error()}</Text></If>
+        <If when={data() && !data()!.verify.length && !data()!.experiments.length}>
+          {heading(L("Nothing needs you", "没有要你处理的事"), L("No delivery is waiting for a check, and no experiment is due this week.", "没有等待验收的交付，本周也没有到期要定去留的实验。"))}
+        </If>
+        <If when={data()?.verify.length}>
+          <View style={{ gap: 20 }}>
+            {heading(L("To verify", "待验收"), L("Delivered in the last 14 days but not checked yet, by the machine the check needs.", "近 14 天交付了、但还没验收的任务，按验收需要的机器分组。"))}
+            <Each of={data()!.verify} key={(g) => g.key}>
+              {(g) => {
+                const oldest = g().oldest ?? [];
+                const more = g().ids.length - oldest.length;
                 return (
-                  <View testID={`insight-metric-${m().key}`} role={m().ids.length ? "button" : undefined} onPress={() => open.set(open() === m().key ? null : m().key)}
-                    hoverStyle={m().ids.length ? hovered() : undefined} accessibilityLabel={`${title}: ${fmt(now, unit)}. ${meaning}. ${L("Previous week", "上周")} ${fmt(prev, unit)}`}
-                    style={{ ...card, flexGrow: 1, flexBasis: props.wide ? 200 : 150, gap: 10, overflow: "hidden" }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-                      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: hue }} />
-                      <Text style={{ flex: 1, fontSize: 12.5, color: colors.muted, numberOfLines: 1 }}>{title}</Text>
-                    </View>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <Text testID={`insight-metric-${m().key}-value`} style={{ fontSize: 28, fontWeight: "700", color: colors.text, fontVariant: ["tabular-nums"] }}>{fmt(now, unit)}</Text>
-                      <If when={delta !== null}>{pill(`${delta! > 0 ? "+" : ""}${delta}${unit}`, tone, `insight-metric-${m().key}-delta`)}</If>
-                    </View>
-                    <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 5, height: BARS }}>
-                      {m().weeks.map((v, i) => (
-                        <View style={{ flex: 1, height: Math.max(3, Math.round(((v ?? 0) / max) * BARS)), borderRadius: 4, borderCurve: "continuous",
-                          backgroundColor: i === m().weeks.length - 1 ? hue : alpha(hue, 0.28) }} />
-                      ))}
-                    </View>
-                    <If when={open() === m().key}>{idLinks(m().ids)}</If>
-                  </View>
-                );
-              }}
-            </Each>
-          </View>
-
-          {section(L("To verify", "待验收"), <Text style={{ fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{`${data()!.verify.reduce((n, g) => n + g.ids.length, 0)} · 14d`}</Text>)}
-          <If when={!data()!.verify.length}><Text style={{ fontSize: 13, color: colors.faint }}>{L("Nothing left unchecked", "没有未验收的交付")}</Text></If>
-          <If when={data()!.verify.length}>
-            <View style={{ ...card, gap: 12 }}>
-              <View style={{ flexDirection: "row", height: 12, borderRadius: 6, overflow: "hidden", gap: 2 }}>
-                {data()!.verify.map((g) => <View style={{ flexGrow: Math.max(1, g.ids.length), flexBasis: 0, backgroundColor: VERIFY()[g.key]?.[1] ?? colors.faint }} />)}
-              </View>
-              <Each of={data()!.verify} key={(g) => g.key}>
-                {(g) => {
-                  const [name, hue] = VERIFY()[g().key] ?? [g().key, colors.faint];
-                  return (
-                    <View testID={`insight-verify-${g().key}`} style={{ gap: 6 }}>
+                  <SettingsGroup testID={`insight-verify-${g().key}`} title={NAME(g().key)}
+                    hint={more > 0 && oldest.length ? L(`${more} more`, `另有 ${more} 条`) : undefined}
+                    aside={
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                        <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: hue }} />
-                        <Text style={{ flex: 1, fontSize: 13.5, color: colors.text }}>{name}</Text>
-                        <Text style={{ fontSize: 15, fontWeight: "600", color: colors.text, fontVariant: ["tabular-nums"] }}>{String(g().ids.length)}</Text>
-                        {pill(L(`${g().oldestDays}d`, `${g().oldestDays} 天`), g().oldestDays >= 7 ? colors.danger : g().oldestDays >= 3 ? colors.warn : colors.up)}
-                        <Button testID={`insight-verify-${g().key}-send`} variant="secondary" disabled={!!sent()[g().key]} onPress={() => void dispatch(g().key, g().ids)}
-                          label={sent()[g().key] ? L("Sent", "已派出") : L("Verify", "派去验收")} />
+                        <Text testID={`insight-verify-${g().key}-count`} style={quiet}>{L(`${g().ids.length} · oldest ${days(g().oldestDays)}`, `${g().ids.length} 条 · 最久 ${days(g().oldestDays)}`)}</Text>
+                        <Button testID={`insight-verify-${g().key}-send`} variant="ghost" size="sm" disabled={!!sent()[g().key]} onPress={() => void dispatch(g().key, g().ids)}
+                          label={sent()[g().key] ? L("Sent", "已派出") : L("Verify", "派去验收")}
+                          accessibilityLabel={L(`Send all ${g().ids.length} ${NAME(g().key)} tasks to verify`, `把 ${g().ids.length} 条${NAME(g().key)}任务派去验收`)} />
                       </View>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </If>
-
-          {section(L("Experiments", "实验"))}
-          <View style={{ ...card, gap: 12 }}>
-            <Each of={data()!.experiments} key={(e) => e.name}>
-              {(e) => {
-                const left = e().daysLeft;
-                const hue = left === null ? colors.faint : left <= 3 ? colors.danger : left <= 7 ? colors.warn : colors.up;
-                const share = left === null ? 1 : Math.min(1, Math.max(0, 1 - left / 14)); // share of the 14-day window used
-                return (
-                  <View testID="insight-experiment" accessibilityLabel={`${e().name}: ${e().metric}`} style={{ gap: 6, opacity: left === null ? 0.55 : 1 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                      <Text style={{ flex: 1, fontSize: 13.5, color: colors.text, numberOfLines: 1 }}>{e().name}</Text>
-                      {pill(left === null ? e().state : left < 0 ? L("overdue", "已过期") : L(`${left}d left`, `剩 ${left} 天`), hue)}
-                    </View>
-                    <View style={{ height: 6, borderRadius: 3, backgroundColor: alpha(hue, 0.16), overflow: "hidden" }}>
-                      <View style={{ width: `${Math.round(share * 100)}%`, height: 6, borderRadius: 3, backgroundColor: hue }} />
-                    </View>
-                  </View>
+                    }>
+                    <Each of={oldest} key={(x) => x.id}>
+                      {(x, i) => (
+                        <SettingsItem first={i() === 0} testID={`insight-task-${x().id}`} onPress={() => props.onTask(x().id)} style={{ flexDirection: "row", alignItems: "center" }}>
+                          <Text style={{ flex: 1, fontSize: 14, color: colors.text, numberOfLines: 1 }}>{x().title || x().id}</Text>
+                          <Text style={{ ...quiet, color: colors.faint }}>{days(x().days)}</Text>
+                        </SettingsItem>
+                      )}
+                    </Each>
+                  </SettingsGroup>
                 );
               }}
             </Each>
           </View>
-
-          {section(L("Came back", "返工"), <Text style={{ fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{`${data()!.rework.length} · 14d`}</Text>)}
-          <If when={!data()!.rework.length}><Text style={{ fontSize: 13, color: colors.faint }}>{L("Nothing came back", "没有返工")}</Text></If>
-          <Each of={data()!.rework} key={(w) => w.id}>
-            {(w) => (
-              <View testID={`insight-rework-${w().id}`} role="button" onPress={() => props.onTask(w().id)} hoverStyle={hovered()} style={{ ...card, paddingVertical: 10, gap: 3 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  {pill(w().kind === "revert" ? L("Revert", "回滚") : L("Reopen", "重开"), w().kind === "revert" ? colors.danger : tileColors.pink)}
-                  <Text style={{ flex: 1, fontSize: 13.5, color: colors.text, numberOfLines: 1 }}>{w().title || w().id}</Text>
-                  <Text style={{ fontSize: 12, color: colors.faint, fontVariant: ["tabular-nums"] }}>{w().at.slice(5)}</Text>
-                </View>
-                <If when={w().reason}><Text style={{ fontSize: 12.5, color: colors.muted, numberOfLines: 1 }}>{w().reason}</Text></If>
-              </View>
-            )}
-          </Each>
+        </If>
+        <If when={data()?.experiments.length}>
+          <View style={{ gap: 20 }}>
+            {heading(L("Experiments to decide", "待定去留的实验"), L("Due within 7 days: keep the ones that met their metric, remove the rest.", "7 天内到期：达到保留指标的留下，没达到的删掉。"))}
+            <SettingsGroup title="">
+              <Each of={data()!.experiments} key={(e) => e.name}>
+                {(e, i) => (
+                  <SettingsItem first={i() === 0} testID="insight-experiment" style={{ gap: 4 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                      <Text style={{ flex: 1, fontSize: 14, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{e().name}</Text>
+                      <Badge label={left(e().daysLeft!)} variant={e().daysLeft! <= 2 ? "danger" : "warn"} />
+                    </View>
+                    <Text style={{ fontSize: 12.5, lineHeight: 18, color: colors.muted }}>{`${L("Keep if", "保留指标")}：${e().metric}`}</Text>
+                    <Text style={{ fontSize: 12.5, lineHeight: 18, color: e().current ? colors.text : colors.faint }}>{`${L("Now", "当前")}：${e().current || L("not measured yet", "还没记录")}`}</Text>
+                  </SettingsItem>
+                )}
+              </Each>
+            </SettingsGroup>
+          </View>
         </If>
       </View>
     </Scroll>
