@@ -948,7 +948,7 @@ function MediaStrip(props: { hub: Hub; paths: string[]; gap: number }) {
 }
 
 /**
- * Images and videos full size, paged in a loop (NSH's `Carousel`): swipe, the arrow keys or the side buttons move on,
+ * Images and videos full size, paged in a loop (NSH's `Carousel`): swipe, the arrow keys or the side buttons (desktop only) move on,
  * past the last back to the first; a press on an image or the close button closes it. A video plays with the system's
  * controls, mounted only while it is the page on screen and the viewer is open. A message's attachments and the composer's own
  * thumbnails both open it, so it takes ready URLs rather than hub paths.
@@ -1002,9 +1002,12 @@ function ImagePager(props: { urls: string[]; start: () => number; /** The viewer
           <Icon name="close" size={16} tint="#ffffff" />
         </View>
       </If>
-      <If when={many}>
+      {/* phones page by swipe: the side arrows only cover the image there */}
+      <If when={many && !(platform.os === "ios" || platform.os === "android")}>
         <CarouselPrevious testID="image-prev" accessibilityLabel={L("Previous image", "上一张")} style={side(true)}><Icon name="back" size={18} tint="#ffffff" /></CarouselPrevious>
         <CarouselNext testID="image-next" accessibilityLabel={L("Next image", "下一张")} style={side(false)}><Icon name="chevron" size={18} tint="#ffffff" /></CarouselNext>
+      </If>
+      <If when={many}>
         <View style={{ position: "absolute", bottom: 8, alignSelf: "center", paddingHorizontal: 10, height: 24, borderRadius: 12, justifyContent: "center", backgroundColor: alpha("#000000", 0.45) }}>
           <Text style={{ fontSize: 12, color: "#ffffff", fontVariant: ["tabular-nums"] }}>{`${index() + 1} / ${props.urls.length}`}</Text>
         </View>
