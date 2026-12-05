@@ -492,6 +492,19 @@ export class Hub extends DurableObject<Env> {
     if (p === "/api/push/vapid") { const v = this.vapid(); return v ? json({ publicKey: v.publicKey }) : json({ error: "push not configured" }, 503); }
     if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
     const b = (await req.json().catch(() => ({}))) as any;
+    if (p === "/api/push/daily-report") {
+      if (who !== "machine") return json({ error: "machine required" }, 403);
+      if (typeof b?.ref !== "string" || !/^T-[A-Z]*\d+$/.test(b.ref) || typeof b.text !== "string")
+        return json({ error: "report task and text required" }, 400);
+      const key = `daily-report:${b.ref}`;
+      const prior = this.get(key);
+      if (prior) return json(prior);
+      const note = this.notification({ kind: "notice", from: "reporter", ref: b.ref, text: b.text } as Ev);
+      this.set(key, { status: "attempted", outcome: "unknown" });
+      const receipt = note ? await this.pushAll(note.payload, note.urgency) : { suppressed: true };
+      this.set(key, receipt);
+      return json(receipt);
+    }
     if (p === "/api/push/answer") {
       const ref = typeof b?.ref === "string" ? b.ref.trim() : "", answer = typeof b?.answer === "string" ? b.answer.trim() : "";
       if (!ref || !answer) return json({ error: "ref and answer required" }, 400);
