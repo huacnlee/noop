@@ -252,7 +252,7 @@ export function status() {
 }
 
 // ---------------------------------------------------------------- settings (UI-adjustable, shared via data repo)
-const SETTABLE = ["clis", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack"]; // whitelisted (fleet: only host_priority and host_tags; slack: only its rules, never a token) top-level keys
+const SETTABLE = ["clis", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack", "claude_accounts"]; // claude_accounts: { <account>: { label, priority } }; whitelisted (fleet: only host_priority and host_tags; slack: only its rules, never a token) top-level keys
 
 /** What an agent is for, from its profile's first line: "# Name (中文名) — what it does". */
 /** Chinese titles and one-liners for the built-in roles (a profile's own Chinese "(标题)" and text still win where present). */
@@ -349,6 +349,21 @@ const beatCaps = (host: string): string[] => { try { return JSON.parse(readFileS
 /** Every machine that has ever sent a heartbeat (fleet/hosts/<host>.json), online or not. */
 const knownHosts = () => (existsSync(P("fleet", "hosts")) ? readdirSync(P("fleet", "hosts")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort() : []);
 
+/** Only a short label and a bounded integer priority per account name; null clears that field (or the whole entry). */
+export function accountPrefsPatch(v: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [n, p] of Object.entries(v && typeof v === "object" && !Array.isArray(v) ? v : {})) {
+    if (!/^[a-z0-9_.-]{1,40}$/.test(n)) continue;
+    const e: Record<string, unknown> = {};
+    const x = (p ?? {}) as Record<string, unknown>;
+    if (typeof x.label === "string") e.label = x.label.trim().slice(0, 40);
+    if (x.priority === null) e.priority = 0;
+    else if (x.priority !== undefined && Number.isFinite(Number(x.priority))) e.priority = Math.max(-99, Math.min(99, Math.round(Number(x.priority))));
+    out[n] = e;
+  }
+  return out;
+}
+
 export async function saveSettings(patch: Record<string, unknown>) {
   const cur = existsSync(P("settings.json")) ? JSON.parse(readFileSync(P("settings.json"), "utf8")) : {};
   const deep = (a: any, b: any): any => {
@@ -370,6 +385,7 @@ export async function saveSettings(patch: Record<string, unknown>) {
     if (Object.keys(fleet).length) clean.fleet = fleet; else delete clean.fleet;
   }
   if ("slack" in clean) clean.slack = slackRules(clean.slack);
+  if ("claude_accounts" in clean) clean.claude_accounts = accountPrefsPatch(clean.claude_accounts);
   if ("mcp_servers" in clean) {
     // the whole list replaces the saved one. The app checks each entry first; here an entry that still fails
     // (a literal secret above all: the data repo syncs through the cloud) is left out rather than failing the save,

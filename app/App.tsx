@@ -4439,8 +4439,8 @@ const CLAUDE_KEYS = [
   { name: "ANTHROPIC_BASE_URL", label: () => "Base URL", hint: () => L("Optional, for a gateway or proxy", "可选，用于网关或代理") },
 ];
 const CLAUDE_HINT = () => L(
-  "Log in once for every machine: run `claude setup-token` on any computer and paste the token here. Machines use the subscription first, switch to the API Key when its quota runs out, and switch back once it resets. Anything left empty falls back to each machine's own login and ~/.claude/settings.json.",
-  "登录一次，所有机器共用：在任意一台电脑上运行 `claude setup-token`，把得到的令牌粘贴到这里。各机器优先使用订阅账号，额度用尽时自动改用 API Key，额度恢复后切回。未填写的项沿用各机器自己的登录和 ~/.claude/settings.json。",
+  "Log in once for every machine: run `claude setup-token` on any computer and paste the token here. Machines use subscriptions first and API keys last, by each account's priority (tap an account to rename it or set it), moving down when quota runs out and back up as soon as it resets. Anything left empty falls back to each machine's own login and ~/.claude/settings.json.",
+  "登录一次，所有机器共用：在任意一台电脑上运行 `claude setup-token`，把得到的令牌粘贴到这里。各机器先用订阅、最后用 API Key，并按账号的优先级排序（点账号可改名、设优先级）；额度用完换下一个，恢复后立即切回。未填写的项沿用各机器自己的登录和 ~/.claude/settings.json。",
 );
 
 /** Named Claude accounts, each stored as shared keys CLAUDE_ACCOUNT_<NAME>_TOKEN, or _API_KEY with an optional
@@ -4461,18 +4461,37 @@ function ClaudeAccounts(props: { settings: Settings }) {
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
   };
   const open = signal(false);
+  /** The account being edited (its key name), "" while adding a new one. */
+  const editing = signal("");
   const name = signal(""), kind = signal<"oauth" | "api">("oauth"), token = signal(""), key = signal(""), base = signal(""), note = signal("");
+  const label = signal(""), prio = signal("");
+  const prefs = () => ((st.view()?.current as { claude_accounts?: Record<string, { label?: string; priority?: number }> } | undefined)?.claude_accounts ?? {});
+  const pref = (n: string) => prefs()[n.toLowerCase()] ?? {};
+  const shown = (n: string) => pref(n).label || n.toLowerCase();
+  const prioOk = () => !prio().trim() || /^-?\d{1,2}$/.test(prio().trim());
+  const savePref = async (n: string) => {
+    const p = prio().trim();
+    await st.save({ claude_accounts: { [n.toLowerCase()]: { label: label().trim(), priority: p ? Number(p) : null } } });
+  };
   const clean = () => name().trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-  const ok = () => !!clean() && (kind() === "oauth" ? !!token().trim() : !!key().trim());
-  const reset = () => { name.set(""); kind.set("oauth"); token.set(""); key.set(""); base.set(""); note.set(""); };
+  const ok = () => prioOk() && (editing() ? true : !!clean() && (kind() === "oauth" ? !!token().trim() : !!key().trim()));
+  const reset = () => { editing.set(""); name.set(""); kind.set("oauth"); token.set(""); key.set(""); base.set(""); note.set(""); label.set(""); prio.set(""); };
+  const edit = (a: { name: string }) => {
+    reset();
+    editing.set(a.name);
+    label.set(pref(a.name).label ?? "");
+    prio.set(pref(a.name).priority ? String(pref(a.name).priority) : "");
+    open.set(true);
+  };
   const submit = async () => {
+    if (editing()) { const n = editing(); open.set(false); await savePref(n); return; }
     const n = clean();
     if (!/^[A-Z]/.test(n)) return note.set(L("Start the name with a letter", "名称需以字母开头"));
     if (list().some((a) => a.name === n)) return note.set(L(`“${n}” already exists`, `已经有「${n}」了`));
     const p = `CLAUDE_ACCOUNT_${n}_`;
     const done = kind() === "oauth" ? await st.putSecret(p + "TOKEN", token().trim())
       : (await st.putSecret(p + "API_KEY", key().trim())) && (!base().trim() || (await st.putSecret(p + "BASE_URL", base().trim())));
-    if (done) { open.set(false); reset(); }
+    if (done) { if (label().trim() || prio().trim()) await savePref(n); open.set(false); reset(); }
   };
   const remove = async (a: { name: string; keys: string[] }) => {
     const r = await AlertDialog.show({
@@ -4480,16 +4499,16 @@ function ClaudeAccounts(props: { settings: Settings }) {
       description: L("Machines stop using it at their next key refresh (within a minute).", "各机器在下次刷新密钥时（一分钟内）停止使用它。"),
       actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "delete", label: L("Delete", "删除"), role: "destructive" }],
     });
-    if (r.action === "delete") for (const k of a.keys) await st.putSecret(k, null);
+    if (r.action === "delete") { open.set(false); for (const k of a.keys) await st.putSecret(k, null); }
   };
   return (
     <>
       <Each of={list()} key={(a) => a.name}>
         {(a) => (
-          <SettingsItem testID={`claude-account-${a().name}`} onPress={() => void remove(a())} style={{ flexDirection: "row", alignItems: "center" }}>
+          <SettingsItem testID={`claude-account-${a().name}`} onPress={() => edit(a())} style={{ flexDirection: "row", alignItems: "center" }}>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{a().name.toLowerCase()}</Text>
-              <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{a().kind === "oauth" ? L("Subscription token", "订阅令牌") : a().keys.some((k) => k.endsWith("_BASE_URL")) ? L("API key + host", "API Key + Host") : "API Key"}</Text>
+              <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{shown(a().name)}</Text>
+              <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{[a().kind === "oauth" ? L("Subscription token", "订阅令牌") : a().keys.some((k) => k.endsWith("_BASE_URL")) ? L("API key + host", "API Key + Host") : "API Key", pref(a().name).priority ? L(`priority ${pref(a().name).priority}`, `优先级 ${pref(a().name).priority}`) : ""].filter(Boolean).join(" · ")}</Text>
             </View>
             <SetSecretMark />
           </SettingsItem>
@@ -4500,16 +4519,21 @@ function ClaudeAccounts(props: { settings: Settings }) {
         testID="claude-account-editor"
         open={open()}
         onClose={() => open.set(false)}
-        title={L("Add Claude account", "添加 Claude 账号")}
-        subtitle={L("Every machine can use it; pick it on a machine's page. Keys are never shown again.", "所有机器都能使用，在机器详情页选择。保存后密钥不再显示。")}
+        title={editing() ? L("Edit Claude account", "编辑 Claude 账号") : L("Add Claude account", "添加 Claude 账号")}
+        subtitle={editing() ? editing().toLowerCase() : L("Every machine can use it; pick it on a machine's page. Keys are never shown again.", "所有机器都能使用，在机器详情页选择。保存后密钥不再显示。")}
         footer={
           <>
+            <If when={editing()}>
+              <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => { const a = list().find((x) => x.name === editing()); if (a) void remove(a); }} testID="claude-account-delete" />
+            </If>
             <View style={{ flex: 1 }} />
             <Button label={L("Cancel", "取消")} variant="ghost" onPress={() => open.set(false)} testID="claude-account-cancel" />
-            <Button label={L("Add", "添加")} variant="primary" disabled={!ok()} onPress={() => void submit()} testID="claude-account-save" />
+            <Button label={editing() ? L("Save", "保存") : L("Add", "添加")} variant="primary" disabled={!ok()} onPress={() => void submit()} testID="claude-account-save" />
           </>
         }
       >
+        <If when={editing()} else={
+        <>
         <Field label={L("Name", "名称")} value={name()} onChange={(v) => { name.set(v); note.set(""); }} placeholder="work" testID="claude-account-name" autoFocus />
         <Segmented value={kind()} onChange={(v) => kind.set(v)} fill
           options={[{ value: "oauth", label: L("Subscription token", "订阅令牌") }, { value: "api", label: "API Key + Host" }] as const} />
@@ -4521,6 +4545,12 @@ function ClaudeAccounts(props: { settings: Settings }) {
         }>
           <Field label={L("Token", "令牌")} value={token()} onChange={token.set} masked testID="claude-account-token" hint={L("Run `claude setup-token` and paste what it prints", "运行 `claude setup-token`，粘贴输出的令牌")} />
         </If>
+        </>
+        }>
+          <Field label={L("Display name", "显示名称")} value={label()} onChange={label.set} placeholder={editing().toLowerCase()} testID="claude-account-label" autoFocus maxLength={40} />
+        </If>
+        <Field label={L("Priority", "优先级")} value={prio()} onChange={(v) => { prio.set(v); note.set(""); }} placeholder="0" keyboardType="number-pad" maxLength={3} testID="claude-account-priority"
+          hint={prioOk() ? L("Higher is used first while it has quota (-99 to 99). Equal: subscriptions before API keys.", "数字大的先用，额度用完才换下一个，恢复后立即切回（-99 到 99）。相同时订阅先于 API Key。") : L("Enter a whole number from -99 to 99", "请输入 -99 到 99 的整数")} />
         <If when={note()}><Text style={{ fontSize: 13, color: colors.danger }}>{note()}</Text></If>
       </FormDialog>
     </>

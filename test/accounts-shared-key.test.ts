@@ -62,3 +62,20 @@ test("the fingerprint never carries the secret", () => {
   expect(id).not.toContain("secret");
   expect(sharedKeyId(a, {})).toBe("");
 });
+
+import { byPriority } from "../src/accounts";
+import { accountPrefsPatch } from "../src/server";
+test("accounts are ordered by owner priority, then subscriptions before API keys", () => {
+  const list = [
+    { cli: "claude", name: "default", dir: "", auth: "oauth" as const },
+    { cli: "claude", name: "api", dir: "", auth: "api" as const },
+    { cli: "claude", name: "work", dir: "", auth: "oauth" as const, shared: "WORK" },
+  ];
+  expect(byPriority(list, {}).map((a) => a.name)).toEqual(["default", "work", "api"]);
+  expect(byPriority(list, { claude_accounts: { work: { priority: 5 } } }).map((a) => a.name)).toEqual(["work", "default", "api"]);
+  expect(byPriority(list, { claude_accounts: { api: { priority: 1 } } }).map((a) => a.name)).toEqual(["api", "default", "work"]);
+});
+test("account prefs are sanitized", () => {
+  expect(accountPrefsPatch({ work: { label: "  Work  ", priority: 300 }, "Bad Name": { label: "x" }, api: { priority: null } }))
+    .toEqual({ work: { label: "Work", priority: 99 }, api: { priority: 0 } });
+});

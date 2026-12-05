@@ -2731,6 +2731,26 @@ describe("commands", () => {
     await app.waitFor("text:Replace API Key");
   });
 
+  test("settings renames a Claude account and sets its priority", async () => {
+    const posts: { text: string; reply_to?: string }[] = [], puts: any[] = [], updates = { n: 0 };
+    const keys = [{ name: "CLAUDE_ACCOUNT_HUACNLEE_APPLY_TOKEN", updated: "2026-12-05T00:00:00Z" }];
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+      ...server(posts, puts, updates),
+      [`GET ${URL}/api/secrets`]: () => ({ body: { secrets: keys } }),
+    } });
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.press("id:settings-tab-claude");
+    await app.press("id:claude-account-HUACNLEE_APPLY");
+    await app.waitFor("id:claude-account-label");
+    expect(app.count("id:claude-account-token")).toBe(0); // the token is never shown or edited here
+    await app.type("id:claude-account-label", "Longbridge");
+    await app.type("id:claude-account-priority", "5");
+    await app.press("id:claude-account-save");
+    await app.waitUntil(() => puts.some((p) => p.claude_accounts));
+    expect(puts.find((p) => p.claude_accounts).claude_accounts).toEqual({ huacnlee_apply: { label: "Longbridge", priority: 5 } });
+  });
+
   test("settings connects Slack: turn it on, paste the two tokens, and set what Noop may answer", async () => {
     const puts: any[] = [], sent: any[] = [];
     let keys: { name: string; updated: string }[] = [];
