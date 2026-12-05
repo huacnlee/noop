@@ -2959,6 +2959,14 @@ function Sidebar(props: {
                 <Count testID="channel-unread" accessibilityLabel={L(`${props.unread()} unread`, `${props.unread()} 条未读`)} value={props.unread()} />
               </If>
             </SidebarRow>
+            <SidebarRow onPress={props.onInsights} selected={props.insights()} title={L("Insights", "看板")}>
+              <Icon name="chart" size={17} tint={colors.muted} />
+              <Text style={{ ...rowText(), color: colors.muted }}>{L("Insights", "看板")}</Text>
+            </SidebarRow>
+            <SidebarRow onPress={props.onTasks} selected={props.tasks()} title={L("All tasks", "全部任务")}>
+              <Icon name="layers" size={17} tint={colors.muted} />
+              <Text style={{ ...rowText(), color: colors.muted }}>{L("All tasks", "全部任务")}</Text>
+            </SidebarRow>
           </View>
           <SideHeading title={L("Needs your decision", "待你决定")} count={waits().length || undefined} accent />
           <Each of={waits()} key={(d) => d.id}>
@@ -3067,15 +3075,6 @@ function Sidebar(props: {
               </If>
             </If>
           </If>
-
-          <SidebarRow onPress={props.onInsights} selected={props.insights()} title={L("Insights", "看板")}>
-            <Icon name="chart" size={17} tint={colors.muted} />
-            <Text style={{ ...rowText(), color: colors.muted }}>{L("Insights", "看板")}</Text>
-          </SidebarRow>
-          <SidebarRow onPress={props.onTasks} selected={props.tasks()} title={L("All tasks", "全部任务")}>
-            <Icon name="layers" size={17} tint={colors.muted} />
-            <Text style={{ ...rowText(), color: colors.muted }}>{L("All tasks", "全部任务")}</Text>
-          </SidebarRow>
 
           <SideHeading title={L("Machines", "机器")} count={s()?.hosts.length || undefined} />
           <Each of={s()?.hosts ?? []} key={(h) => h.host}>
