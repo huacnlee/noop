@@ -956,7 +956,7 @@ const zoomButton = (off: boolean): ViewStyle => ({
 });
 
 /**
- * Images and videos full size, paged in a loop (NSH's `Carousel`; not on Android, see `loops`): swipe, the arrow keys or the side
+ * Images and videos full size, paged in a loop (NSH's `Carousel`): swipe, the arrow keys or the side
  * buttons (desktop only) move on, past the last back to the first; a press on an image or the close button closes it. An image zooms (a zoomable `Scroll`):
  * a pinch on touch screens and trackpads, Control + wheel on macOS and the zoom buttons on desktops; zoomed in, a swipe pans
  * it, a press zooms back out, and leaving the page resets it (the pager is made afresh at each opening). A video plays with the system's
@@ -969,9 +969,6 @@ function ImagePager(props: { urls: string[]; start: () => number; /** The viewer
   effect(() => index.set(props.start()));
   const many = props.urls.length > 1;
   const touch = platform.os === "ios" || platform.os === "android";
-  // NSH's looping Carousel opens blank on Android: the slides are placed for a scroll offset of 0 while the
-  // content rests on the first slide's middle-period offset, until a swipe moves it. Page without the loop there.
-  const loops = many && platform.os !== "android";
   // per page: the zoom scroll view, its scale, and the page's size (the zoomed content's unzoomed size)
   const zooms: (ScrollRef | undefined)[] = [];
   const scales = props.urls.map(() => signal(1));
@@ -997,7 +994,7 @@ function ImagePager(props: { urls: string[]; start: () => number; /** The viewer
     alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.45), cursor: "pointer",
   });
   return (
-    <Carousel testID="image-viewer" index={index()} looping={loops} onChange={({ index: i }) => index.set(i)} accessibilityLabel={L("Images", "图片")} style={{ flex: 1 }}>
+    <Carousel testID="image-viewer" index={index()} looping={many} onChange={({ index: i }) => index.set(i)} accessibilityLabel={L("Images", "图片")} style={{ flex: 1 }}>
       <CarouselContent style={{ flex: 1 }}>
         <Each of={props.urls}>
           {(p, i) => (
