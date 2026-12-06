@@ -6263,6 +6263,14 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const floating = () => desktopChrome && wide();
   /** A desktop window's header: the page bar shares one row with the window controls and the sidebar's header. */
   const macHead = () => desktopChrome && wide();
+  // Windows draws its caption buttons a full title bar tall in the window's corner: on the floating card they move into
+  // its header (a pane inset and its 1 pt rim in from the top and right), so their hover fill stays inside the card.
+  if (platform.os === "windows" && hasWindow) {
+    effect(() => {
+      const inset = floating() ? sidebarInset + 1 : 0;
+      currentWindow().set({ titleBar: { style: "hidden", height: size.bar, ...(inset ? { controlsOffset: { x: inset, y: inset } } : {}) } });
+    });
+  }
   const readerSide = () => wide() && chatRoom() >= 860;
   // It opens at a reading width (about 70 characters of report text), leaving a strip of the chat to click back to.
   const readerWidth = () => Math.min(chatRoom(), resizedReaderWidth() ?? Math.max(360, Math.min(READER_WIDTH, chatRoom() - 200)));
