@@ -7606,7 +7606,13 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             header={systemHeader ? undefined : <Bar route={route} />}
             headerBackTitle={backTitle(route)}
             headerLeft={systemHeader && route === CHANNEL && !wide() ? <IconButton icon="menu" label={L("Menu", "菜单")} onPress={() => drawer.set(true)} /> : undefined}
-            ios={{ headerLeftSymbol: "sidebar.left", headerRightSymbol: "gearshape" }}
+            // iOS draws the bar's trailing buttons itself: the channel's gear, a task's Done and Cancel (a lone symbol would press only
+            // the first view of headerRight, so a task page must not inherit the channel's gear)
+            ios={route === CHANNEL ? { headerLeftSymbol: "sidebar.left", headerRightSymbol: "gearshape" }
+              : actsOf(route) && !actsOf(route)!.busy ? { headerRightItems: [
+                { key: "finish-task", symbol: "checkmark", label: L("Done", "完成"), onPress: () => actsOf(route)?.finish() },
+                { key: "cancel-task", symbol: "xmark", label: L("Cancel task", "取消任务"), onPress: () => actsOf(route)?.cancel() },
+              ] } : undefined}
             headerTitle={
               // phones: a folded page's compact title replaces the system title until its head is back in sight
               systemHeader && folded(route) ? <FoldedTitle folded={folded(route)!} stacked /> : undefined
