@@ -1062,6 +1062,26 @@ test("readAll keeps the named files and cuts the others first", async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("task and judge prompts carry the owner's taste and work style, not only principles (T-13718)", async () => {
+  const { readAll, MEMORY_KEEP, MEMORY_TAIL } = await import("../src/core");
+  const dir = mkdtempSync(join(tmpdir(), "noop-readall-taste-"));
+  try {
+    // sizes of the hub's files on 2026-12-06: with a 12000 tail taste.md was never shown
+    writeFileSync(join(dir, "principles.md"), "P".repeat(6800));
+    writeFileSync(join(dir, "owner.md"), "O".repeat(1600));
+    writeFileSync(join(dir, "focus.md"), "F".repeat(3200));
+    writeFileSync(join(dir, "taste.md"), "T".repeat(13500));
+    writeFileSync(join(dir, "work-style.md"), "W".repeat(4500));
+    writeFileSync(join(dir, "projects.md"), "R".repeat(12000));
+    const out = readAll(dir, MEMORY_TAIL, MEMORY_KEEP);
+    for (const [c, n] of [["P", 6800], ["O", 1600], ["F", 3200], ["T", 13500], ["W", 4500]] as const) expect(out).toContain(c.repeat(n));
+    expect(out).toContain("partly shown: projects.md"); // the other files are cut first
+    const tight = readAll(dir, 12000, MEMORY_KEEP);
+    expect(tight).toContain("P".repeat(6800)); // under pressure taste.md is cut before the principles
+    expect(tight).toContain("not shown: projects.md, taste.md; partly shown: work-style.md");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("readAll cuts a kept file at its end, so its opening rules stay, and skips archives", async () => {
   const { readAll } = await import("../src/core");
   const dir = mkdtempSync(join(tmpdir(), "noop-readall-head-"));

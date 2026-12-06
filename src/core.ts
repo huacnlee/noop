@@ -668,8 +668,16 @@ export function readTail(p: string, tail = 12000): string {
 }
 
 /** The memory files every prompt is built around: the owner's profile, current focus and the principles the judge decides
- *  by (sessions.ts tells the learner to record per-category rules there "so the judge can decide them next time"). */
-export const MEMORY_KEEP = ["principles.md", "owner.md", "focus.md"];
+ *  by (sessions.ts tells the learner to record per-category rules there "so the judge can decide them next time"), plus
+ *  the owner's taste and work-style corrections, read first by rules.ts as well. Listed in the order the cut reaches
+ *  them: taste.md goes before principles.md. Before T-13718 taste.md (13.5k characters) never reached a task or judge
+ *  prompt: the 12000-character tail held only principles/owner/focus, and a time-API naming correction recorded there
+ *  on 2026-12-05 (D-1175) was made again by the owner the next day (D-1197). */
+export const MEMORY_KEEP = ["taste.md", "work-style.md", "principles.md", "owner.md", "focus.md"];
+/** Characters of memory/ inlined into each task and judge prompt: room for every MEMORY_KEEP file (30.1k with headers
+ *  on 2026-12-06) plus ~10k of growth before taste.md, cut first among them, loses its end; the other memory files are
+ *  cut first and named so the agent can open them. */
+export const MEMORY_TAIL = 40000;
 
 /** Append-only logs (merged by line union across hosts) and archives of superseded entries: never inlined into a prompt
  *  or rules.md, only named, so they do not crowd out the files in force. */
