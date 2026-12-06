@@ -2722,23 +2722,23 @@ describe("commands", () => {
     await app.press("id:secret-delete");
     await app.waitUntil(() => sent.length === 2);
     expect(sent[1]).toEqual({ name: "GITHUB_TOKEN", value: null });
-    // Claude credentials live in their own tab, not under MCP
-    expect(app.count("id:claude-key-set-ANTHROPIC_API_KEY")).toBe(0);
+    // AI accounts live in their own tab, not under MCP
     await app.press("id:settings-tab-claude");
     expect(app.count("id:secret-row-GITHUB_TOKEN")).toBe(0);
-    // an unset Claude credential: its Set button opens the editor under the variable's name, with nothing to delete yet
-    await app.press("id:claude-key-set-ANTHROPIC_API_KEY");
-    await app.waitFor("id:secret-editor");
-    await app.waitFor("text:Set API Key");
-    expect(app.count("id:secret-delete")).toBe(0);
-    await app.type("id:secret-value", "sk-ant-live");
-    await app.press("id:secret-save");
-    await app.waitUntil(() => sent.length === 3);
-    expect(sent[2]).toEqual({ name: "ANTHROPIC_API_KEY", value: "sk-ant-live" });
-    await app.waitUntil(() => app.count("id:claude-key-set-ANTHROPIC_API_KEY") === 0);
-    // once set, pressing anywhere on its row replaces it
-    await app.press("id:claude-key-ANTHROPIC_API_KEY");
-    await app.waitFor("text:Replace API Key");
+    // no fixed Claude login / API Key / Base URL rows: an account is added like any other, Codex sits beside it
+    expect(app.count("id:account-api")).toBe(0);
+    await app.waitFor("id:account-codex.default");
+    await app.press("id:account-new");
+    await app.waitFor("id:account-editor");
+    await app.type("id:account-name", "gateway");
+    await app.press("text:Claude API Key");
+    await app.type("id:account-key", "sk-ant-live");
+    await app.type("id:account-base", "https://gw.example.com");
+    await app.press("id:account-save");
+    await app.waitUntil(() => sent.length === 4);
+    expect(sent.slice(2)).toEqual([{ name: "CLAUDE_ACCOUNT_GATEWAY_API_KEY", value: "sk-ant-live" }, { name: "CLAUDE_ACCOUNT_GATEWAY_BASE_URL", value: "https://gw.example.com" }]);
+    await app.waitFor("id:account-gateway");
+    expect(app.count("id:secret-row-CLAUDE_ACCOUNT_GATEWAY_API_KEY")).toBe(0);
   });
 
   test("settings renames a Claude account and sets its priority", async () => {
@@ -2751,14 +2751,20 @@ describe("commands", () => {
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.press("id:settings-tab-claude");
-    await app.press("id:claude-account-HUACNLEE_APPLY");
-    await app.waitFor("id:claude-account-label");
-    expect(app.count("id:claude-account-token")).toBe(0); // the token is never shown or edited here
-    await app.type("id:claude-account-label", "Longbridge");
-    await app.type("id:claude-account-priority", "5");
-    await app.press("id:claude-account-save");
+    await app.press("id:account-huacnlee_apply");
+    await app.waitFor("id:account-label");
+    expect(app.value("id:account-token")).toBe(""); // the stored token is never shown; empty keeps it
+    await app.type("id:account-label", "Longbridge");
+    await app.type("id:account-priority", "5");
+    await app.press("id:account-save");
     await app.waitUntil(() => puts.some((p) => p.claude_accounts));
     expect(puts.find((p) => p.claude_accounts).claude_accounts).toEqual({ huacnlee_apply: { label: "Longbridge", priority: 5 } });
+    // Codex is configured the same way
+    await app.press("id:account-codex.default");
+    await app.type("id:account-priority", "-1");
+    await app.press("id:account-save");
+    await app.waitUntil(() => puts.some((p) => p.claude_accounts?.["codex.default"]));
+    expect(puts.find((p) => p.claude_accounts?.["codex.default"]).claude_accounts).toEqual({ "codex.default": { label: "", priority: -1 } });
   });
 
   test("settings connects Slack: turn it on, paste the two tokens, and set what Noop may answer", async () => {

@@ -3916,7 +3916,7 @@ const SETTINGS_TABS = () => [
   ["parallel", L("Parallelism", "并行"), "layers"],
   ["commands", L("Commands", "常用指令"), "terminal"],
   ["mcp", "MCP", "components"],
-  ["claude", "Claude", "lock"],
+  ["claude", L("AI accounts", "AI 账号"), "lock"],
   ["slack", "Slack", "reply"],
   ["storage", L("Storage", "存储"), "photos"],
   ["version", L("Version", "版本"), "github"],
@@ -4185,8 +4185,8 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
         </Group>
         </If>
         <If when={on("claude")}>
-        <Group title="Claude" hint={CLAUDE_HINT()}>
-          <ClaudeKeyRows settings={props.settings} editor />
+        <Group title={L("AI accounts", "AI 账号")} hint={ACCOUNTS_HINT()}>
+          <AccountRows settings={props.settings} />
         </Group>
         </If>
         <If when={on("slack")}>
@@ -4454,118 +4454,155 @@ const CLAUDE_KEYS = [
   { name: "ANTHROPIC_API_KEY", label: () => "API Key", hint: () => L("Used when the subscription runs out", "订阅额度用尽时使用") },
   { name: "ANTHROPIC_BASE_URL", label: () => "Base URL", hint: () => L("Optional, for a gateway or proxy", "可选，用于网关或代理") },
 ];
-const CLAUDE_HINT = () => L(
-  "Log in once for every machine: run `claude setup-token` on any computer and paste the token here. Machines use subscriptions first and API keys last, by each account's priority (tap an account to rename it or set it), moving down when quota runs out and back up as soon as it resets. Anything left empty falls back to each machine's own login and ~/.claude/settings.json.",
-  "登录一次，所有机器共用：在任意一台电脑上运行 `claude setup-token`，把得到的令牌粘贴到这里。各机器先用订阅、最后用 API Key，并按账号的优先级排序（点账号可改名、设优先级）；额度用完换下一个，恢复后立即切回。未填写的项沿用各机器自己的登录和 ~/.claude/settings.json。",
+const ACCOUNTS_HINT = () => L(
+  "Every AI account the machines can use, Claude and Codex alike. Higher priority is used first; when one runs out of quota the next takes over, and it is used again as soon as it resets. Claude accounts are entered once here and shared by every machine (get a subscription token with `claude setup-token`); Codex uses each machine's own `codex login`. A task that does not ask for a CLI uses Claude accounts before Codex.",
+  "这里管理各机器能用的所有 AI 账号，Claude 与 Codex 同级。优先级数字大的先用，额度用完换下一个，恢复后立即切回。Claude 账号在这里填一次，所有机器共用（订阅令牌用 `claude setup-token` 获取）；Codex 使用各机器自己的 `codex login`。任务未指定 CLI 时，先用 Claude 账号，再用 Codex。",
 );
+
+/** One row of the Accounts list. `pref` is its key in settings.json (claude_accounts): "default" / "api" for the
+ *  shared CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_API_KEY, a named account's lowercase name, "codex.default" for Codex. */
+type AccountRow = { pref: string; cli: "claude" | "codex"; kind: "oauth" | "api" | "login"; fallback: string; keys: string[]; prefix?: string; host?: boolean };
 
 /** Named Claude accounts, each stored as shared keys CLAUDE_ACCOUNT_<NAME>_TOKEN, or _API_KEY with an optional
  *  _BASE_URL (src/accounts.ts namedAccounts). Every machine can use them; the machine page picks one or Auto. */
 const ACCOUNT_KEY = /^CLAUDE_ACCOUNT_([A-Z0-9]+(?:_[A-Z0-9]+)*?)_(TOKEN|API_KEY|BASE_URL)$/;
-function ClaudeAccounts(props: { settings: Settings }) {
+/** Settings → Accounts: every AI account in one list, each with its own name, priority and credentials. */
+function AccountRows(props: { settings: Settings }) {
   const st = props.settings;
-  const list = () => {
-    const m = new Map<string, { name: string; kind: "oauth" | "api"; keys: string[] }>();
-    for (const k of st.secrets() ?? []) {
+  void st.loadSecrets();
+  const prefs = () => ((st.view()?.current as { claude_accounts?: Record<string, { label?: string; priority?: number }> } | undefined)?.claude_accounts ?? {});
+  const pref = (k: string) => prefs()[k] ?? {};
+  const prioOf = (r: AccountRow) => Number(pref(r.pref).priority) || 0;
+  const list = (): AccountRow[] => {
+    const secrets = st.secrets() ?? [];
+    const has = (n: string) => secrets.some((k) => k.name === n);
+    const rows: AccountRow[] = [];
+    if (has("CLAUDE_CODE_OAUTH_TOKEN")) rows.push({ pref: "default", cli: "claude", kind: "oauth", fallback: "claude", keys: ["CLAUDE_CODE_OAUTH_TOKEN"] });
+    if (has("ANTHROPIC_API_KEY")) rows.push({ pref: "api", cli: "claude", kind: "api", fallback: "claude-api", keys: ["ANTHROPIC_API_KEY", ...(has("ANTHROPIC_BASE_URL") ? ["ANTHROPIC_BASE_URL"] : [])], host: has("ANTHROPIC_BASE_URL") });
+    const named = new Map<string, AccountRow>();
+    for (const k of secrets) {
       const x = k.name.match(ACCOUNT_KEY);
       if (!x) continue;
-      const a = m.get(x[1]) ?? { name: x[1], kind: "api" as const, keys: [] };
-      if (x[2] === "TOKEN") a.kind = "oauth";
-      a.keys.push(k.name);
-      m.set(x[1], a);
+      const r = named.get(x[1]) ?? { pref: x[1].toLowerCase(), cli: "claude" as const, kind: "api" as const, fallback: x[1].toLowerCase(), keys: [], prefix: `CLAUDE_ACCOUNT_${x[1]}_` };
+      if (x[2] === "TOKEN") r.kind = "oauth";
+      if (x[2] === "BASE_URL") r.host = true;
+      r.keys.push(k.name);
+      named.set(x[1], r);
     }
-    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+    rows.push(...[...named.values()].sort((a, b) => a.pref.localeCompare(b.pref)));
+    rows.push({ pref: "codex.default", cli: "codex", kind: "login", fallback: "codex", keys: [] });
+    // the order machines use them in (src/accounts.ts byPriority): priority, then subscriptions before API keys
+    const rank = (r: AccountRow) => (r.cli === "codex" ? 2 : r.kind === "api" ? 1 : 0);
+    return rows.map((r, i) => ({ r, i })).sort((x, y) => prioOf(y.r) - prioOf(x.r) || rank(x.r) - rank(y.r) || x.i - y.i).map((x) => x.r);
   };
+  const shown = (r: AccountRow) => pref(r.pref).label || r.fallback;
+  const kindText = (r: AccountRow) => r.cli === "codex" ? L("Codex · each machine's own login", "Codex · 各机器自己的登录")
+    : r.kind === "oauth" ? L("Claude · subscription token", "Claude · 订阅令牌") : r.host ? "Claude · API Key + Host" : "Claude · API Key";
+
   const open = signal(false);
-  /** The account being edited (its key name), "" while adding a new one. */
+  /** The row being edited (its pref key), "" while adding a new account. */
   const editing = signal("");
   const name = signal(""), kind = signal<"oauth" | "api">("oauth"), token = signal(""), key = signal(""), base = signal(""), note = signal("");
   const label = signal(""), prio = signal("");
-  const prefs = () => ((st.view()?.current as { claude_accounts?: Record<string, { label?: string; priority?: number }> } | undefined)?.claude_accounts ?? {});
-  const pref = (n: string) => prefs()[n.toLowerCase()] ?? {};
-  const shown = (n: string) => pref(n).label || n.toLowerCase();
+  const cur = () => list().find((r) => r.pref === editing());
   const prioOk = () => !prio().trim() || /^-?\d{1,2}$/.test(prio().trim());
-  const savePref = async (n: string) => {
-    const p = prio().trim();
-    await st.save({ claude_accounts: { [n.toLowerCase()]: { label: label().trim(), priority: p ? Number(p) : null } } });
-  };
   const clean = () => name().trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   const ok = () => prioOk() && (editing() ? true : !!clean() && (kind() === "oauth" ? !!token().trim() : !!key().trim()));
   const reset = () => { editing.set(""); name.set(""); kind.set("oauth"); token.set(""); key.set(""); base.set(""); note.set(""); label.set(""); prio.set(""); };
-  const edit = (a: { name: string }) => {
+  const edit = (r: AccountRow) => {
     reset();
-    editing.set(a.name);
-    label.set(pref(a.name).label ?? "");
-    prio.set(pref(a.name).priority ? String(pref(a.name).priority) : "");
+    editing.set(r.pref);
+    label.set(pref(r.pref).label ?? "");
+    prio.set(pref(r.pref).priority ? String(pref(r.pref).priority) : "");
     open.set(true);
   };
+  const savePref = (k: string) => {
+    const p = prio().trim();
+    return st.save({ claude_accounts: { [k]: { label: label().trim(), priority: p ? Number(p) : null } } });
+  };
+  /** Secret names of a Claude row's credentials. */
+  const names = (r: AccountRow) => r.prefix ? { token: r.prefix + "TOKEN", key: r.prefix + "API_KEY", base: r.prefix + "BASE_URL" }
+    : { token: "CLAUDE_CODE_OAUTH_TOKEN", key: "ANTHROPIC_API_KEY", base: "ANTHROPIC_BASE_URL" };
   const submit = async () => {
-    if (editing()) { const n = editing(); open.set(false); await savePref(n); return; }
+    const r = cur();
+    if (r) {
+      // a credential field left empty keeps the stored one
+      const n = names(r);
+      let done = true;
+      if (r.kind === "oauth" && token().trim()) done = await st.putSecret(n.token, token().trim());
+      if (r.kind === "api" && key().trim()) done = await st.putSecret(n.key, key().trim());
+      if (r.kind === "api" && done && base().trim()) done = await st.putSecret(n.base, base().trim());
+      if (done) { open.set(false); await savePref(r.pref); }
+      return;
+    }
     const n = clean();
     if (!/^[A-Z]/.test(n)) return note.set(L("Start the name with a letter", "名称需以字母开头"));
-    if (list().some((a) => a.name === n)) return note.set(L(`“${n}” already exists`, `已经有「${n}」了`));
+    if (list().some((a) => a.prefix === `CLAUDE_ACCOUNT_${n}_`)) return note.set(L(`“${n.toLowerCase()}” already exists`, `已经有「${n.toLowerCase()}」了`));
     const p = `CLAUDE_ACCOUNT_${n}_`;
     const done = kind() === "oauth" ? await st.putSecret(p + "TOKEN", token().trim())
       : (await st.putSecret(p + "API_KEY", key().trim())) && (!base().trim() || (await st.putSecret(p + "BASE_URL", base().trim())));
-    if (done) { if (label().trim() || prio().trim()) await savePref(n); open.set(false); reset(); }
+    if (done) { if (label().trim() || prio().trim()) await savePref(n.toLowerCase()); open.set(false); reset(); }
   };
-  const remove = async (a: { name: string; keys: string[] }) => {
-    const r = await AlertDialog.show({
-      title: L(`Delete account ${a.name}?`, `删除账号 ${a.name}？`),
+  const remove = async (r: AccountRow) => {
+    const res = await AlertDialog.show({
+      title: L(`Delete account ${shown(r)}?`, `删除账号 ${shown(r)}？`),
       description: L("Machines stop using it at their next key refresh (within a minute).", "各机器在下次刷新密钥时（一分钟内）停止使用它。"),
       actions: [{ id: "cancel", label: L("Cancel", "取消"), role: "cancel" }, { id: "delete", label: L("Delete", "删除"), role: "destructive" }],
     });
-    if (r.action === "delete") { open.set(false); for (const k of a.keys) await st.putSecret(k, null); }
+    if (res.action === "delete") { open.set(false); for (const k of r.keys) await st.putSecret(k, null); }
   };
   return (
     <>
-      <Each of={list()} key={(a) => a.name}>
-        {(a) => (
-          <SettingsItem testID={`claude-account-${a().name}`} onPress={() => edit(a())} style={{ flexDirection: "row", alignItems: "center" }}>
+      <Each of={list()} key={(r) => r.pref}>
+        {(r) => (
+          <SettingsItem testID={`account-${r().pref}`} onPress={() => edit(r())} style={{ flexDirection: "row", alignItems: "center" }}>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{shown(a().name)}</Text>
-              <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{[a().kind === "oauth" ? L("Subscription token", "订阅令牌") : a().keys.some((k) => k.endsWith("_BASE_URL")) ? L("API key + host", "API Key + Host") : "API Key", pref(a().name).priority ? L(`priority ${pref(a().name).priority}`, `优先级 ${pref(a().name).priority}`) : ""].filter(Boolean).join(" · ")}</Text>
+              <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{shown(r())}</Text>
+              <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{[kindText(r()), L(`priority ${prioOf(r())}`, `优先级 ${prioOf(r())}`)].join(" · ")}</Text>
             </View>
-            <SetSecretMark />
+            <Icon name="chevron" size={14} tint={colors.faint} />
           </SettingsItem>
         )}
       </Each>
-      <SetRow label={L("Add account", "添加账号")} tone="accent" leading={<Icon name="plus" size={16} tint={colors.info} />} onPress={() => { reset(); open.set(true); }} testID="claude-account-new" />
+      <SetRow label={L("Add account", "添加账号")} tone="accent" leading={<Icon name="plus" size={16} tint={colors.info} />} onPress={() => { reset(); open.set(true); }} testID="account-new" />
       <FormDialog
-        testID="claude-account-editor"
+        testID="account-editor"
         open={open()}
         onClose={() => open.set(false)}
-        title={editing() ? L("Edit Claude account", "编辑 Claude 账号") : L("Add Claude account", "添加 Claude 账号")}
-        subtitle={editing() ? editing().toLowerCase() : L("Every machine can use it; pick it on a machine's page. Keys are never shown again.", "所有机器都能使用，在机器详情页选择。保存后密钥不再显示。")}
+        title={editing() ? L("Edit account", "编辑账号") : L("Add account", "添加账号")}
+        subtitle={cur() ? kindText(cur()!) : L("Every machine can use it; pick it on a machine's page. Keys are never shown again.", "所有机器都能使用，在机器详情页选择。保存后密钥不再显示。")}
         footer={
           <>
-            <If when={editing()}>
-              <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => { const a = list().find((x) => x.name === editing()); if (a) void remove(a); }} testID="claude-account-delete" />
+            <If when={cur()?.keys.length}>
+              <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => { const r = cur(); if (r) void remove(r); }} testID="account-delete" />
             </If>
             <View style={{ flex: 1 }} />
-            <Button label={L("Cancel", "取消")} variant="ghost" onPress={() => open.set(false)} testID="claude-account-cancel" />
-            <Button label={editing() ? L("Save", "保存") : L("Add", "添加")} variant="primary" disabled={!ok()} onPress={() => void submit()} testID="claude-account-save" />
+            <Button label={L("Cancel", "取消")} variant="ghost" onPress={() => open.set(false)} testID="account-cancel" />
+            <Button label={editing() ? L("Save", "保存") : L("Add", "添加")} variant="primary" disabled={!ok()} onPress={() => void submit()} testID="account-save" />
           </>
         }
       >
         <If when={editing()} else={
         <>
-        <Field label={L("Name", "名称")} value={name()} onChange={(v) => { name.set(v); note.set(""); }} placeholder="work" testID="claude-account-name" autoFocus />
+        <Field label={L("Name", "名称")} value={name()} onChange={(v) => { name.set(v); note.set(""); }} placeholder="work" testID="account-name" autoFocus />
         <Segmented value={kind()} onChange={(v) => kind.set(v)} fill
-          options={[{ value: "oauth", label: L("Subscription token", "订阅令牌") }, { value: "api", label: "API Key + Host" }] as const} />
-        <If when={kind() === "oauth"} else={
-          <>
-            <Field label="API Key" value={key()} onChange={key.set} masked testID="claude-account-key" />
-            <Field label="Host" value={base()} onChange={base.set} placeholder="https://api.anthropic.com" testID="claude-account-base" hint={L("Optional, for a gateway or proxy", "可选，用于网关或代理")} />
-          </>
-        }>
-          <Field label={L("Token", "令牌")} value={token()} onChange={token.set} masked testID="claude-account-token" hint={L("Run `claude setup-token` and paste what it prints", "运行 `claude setup-token`，粘贴输出的令牌")} />
-        </If>
+          options={[{ value: "oauth", label: L("Claude subscription", "Claude 订阅") }, { value: "api", label: "Claude API Key" }] as const} />
         </>
         }>
-          <Field label={L("Display name", "显示名称")} value={label()} onChange={label.set} placeholder={editing().toLowerCase()} testID="claude-account-label" autoFocus maxLength={40} />
+          <Field label={L("Display name", "显示名称")} value={label()} onChange={label.set} placeholder={cur()?.fallback ?? ""} testID="account-label" autoFocus maxLength={40} />
         </If>
-        <Field label={L("Priority", "优先级")} value={prio()} onChange={(v) => { prio.set(v); note.set(""); }} placeholder="0" keyboardType="number-pad" maxLength={3} testID="claude-account-priority"
+        <If when={(editing() ? cur()?.kind : kind()) === "oauth"}>
+          <Field label={L("Token", "令牌")} value={token()} onChange={token.set} masked testID="account-token"
+            hint={editing() ? L("Leave empty to keep the current token", "留空则保留现有令牌") : L("Run `claude setup-token` and paste what it prints", "运行 `claude setup-token`，粘贴输出的令牌")} />
+        </If>
+        <If when={(editing() ? cur()?.kind : kind()) === "api"}>
+          <Field label="API Key" value={key()} onChange={key.set} masked testID="account-key" hint={editing() ? L("Leave empty to keep the current key", "留空则保留现有 Key") : undefined} />
+          <Field label="Host" value={base()} onChange={base.set} placeholder="https://api.anthropic.com" testID="account-base" hint={L("Optional, for a gateway or proxy", "可选，用于网关或代理")} />
+        </If>
+        <If when={cur()?.cli === "codex"}>
+          <Text style={{ fontSize: 13, color: colors.faint }}>{L("Codex signs in on each machine with `codex login`; nothing to paste here.", "Codex 在各机器上用 `codex login` 登录，这里不需要填写令牌。")}</Text>
+        </If>
+        <Field label={L("Priority", "优先级")} value={prio()} onChange={(v) => { prio.set(v); note.set(""); }} placeholder="0" keyboardType="number-pad" maxLength={3} testID="account-priority"
           hint={prioOk() ? L("Higher is used first while it has quota (-99 to 99). Equal: subscriptions before API keys.", "数字大的先用，额度用完才换下一个，恢复后立即切回（-99 到 99）。相同时订阅先于 API Key。") : L("Enter a whole number from -99 to 99", "请输入 -99 到 99 的整数")} />
         <If when={note()}><Text style={{ fontSize: 13, color: colors.danger }}>{note()}</Text></If>
       </FormDialog>
@@ -4580,40 +4617,6 @@ function SetSecretMark() {
       <Text style={{ fontFamily: MONO, fontSize: 13, color: colors.faint }}>••••••</Text>
       <Icon name="chevron" size={14} tint={colors.faint} />
     </View>
-  );
-}
-
-/** The Claude credentials: fixed rows that open the shared-key editor on their own name. */
-/** `editor`: render the key editor here too, for a page that has no Keys list (the wide Claude tab). */
-function ClaudeKeyRows(props: { settings: Settings; editor?: boolean }) {
-  const st = props.settings;
-  const d = st.secretDraft;
-  void st.loadSecrets();
-  const set = (name: string) => (st.secrets() ?? []).find((k) => k.name === name);
-  const open = (name: string) => { d.name.set(name); d.value.set(""); d.note.set(""); d.editing.set(name); };
-  return (
-    <>
-    <Each of={CLAUDE_KEYS} key={(k) => k.name}>
-      {(k, i) => (
-        <SettingsItem first={i() === 0} testID={`claude-key-${k().name}`} onPress={() => open(k().name)} style={{ flexDirection: "row", alignItems: "center" }}>
-          <View accessibilityLabel={k().label()} style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{k().label()}</Text>
-            <Text style={{ fontSize: 12.5, color: colors.faint, numberOfLines: 1 }}>{set(k().name) ? L(`Set ${new Date(set(k().name)!.updated).toLocaleDateString()}`, `设置于 ${new Date(set(k().name)!.updated).toLocaleDateString()}`) : k().hint()}</Text>
-          </View>
-          <If
-            when={set(k().name)}
-            else={<Button label={L("Set", "设置")} size="sm" variant="secondary" onPress={() => open(k().name)} testID={`claude-key-set-${k().name}`} />}
-          >
-            <SetSecretMark />
-          </If>
-        </SettingsItem>
-      )}
-    </Each>
-    <ClaudeAccounts settings={st} />
-    <If when={props.editor}>
-      <SecretEditor settings={st} />
-    </If>
-    </>
   );
 }
 
@@ -4927,7 +4930,7 @@ function SecretRows(props: { settings: Settings }) {
   const d = st.secretDraft;
   void st.loadSecrets();
   const open = (name?: string) => { d.name.set(name ?? ""); d.value.set(""); d.note.set(""); d.editing.set(name ?? ""); };
-  const list = () => (st.secrets() ?? []).filter((k) => !CLAUDE_KEYS.some((c) => c.name === k.name));
+  const list = () => (st.secrets() ?? []).filter((k) => !CLAUDE_KEYS.some((c) => c.name === k.name) && !ACCOUNT_KEY.test(k.name));
   return (
     <>
       <Each of={list()} key={(k) => k.name}>
@@ -5702,8 +5705,8 @@ function PhoneSettingsSection(props: { section: PhoneSection; hub: Hub; push: Pu
         </Section>
       </If>
       <If when={is("claude")}>
-        <Section hint={CLAUDE_HINT()}>
-          <ClaudeKeyRows settings={props.settings} />
+        <Section hint={ACCOUNTS_HINT()}>
+          <AccountRows settings={props.settings} />
         </Section>
       </If>
       <If when={is("slack")}>
