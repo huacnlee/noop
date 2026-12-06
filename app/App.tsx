@@ -4491,9 +4491,10 @@ function AccountRows(props: { settings: Settings }) {
     }
     rows.push(...[...named.values()].sort((a, b) => a.pref.localeCompare(b.pref)));
     rows.push({ pref: "codex.default", cli: "codex", kind: "login", fallback: "codex", keys: [] });
-    // the order machines use them in (src/accounts.ts byPriority): priority, then subscriptions before API keys
-    const rank = (r: AccountRow) => (r.cli === "codex" ? 2 : r.kind === "api" ? 1 : 0);
-    return rows.map((r, i) => ({ r, i })).sort((x, y) => prioOf(y.r) - prioOf(x.r) || rank(x.r) - rank(y.r) || x.i - y.i).map((x) => x.r);
+    // the order machines use them in: Claude before Codex (the CLI preference), then within each CLI
+    // src/accounts.ts byPriority: priority, then subscriptions before API keys
+    const codex = (r: AccountRow) => (r.cli === "codex" ? 1 : 0), api = (r: AccountRow) => (r.kind === "api" ? 1 : 0);
+    return rows.map((r, i) => ({ r, i })).sort((x, y) => codex(x.r) - codex(y.r) || prioOf(y.r) - prioOf(x.r) || api(x.r) - api(y.r) || x.i - y.i).map((x) => x.r);
   };
   const shown = (r: AccountRow) => pref(r.pref).label || r.fallback;
   const kindText = (r: AccountRow) => r.cli === "codex" ? L("Codex · each machine's own login", "Codex · 各机器自己的登录")
