@@ -540,10 +540,14 @@ const paneGlass = (): ViewStyle => {
   // Without glass the card needs a firmer rim to read as raised over the window's base; its shadow stays a faint
   // contact line, as a wide dark drop shadow reads as a heavy smudge around the card.
   const rim = alpha(colors.text, glass ? (isDark() ? 0.07 : 0.04) : (isDark() ? 0.12 : 0.08));
+  // Windows draws its caption buttons flush in the window's corner, a full title bar tall: the card meets the
+  // window's top and right edges there so their hover fills line up with its header instead of spilling past its rim.
+  const flush = flushCaption;
   return {
-    marginTop: sidebarInset, marginRight: sidebarInset, marginBottom: sidebarInset,
-    borderRadius: 12, borderTopLeftRadius: 12, borderBottomLeftRadius: 12, borderTopRightRadius: 12, borderBottomRightRadius: 12,
+    marginTop: flush ? 0 : sidebarInset, marginRight: flush ? 0 : sidebarInset, marginBottom: sidebarInset,
+    borderRadius: 12, borderTopLeftRadius: 12, borderBottomLeftRadius: 12, borderTopRightRadius: flush ? 0 : 12, borderBottomRightRadius: flush ? 0 : 12,
     borderWidth: 1, borderLeftWidth: 1, borderColor: rim, borderLeftColor: rim,
+    ...(flush ? { borderTopWidth: 0, borderRightWidth: 0 } : {}),
     // Windows and Linux draw no glass: the card is the app's background on the window's sidebar color
     ...(glass ? { backgroundColor: "transparent", glassEffect: "regular" } : { backgroundColor: colors.background }),
     boxShadow: glass ? undefined : isDark()
@@ -2848,6 +2852,8 @@ async function confirmEndTask(id: string, done: boolean, running: boolean): Prom
 
 /** How far the wide layout's floating sidebar sits from the window's edges. */
 const sidebarInset = 8;
+/** Windows: the caption buttons sit flush in the window's corner, so the floating card meets its top and right edges. */
+const flushCaption = platform.os === "windows";
 /**
  * A desktop window (macOS, Windows, Linux): the sidebar and a floating chat card on the window's base, with the compact
  * header row, the same layout on all three. macOS draws the base as its sidebar material and the card as Liquid Glass;
@@ -7491,7 +7497,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       style={{
         // macOS: one row with the traffic lights and the sidebar header, centred a pane inset plus half a 36 pt row from
         // the window's top (the card starts a pane inset and its 1 pt rim below it), whether the sidebar is shown or not.
-        height: floating() ? size.bar - 2 * sidebarInset - 1 : size.bar,
+        height: floating() && !flushCaption ? size.bar - 2 * sidebarInset - 1 : size.bar,
         flexDirection: "row",
         alignItems: "center",
         gap: macHead() ? 4 : 6,
