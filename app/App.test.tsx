@@ -2327,7 +2327,7 @@ describe("phones", () => {
       await app.waitFor("id:composer");
       await app.press("id:settings-top");
       await app.waitFor("id:phone-settings");
-      for (const t of ["Notifications", "Members", "Routines", "Parallelism", "Commands", "MCP", "Claude", "Storage", "Version", "Rules & memory"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
+      for (const t of ["Notifications", "Members", "Routines", "Parallelism", "Commands", "MCP", "AI accounts", "Storage", "Version", "Rules & memory"]) expect(app.shows(`id:phone-settings >> text:${t}`)).toBe(true);
       // The connection opens the index as a card: the server and its status.
       expect(app.shows("id:phone-settings >> id:settings-section-account >> text:****")).toBe(true);
       // The index lists sections only; their rows live on the pages they push.
