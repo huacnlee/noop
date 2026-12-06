@@ -1044,7 +1044,7 @@ describe("channel", () => {
 
   test("a task's title is renamed in place on its page", async () => {
     const renames: unknown[] = [];
-    const task = { id: "T-0098", title: "复现 MyGo 对比中的 grid CPU 落后", agent: "lead", state: "nohost", needs: "os:windows", created: ts(40), updated: ts(40) };
+    const task = { id: "T-0098", title: "整理设置页的布局草稿", agent: "lead", state: "nohost", needs: "os:windows", created: ts(40), updated: ts(40) };
     const app = await open("./App.tsx", {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
       network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, recent: [task, ...status.recent] } },
@@ -1055,12 +1055,12 @@ describe("channel", () => {
     await app.waitFor("id:task-title");
     await app.press("id:rename-task");
     await app.waitFor("id:task-title-input");
-    expect(app.value("id:task-title-input")).toBe("复现 MyGo 对比中的 grid CPU 落后");
+    expect(app.value("id:task-title-input")).toBe("整理设置页的布局草稿");
     await app.clear("id:task-title-input");
-    await app.type("id:task-title-input", "复现 grid CPU 落后");
+    await app.type("id:task-title-input", "整理设置页布局");
     await app.press("id:task-title-save");
     await app.waitUntil(() => renames.length === 1);
-    expect(renames[0]).toEqual({ id: "T-0098", title: "复现 grid CPU 落后" });
+    expect(renames[0]).toEqual({ id: "T-0098", title: "整理设置页布局" });
     await app.waitUntil(() => !app.shows("id:task-title-input"));
     // Esc leaves the editor, not the page
     await app.press("id:rename-task");
