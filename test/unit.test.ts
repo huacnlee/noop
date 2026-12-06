@@ -884,7 +884,8 @@ test("every way of pushing to main or master is gated; agent branches and noop p
     "git push origin agent/T-1-x:main", "git push origin +main", "git push origin +HEAD:main", "git push origin :main",
     "git push origin refs/heads/main", "git push origin main --tags", "git push --force-with-lease origin HEAD:main",
     "git push upstream main", "git -C /tmp/repo push origin HEAD:main", "git -C /tmp/repo push origin main",
-    "git push origin HEAD:refs/heads/master --no-verify", "git push --force origin agent/x", "git push -f origin agent/x",
+    "git push origin HEAD:refs/heads/master --no-verify", "git push origin +refs/heads/main", "git push --all origin",
+    "git push --mirror origin", "git push --force origin agent/x", "git push -f origin agent/x",
   ]) expect([c, gated(c)]).toEqual([c, true]);
   for (const c of [
     "git push origin agent/T-J0438-push-gate", "git push -u origin agent/fix-main", "git push origin HEAD:agent/main-docs",

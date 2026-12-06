@@ -13,7 +13,7 @@ import { GH_REST_GATES } from "./github";
  *  literally). Each Bash subcommand of `cd x && git push ...` is checked on its own. Branches that only contain the
  *  name (`agent/fix-main`, `main-docs`) still push; `noop push` runs git itself, outside the agent's Bash tool. */
 export function defaultBranchPushGates(branches = ["main", "master"]): string[] {
-  const refs = (b: string) => [` ${b}`, ` +${b}`, `:${b}`, ` refs/heads/${b}`, `:refs/heads/${b}`];
+  const refs = (b: string) => [` ${b}`, ` +${b}`, `:${b}`, ` refs/heads/${b}`, ` +refs/heads/${b}`, `:refs/heads/${b}`];
   return ["git push *", "git -C * push *"].flatMap((push) =>
     branches.flatMap((b) => refs(b).flatMap((r) => [`Bash(${push}${r})`, `Bash(${push}${r} *)`])));
 }
@@ -27,6 +27,8 @@ export const APPROVABLE_GATES = [
   "Bash(git push --force:*)",
   "Bash(git push -f:*)",
   ...defaultBranchPushGates(),
+  "Bash(git push --all:*)", // every local branch, a local main included
+  "Bash(git push --mirror:*)",
   "Bash(cargo publish:*)",
   "Bash(npm publish:*)",
   "Bash(bun publish:*)",
