@@ -2472,6 +2472,13 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   const newTitle = signal("");
   const renameNote = signal("");
   const savingTitle = signal(false);
+  // Esc while editing cancels the edit, never pops the page under it (the page-level Escape closes the top of dialogStack)
+  effect(() => {
+    if (!renaming()) return;
+    const close = () => renaming.set(false);
+    dialogStack.push(close);
+    cleanup(() => { const i = dialogStack.indexOf(close); if (i >= 0) dialogStack.splice(i, 1); });
+  });
   async function rename() {
     const v = untracked(newTitle).trim().replace(/\s+/g, " ");
     if (!v || v === t()?.title) { renaming.set(false); return; }
@@ -2566,7 +2573,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
               </View>
             }>
               <View style={{ gap: 8 }}>
-                <TextField testID="task-title-input" value={newTitle()} onChange={(v) => { newTitle.set(v); renameNote.set(""); }} onSubmit={() => void rename()} placeholder={L("Task title", "任务标题")} />
+                <TextField testID="task-title-input" autoFocus value={newTitle()} onChange={(v) => { newTitle.set(v); renameNote.set(""); }} onSubmit={() => void rename()} placeholder={L("Task title", "任务标题")} />
                 <If when={renameNote()}><Text testID="task-title-note" style={{ fontSize: 13, color: colors.danger }}>{renameNote()}</Text></If>
                 <View style={{ flexDirection: "row", gap: 8 }}>
                   <Button testID="task-title-save" variant="primary" label={L("Save", "保存")} disabled={savingTitle() || !newTitle().trim()} onPress={() => void rename()} />

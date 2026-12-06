@@ -1062,6 +1062,12 @@ describe("channel", () => {
     await app.waitUntil(() => renames.length === 1);
     expect(renames[0]).toEqual({ id: "T-0098", title: "复现 grid CPU 落后" });
     await app.waitUntil(() => !app.shows("id:task-title-input"));
+    // Esc leaves the editor, not the page
+    await app.press("id:rename-task");
+    await app.waitFor("id:task-title-input");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:task-title-input"));
+    expect(app.shows("id:task-title")).toBe(true);
   });
 
   test("a routine run waiting on something slow stays in the list, and can be cancelled", async () => {
