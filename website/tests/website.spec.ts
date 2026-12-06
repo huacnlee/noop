@@ -183,6 +183,17 @@ test('keyboard reaches skip link and download buttons', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'Download on the App Store for iPhone' })).toBeFocused();
 });
 
+for (const [device, userAgent, store] of [['iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148', 'ios'], ['Android', 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36', 'android']]) {
+  test(`${device} hides the desktop download and highlights its store`, async ({ browser }) => {
+    const context = await browser.newContext({ userAgent, viewport: { width: 390, height: 844 }, baseURL: 'http://127.0.0.1:4327/noop/' });
+    const page = await context.newPage();
+    await page.goto('./');
+    await expect(page.locator('#desktop-download')).toBeHidden();
+    await expect(page.locator(`#${store}-download`)).toHaveClass(/primary/);
+    await context.close();
+  });
+}
+
 test('Chinese headings have no trailing full stop', async ({ page }) => {
   await page.goto('./zh-CN/');
   for (const text of await page.locator('h1, h2, h3, .eyebrow').allTextContents()) {
