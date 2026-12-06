@@ -202,3 +202,4 @@ footer .text-link { font-size: inherit; }
 .guest-commands { display: block; margin: 24px 0 12px; border: 1px solid var(--border); border-radius: 8px; }
 .guest-body { min-width: 0; }
 .store-links { display: inline-flex; gap: 24px; flex-wrap: wrap; }
+@media (max-width: 680px) { .hero .actions { gap: 20px; } .store-links { gap: 20px; } .store-prefix { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
