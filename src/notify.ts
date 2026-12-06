@@ -25,6 +25,7 @@ async function post(url: string, body: unknown, headers: Record<string, string> 
     headers: { "Content-Type": "application/json; charset=utf-8", ...headers },
     body: JSON.stringify(body),
   });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const t = await r.text();
   try { return JSON.parse(t || "{}"); } catch { return {}; }
 }
@@ -32,7 +33,6 @@ async function post(url: string, body: unknown, headers: Record<string, string> 
 const discordHeaders = (n: Cfg) => ({ Authorization: `Bot ${n.discord_bot_token}`, "User-Agent": "noop (1.0)" });
 
 export async function notify(text: string, cfg: Cfg, o: NotifyOpts = {}): Promise<string[]> {
-  const n = cfg.notify ?? {};
   const ids: string[] = [];
   const files = (o.attachments ?? []).filter((f) => existsSync(f));
   // 1) the hub's own chat timeline (primary-local; workers forward to the primary server)
@@ -43,10 +43,22 @@ export async function notify(text: string, cfg: Cfg, o: NotifyOpts = {}): Promis
     if (await forwardEvent({ ...ev, attachments: urls }, cfg)) ids.push("hub");
   }
   if (o.quiet) return ids;
+  const external = await notifyExternal(text, cfg, files);
+  if (!external.length) console.log(`[notify]\n${text}`);
+  return [...ids, ...external];
+}
+
+/** Return only acknowledgements from the configured providers. */
+export async function notifyExternal(text: string, cfg: Cfg, files: string[] = []): Promise<string[]> {
+  const n = cfg.notify ?? {};
+  const ids: string[] = [];
   // 2) phone push via ntfy (self-hostable; tap opens the chat page)
   try {
-    if (n.ntfy_url) await fetch(n.ntfy_url, { method: "POST", body: text.replace(/\*/g, "").slice(0, 3000),
-      headers: { Title: "Noop", ...(cfg.server?.public_url ? { Click: cfg.server.public_url } : {}), ...(n.ntfy_token ? { Authorization: `Bearer ${n.ntfy_token}` } : {}) } });
+    if (n.ntfy_url) {
+      const r = await fetch(n.ntfy_url, { method: "POST", body: text.replace(/\*/g, "").slice(0, 3000),
+        headers: { Title: "Noop", ...(cfg.server?.public_url ? { Click: cfg.server.public_url } : {}), ...(n.ntfy_token ? { Authorization: `Bearer ${n.ntfy_token}` } : {}) } });
+      if (r.ok) ids.push(`ntfy:HTTP-${r.status}`);
+    }
   } catch (e) { console.error("ntfy failed", e); }
   try {
     if (n.slack_bot_token && n.slack_channel) {
@@ -66,7 +78,6 @@ export async function notify(text: string, cfg: Cfg, o: NotifyOpts = {}): Promis
       if (r.id) ids.push(`discord:${r.id}`); else console.error("discord:", r.message);
     } else if (n.discord_webhook) { await post(n.discord_webhook, { content }); ids.push("discord:webhook"); }
   } catch (e) { console.error("discord notify failed", e); }
-  if (ids.length <= 1) console.log(`[notify]\n${text}`);
   return ids;
 }
 
