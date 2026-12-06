@@ -12,6 +12,8 @@ test('English and Chinese routes keep correct links, language and metadata', asy
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://huacnlee.github.io/noop/');
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/noop/icon.png');
   expect((await page.request.get('/noop/icon.png')).ok()).toBe(true);
+  await expect(page.getByRole('link', { name: /App Store for iPhone/ })).toHaveAttribute('href', 'https://apps.apple.com/app/id6835723652');
+  await expect(page.getByRole('link', { name: /App Store for Mac/ })).toHaveAttribute('href', 'https://apps.apple.com/app/id6835723652?platform=mac');
   await expect(page.getByRole('link', { name: 'Native Shell' })).toHaveAttribute('href', 'https://nsh.dev');
 
   await page.locator('#language-toggle').click();
@@ -170,6 +172,10 @@ test('keyboard reaches skip link and section link', async ({ page }) => {
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
   await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: /App Store for iPhone/ })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: /App Store for Mac/ })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'See how it works' })).toBeFocused();
   await page.keyboard.press('Enter');
