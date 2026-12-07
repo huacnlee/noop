@@ -4721,6 +4721,7 @@ function AccountRows(props: { settings: Settings }) {
       <SetRow label={L("Add account", "添加账号")} tone="accent" leading={<Icon name="plus" size={16} tint={colors.info} />} onPress={() => { reset(); open.set(true); }} testID="account-new" />
       <FormDialog
         testID="account-editor"
+        scroll
         open={open()}
         onClose={() => open.set(false)}
         title={editing() ? L("Edit account", "编辑账号") : L("Add account", "添加账号")}
