@@ -1,6 +1,6 @@
 // The owner asked for several API keys and several hosts per Claude API account (T-13902, 2026-12-07): one key ran
 // out of its daily gateway limit and the only way on was to replace it by hand.
-import { beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,8 +29,9 @@ test("an account with two keys and two hosts runs as four slots, key 1 on every 
   expect(list.map(accountLabel)).toEqual(["claude/gw", "claude/gw@h2", "claude/gw#k2", "claude/gw#k2@h2"]);
   expect(list.map((a) => [accountEnv(a).ANTHROPIC_API_KEY, accountEnv(a).ANTHROPIC_BASE_URL])).toEqual([
     ["k1", "https://a.example"], ["k1", "https://b.example"], ["k2", "https://a.example"], ["k2", "https://b.example"]]);
-  // the machine page still shows one row for the account
-  expect(accountsInfo(cfg).filter((i) => i.name === "gw")).toHaveLength(1);
+  // the machine page still shows one row for the account (it lists installed CLIs only: CI has no claude binary)
+  const which = spyOn(Bun, "which").mockImplementation(((c: string) => (c === "claude" ? "/usr/local/bin/claude" : null)) as any);
+  try { expect(accountsInfo(cfg).filter((i) => i.name === "gw")).toHaveLength(1); } finally { which.mockRestore(); }
 });
 
 test("a single key and host stays one account with its old state key", async () => {

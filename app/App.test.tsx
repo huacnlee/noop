@@ -2790,7 +2790,7 @@ describe("commands", () => {
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.press("id:settings-tab-claude");
-    await app.waitFor("text:Claude · API Key · Host");
+    await app.waitFor("text:Claude · API Key · Host · priority 0");
     await app.press("id:account-gw");
     await app.waitFor("id:account-keys");
     // the only key cannot be deleted on its own (Delete removes the account)
@@ -2804,7 +2804,7 @@ describe("commands", () => {
       { name: "CLAUDE_ACCOUNT_GW_API_KEY_3", value: "sk-three" },
       { name: "CLAUDE_ACCOUNT_GW_BASE_URL_2", value: "https://b.example.com" },
     ]);
-    await app.waitFor("text:Claude · 3 API Keys · 2 Hosts");
+    await app.waitFor("text:Claude · 3 API Keys · 2 Hosts · priority 0");
     // none of them shows up as an MCP key
     await app.press("id:settings-tab-mcp");
     expect(app.count("id:secret-row-CLAUDE_ACCOUNT_GW_API_KEY_2")).toBe(0);
@@ -2854,8 +2854,13 @@ describe("commands", () => {
     await app.press("id:account-save");
     await app.waitUntil(() => puts.some((p) => p.claude_accounts?.["codex.default"]));
     expect(puts.find((p) => p.claude_accounts?.["codex.default"]).claude_accounts).toEqual({ "codex.default": { label: "", priority: -1 } });
-    // Antigravity sits beside them, signed in on each machine
+    // the switch on a row pauses that account without opening it
     await app.waitUntil(() => app.count("id:account-editor") === 0);
+    await app.press("id:account-enabled-huacnlee_apply");
+    await app.waitUntil(() => puts.some((p) => p.claude_accounts?.huacnlee_apply?.enabled === false));
+    expect(puts.find((p) => p.claude_accounts?.huacnlee_apply?.enabled === false).claude_accounts).toEqual({ huacnlee_apply: { enabled: false } });
+    expect(app.count("id:account-editor")).toBe(0);
+    // Antigravity sits beside them, signed in on each machine
     if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/accounts.png`);
     await app.press("id:account-agy.default");
     await app.waitFor("text:Antigravity · each machine's own sign-in");
