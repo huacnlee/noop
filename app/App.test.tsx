@@ -2790,7 +2790,7 @@ describe("commands", () => {
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.press("id:settings-tab-claude");
-    await app.waitFor("text:Claude · API Key · Host");
+    await app.waitFor("text:Claude · API Key · Host · priority 0");
     await app.press("id:account-gw");
     await app.waitFor("id:account-keys");
     // the only key cannot be deleted on its own (Delete removes the account)
@@ -2804,7 +2804,7 @@ describe("commands", () => {
       { name: "CLAUDE_ACCOUNT_GW_API_KEY_3", value: "sk-three" },
       { name: "CLAUDE_ACCOUNT_GW_BASE_URL_2", value: "https://b.example.com" },
     ]);
-    await app.waitFor("text:Claude · 3 API Keys · 2 Hosts");
+    await app.waitFor("text:Claude · 3 API Keys · 2 Hosts · priority 0");
     // none of them shows up as an MCP key
     await app.press("id:settings-tab-mcp");
     expect(app.count("id:secret-row-CLAUDE_ACCOUNT_GW_API_KEY_2")).toBe(0);
