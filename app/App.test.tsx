@@ -1489,6 +1489,9 @@ describe("images", () => {
     await app.press("id:doc-attachment");
     await app.waitFor("id:doc-side");
     await app.waitUntil(() => app.shows("text:Task findings"));
+    // The open reader covers the page (a press outside it closes it), so it is closed before going back.
+    await app.press("label:Close reader");
+    await app.waitUntil(() => !app.shows("id:doc-side"));
     // back on the channel, the task's report is not shown in the channel's reader
     await app.press("label:Back to Channel");
     await app.waitUntil(() => app.shows("text:开始处理 T-0007，很快完成"));
