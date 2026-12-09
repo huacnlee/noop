@@ -41,7 +41,7 @@ async function cfMail(binding: SendEmail, from: string, to: string, subject: str
 }
 import { sendPush, type PushSub, type Vapid } from "./push";
 import { CORS, Mcp } from "./mcp";
-import { L, setLang } from "./i18n";
+import { L, followEnv, hostLanguage } from "./i18n";
 import { DailyReport, NSMETRY_URL, telemetryOn } from "./telemetry";
 import { checkAllowEdit, ipAllowed, normalizeAllowList, parseAllowList } from "./ipallow";
 import { notificationFor, type NotifyRules } from "../../app/notify";
@@ -90,7 +90,7 @@ const validEmail = (e: string) => e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    setLang(env.HUB_LANG);
+    followEnv(env.HUB_LANG);
     const url = new URL(req.url);
     // The release channel is public (a redirect to the GitHub release assets, never hub data) and stays outside the
     // IP allow-list: installed apps check for updates from whatever network they happen to run on.
@@ -192,7 +192,7 @@ export class Hub extends DurableObject<Env> {
   unsaved = 0;
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    setLang(env.HUB_LANG);
+    followEnv(env.HUB_LANG);
     const raw = ctx.storage.sql, cursors = this.cursors;
     this.sql = { exec: (q: string, ...b: SqlStorageValue[]) => { const c = raw.exec(q, ...b); cursors.push(c); return c; }, get databaseSize() { return raw.databaseSize; } } as unknown as SqlStorage;
     // a host keeps one hibernating socket open for "inbox has something"; its keepalive never wakes this object
@@ -800,6 +800,10 @@ export class Hub extends DurableObject<Env> {
       if (who !== "machine") return json({ error: "forbidden" }, 403);
       const c = this.get("cli_code");
       return c && c.expires > Date.now() ? json(c) : json({ error: "no pending code" }, 404);
+    }
+    if (p === "/api/host/language" && m === "POST") { // the host that just re-put HUB_LANG (src/cloud.ts): this instance switches now
+      if (who !== "machine") return json({ error: "forbidden" }, 403);
+      return hostLanguage((await req.json().catch(() => null)) as { language?: unknown } | null);
     }
     if (p === "/api/host/join" && m === "POST") { // a new machine, approved by the owner's login, gets the machine key
       if (who === "machine") return json({ error: "forbidden" }, 403);

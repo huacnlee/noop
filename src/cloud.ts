@@ -255,6 +255,61 @@ export async function applyAllowIps(cfg: Cfg, raw: string): Promise<string> {
   return "";
 }
 
+/** The Worker's text language for an `[owner] language` value: "en" for English, "zh" for anything else, the rule the
+ *  Worker applies to HUB_LANG (cloud/src/i18n.ts). Always set, never left as it was: a redeploy after the line was
+ *  removed used to keep an old HUB_LANG, so the Worker stayed English while the hub had gone back to Chinese. */
+export const workerLang = (language: unknown): "en" | "zh" => (/^en/i.test(String(language ?? "").trim()) ? "en" : "zh");
+
+/** What this host last gave the Worker as HUB_LANG, per Worker address: ~/.noop/cloud-lang.json = { url, lang }. A
+ *  restart or an unchanged config then never pushes again; another address (a new Worker) counts as never checked. */
+const langFile = join(HOME_DIR, "cloud-lang.json");
+function pushedLang(url: string): "en" | "zh" | undefined {
+  try { const s = JSON.parse(readFileSync(langFile, "utf8")); return s?.url === url ? s.lang : undefined; } catch { return undefined; }
+}
+function rememberLang(url: string, lang: "en" | "zh"): boolean {
+  try { mkdirSync(HOME_DIR, { recursive: true }); writeFileSync(langFile, JSON.stringify({ url, lang })); return true; } catch { return false; }
+}
+
+/** Between ticks: when a failed attempt may be tried again, and for which language the failure was journaled. */
+type LangSync = { retryAt: number; failed?: "en" | "zh" };
+const langSync: LangSync = { retryAt: 0 };
+
+/** The host that deploys the Worker keeps its HUB_LANG equal to [owner] language: when the synced config changed (or
+ *  this host never checked) it re-puts that one secret, as applyAllowIps does, tells the running Worker, and journals
+ *  it. The Worker's own text (the offline notice, login and security alerts) then follows within a tick; before, it only
+ *  moved at the next `noop cloud deploy` (2026-12-08: 8.5 h of Chinese after the hub had turned English). A failed
+ *  attempt is journaled once per language and tried again 10 minutes later. */
+export async function syncWorkerLanguage(host: string, st: LangSync = langSync): Promise<void> {
+  const cfg = loadConfig(); // read now: the tick's own copy was loaded before its sync
+  const url = base(cfg);
+  const want = workerLang(cfg.owner?.language);
+  if (!url || pushedLang(url) === want || Date.now() < st.retryAt) return;
+  const fail = (why: string) => {
+    if (st.failed === want) return; // one line per language; the retries are silent
+    st.failed = want;
+    journal(host, L(`🌐 cloud language not updated to ${want}: ${why}`, `🌐 云端语言未更新为 ${want}：${why}`));
+  };
+  const dir = join(CODE, "cloud");
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID || cfg.cloud?.account;
+  const env = { ...process.env, ...(account ? { CLOUDFLARE_ACCOUNT_ID: account } : {}) };
+  // `secret bulk` reads JSON from stdin, as cloudDeploy does: the value never touches argv or the console. The retry
+  // time is set first: a throw (no bunx) is caught by the caller and also waits, instead of filling the journal every tick
+  st.retryAt = Date.now() + 10 * 60_000;
+  const sec = Bun.spawn(["bunx", "wrangler", "secret", "bulk", "--name", cfg.cloud?.name ?? "noop"], { cwd: dir, env, stdin: new Blob([JSON.stringify({ HUB_LANG: want })]), stdout: "pipe", stderr: "pipe" });
+  if ((await sec.exited) !== 0) {
+    const err = ((await new Response(sec.stderr).text()) + (await new Response(sec.stdout).text())).replace(/\s+/g, " ").slice(-300);
+    return fail(L(`is wrangler logged in on ${host}? (bunx wrangler login) ${err}`, `${host} 上的 wrangler 登录了吗？（bunx wrangler login）${err}`));
+  }
+  // recorded before the notice below: without the record the next tick would push the same secret again
+  if (!rememberLang(url, want)) return fail(L("~/.noop/cloud-lang.json could not be written", "~/.noop/cloud-lang.json 写不进去"));
+  st.retryAt = 0; st.failed = undefined;
+  // The secret is for instances that start from now on. The running one read the old value and restarts only once idle
+  // (one kept busy by 3 s requests stayed English for 80 s on 2026-12-09), so it is told as well. Best effort: a Worker
+  // that predates the route (not redeployed yet) answers 404 and switches at its next restart
+  const live = await call(cfg, "/api/host/language", { method: "POST", body: JSON.stringify({ language: want }) }).catch(() => false);
+  journal(host, L(`🌐 cloud language updated: ${want}${live ? "" : " (the running Worker switches when it next restarts)"}`, `🌐 云端语言已更新：${want}${live ? "" : "（运行中的 Worker 下次重启时切换）"}`));
+}
+
 /** Why the last cloudDeploy returned false (for the journal: a daemon's console is out of the owner's sight). */
 export let lastDeployError = "";
 
@@ -315,7 +370,8 @@ export async function cloudDeploy(cfg: Cfg) {
     secrets.HUB_OWNER_EMAIL = String(e.to);
     secrets.HUB_MAIL_FROM = String(e.from).match(/<([^>]+)>/)?.[1] ?? String(e.from);
   } else console.log(L("Email is not configured, login codes cannot be sent: fill in [email] in the shared config.toml and run noop cloud deploy again", "还没配置邮箱：登录验证码发不出去，在共享的 config.toml 里填 [email] 后重新运行 noop cloud deploy"));
-  if (cfg.owner?.language) secrets.HUB_LANG = String(cfg.owner.language);
+  const lang = workerLang(cfg.owner?.language);
+  secrets.HUB_LANG = lang;
   // Keep the deployed pair when another host takes over; local pairs are machine-specific.
   const existing = await $`${wr} secret list --name ${name}`.cwd(dir).env(env).quiet().nothrow();
   if (existing.exitCode !== 0) return fail("Could not inspect existing Worker secrets; refusing to replace Web Push keys.");
@@ -331,6 +387,7 @@ export async function cloudDeploy(cfg: Cfg) {
   // `secret bulk` reads JSON from stdin — values never touch argv or the console.
   const sec = Bun.spawn([...wr, "secret", "bulk", "--name", name], { cwd: dir, env, stdin: new Blob([JSON.stringify(secrets)]), stdout: "pipe", stderr: "pipe" });
   if ((await sec.exited) !== 0) return fail(L("Setting the Worker secrets failed:\n", "设置 Worker 密钥失败：\n") + (await new Response(sec.stderr).text()).slice(-800));
+  if (url) rememberLang(url, lang); // the tick's syncWorkerLanguage starts from what this deploy set
   if (!url) return fail(L("Deployed, but the address was not detected: put the workers.dev address in [cloud] url in config.toml", "部署成功，但没识别到地址；请把 workers.dev 地址写进 config.toml 的 [cloud] url"));
   // ---- record the URL (machine-local noop.toml first: the data sync itself goes through this Worker)
   writeHubToml({ cloud: { url, name, ...(account ? { account } : {}), ...(domain ? { domain } : {}) } });
