@@ -59,8 +59,7 @@ export function ReaderSheet(props: {
           <ResizablePanelGroup
             handleClass="bg-border group-hover:bg-primary group-active:bg-primary"
             handleAccessibilityLabel="Resize report reader"
-            // Whole points: the 1 pt divider between the panels (NSH 0.9) leaves drags on fractions.
-            onResize={({ sizes }) => { if (!props.expanded && sizes.length === 2) props.onResize(Math.round(sizes[1])); }}>
+            onResize={({ sizes }) => { if (!props.expanded && sizes.length === 2) props.onResize(sizes[1]); }}>
             <ResizablePanel size={props.availableWidth - props.width} minSize={0} visible={!props.expanded}>
               <View accessibilityLabel="Close reader" role="button" onPress={props.onClose} style={{ flex: 1 }} />
             </ResizablePanel>
