@@ -1665,8 +1665,11 @@ async function main() {
     }
     case "slack": { // noop slack thread --channel C --thread T | noop slack reply --channel C --thread T --text … (--kind fact|precedent --evidence … | --decision D-…)
       const { values: v, positionals: words } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { channel: { type: "string" }, thread: { type: "string" }, text: { type: "string" }, kind: { type: "string" }, evidence: { type: "string" }, decision: { type: "string" }, to: { type: "string" } } });
-      if (rest[0] === "send" && v.to && (v.text ?? words.join(" "))) { // noop slack send --to <contact> --text …: only to [slack] contacts
-        try { console.log(await sendCmd(cfg, { to: v.to, text: v.text ?? words.join(" ") }, hostName(cfg))); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
+      const text = rest[0] === "send" && !v.text ? words.join(" ") : v.text;
+      // words outside --text only make up a send's message; anywhere else they are a quoting mistake, not text to drop
+      if (words.length && (rest[0] !== "send" || v.text)) { console.error(`unexpected words: ${words.join(" ")} (quote the message as one --text)`); process.exitCode = 2; return; }
+      if (rest[0] === "send" && v.to && text) { // noop slack send --to <contact> --text …: only to [slack] contacts
+        try { console.log(await sendCmd(cfg, { to: v.to, text }, hostName(cfg))); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
         return;
       }
       if (rest[0] === "thread" && v.channel && v.thread) {

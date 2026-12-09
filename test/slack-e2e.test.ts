@@ -144,7 +144,7 @@ test("later messages go to the same Slack task instead of a new one each time", 
 });
 
 test("noop slack send opens a DM with a listed contact and posts once, signed; anyone else is refused", async () => {
-  const cfg = { slack: { channels: ["C1"], daily_limit: 50, contacts: { U0PIGGY1: "猪猪bond" } } };
+  const cfg = { slack: { enabled: true, channels: ["C1"], daily_limit: 50, contacts: { U0PIGGY1: "猪猪bond" } } };
   const before = posted.length;
   const ts = await sendCmd(cfg, { to: "猪猪bond", text: "NSH 0.9.0 is being packaged: crates.io is out, macOS builds are running." }, "test-host");
   expect(posted).toHaveLength(before + 1);

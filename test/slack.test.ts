@@ -227,7 +227,7 @@ test("Slack watch cards are never answered by the judge", async () => {
 });
 
 test("noop slack send messages only the owner's listed contacts, by user ID or name", () => {
-  const c = { slack: { daily_limit: 2, contacts: { U0PIGGY1: "猪猪bond", "not-an-id": "x" } } };
+  const c = { slack: { enabled: true, daily_limit: 2, contacts: { U0PIGGY1: "猪猪bond", "not-an-id": "x" } } };
   expect(contacts(c)).toEqual({ U0PIGGY1: "猪猪bond" });
   expect(contactId(c, "U0PIGGY1")).toBe("U0PIGGY1");
   expect(contactId(c, "猪猪bond")).toBe("U0PIGGY1");
@@ -237,7 +237,8 @@ test("noop slack send messages only the owner's listed contacts, by user ID or n
   // outside the list: refused, whatever the text
   expect(checkSend({ to: "U0STRANGER", text: "NSH 0.9.0 is out." }, st(), c, today)).toContain("not in [slack] contacts");
   expect(checkSend({ to: "someone", text: "hi" }, st(), c, today)).toContain("not in [slack] contacts");
-  expect(checkSend({ to: "U0PIGGY1", text: "hi" }, st(), {}, today)).toContain("not in [slack] contacts");
+  expect(checkSend({ to: "U0PIGGY1", text: "hi" }, st(), { slack: { enabled: true } }, today)).toContain("not in [slack] contacts");
+  expect(checkSend({ to: "猪猪bond", text: "out now" }, st(), { slack: { ...c.slack, enabled: false } }, today)).toContain("turned off");
   // the reply rules still hold: no commitment for the owner, empty text, daily limit
   expect(checkSend({ to: "猪猪bond", text: "I will post it tomorrow" }, st(), c, today)).toContain("commits the owner");
   expect(checkSend({ to: "猪猪bond", text: "  " }, st(), c, today)).toBe("empty message");

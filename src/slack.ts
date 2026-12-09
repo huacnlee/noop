@@ -297,6 +297,7 @@ export function contactId(cfg: Cfg, to: string): string | null {
 /** Returns why a first message to a contact may not be sent, or null when it may. Pure, so the rules are tested
  *  directly. The same rules as an automatic reply: no commitment for the owner, and the daily limit. */
 export function checkSend(r: SendReq, s: SlackState, cfg: Cfg, today: string): string | null {
+  if (!slackOn(cfg.slack)) return "Slack is turned off in Settings → Slack";
   if (!contactId(cfg, r.to)) return `${r.to} is not in [slack] contacts; Noop only messages the people the owner listed there`;
   if (!r.text.trim()) return "empty message";
   const m = r.text.match(COMMIT_RE);
