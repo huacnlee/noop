@@ -2596,6 +2596,9 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
             <Text testID="task-activity" style={{ marginTop: 10, fontSize: 13.5, lineHeight: 19, color: a().quiet ? colors.warn : colors.muted }}>{a().text}</Text>
           )}
         </If>
+        <If when={t()!.state === "active" && t()!.activity?.plan?.length ? t()!.activity!.plan! : null}>
+          {(plan) => <PlanList items={plan()} />}
+        </If>
         <If when={t()!.state === "nohost"}>
           <View testID="task-nohost" style={{ marginTop: 16, paddingHorizontal: 14, paddingVertical: 11, borderRadius: radius.inset, backgroundColor: tints.warn }}>
             <Text style={{ fontSize: 14, lineHeight: 21, color: colors.text }}>
@@ -8522,3 +8525,31 @@ function App() {
 }
 
 mount(App);
+
+/** The running agent's plan as a checklist: a filled check when done, a spinner on the step in progress, an empty ring
+ * for what is still ahead. A count above it says how far along the run is. */
+function PlanList(props: { items: { text: string; state: "done" | "active" | "todo" }[] }) {
+  const done = () => props.items.filter((i) => i.state === "done").length;
+  return (
+    <View testID="task-plan" style={{ marginTop: 14, paddingHorizontal: 14, paddingVertical: 12, gap: 8, borderRadius: radius.inset, backgroundColor: colors.inset }}>
+      <Text style={{ fontSize: 12.5, fontWeight: "600", color: colors.muted }}>{L(`Plan · ${done()} of ${props.items.length} done`, `计划 · 已完成 ${done()}/${props.items.length}`)}</Text>
+      <Each of={props.items}>
+        {(it) => (
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 9 }}>
+            <View style={{ width: 16, height: 20, alignItems: "center", justifyContent: "center" }}>
+              <If when={it().state === "active"} else={
+                <If when={it().state === "done"} else={<View style={{ width: 13, height: 13, borderRadius: 7, borderWidth: 1.5, borderColor: colors.faint }} />}>
+                  <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: colors.up, alignItems: "center", justifyContent: "center" }}><Icon name="check" size={9} tint="#ffffff" weight={3} /></View>
+                </If>
+              }>
+                <Spinner size={13} tint={colors.accent} />
+              </If>
+            </View>
+            <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13.5, lineHeight: 20,
+              color: it().state === "active" ? colors.text : colors.muted, fontWeight: it().state === "active" ? "500" : "400" }}>{it().text}</Text>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}

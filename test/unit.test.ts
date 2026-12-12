@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { checkpointFallback, checkpointRecoveryBody, due, recordRunLimit, validEvery, waitProgressIsNew } from "../src/cli";
 import { matches, signature, type Cfg } from "../src/core";
 import { dirtyPaths } from "../src/setup";
-import { RUN_LIMIT, cliCommand, deadlinePrompt, parseResult, runAgent, runLimits, stripImages } from "../src/runner";
+import { RUN_LIMIT, cliCommand, deadlinePrompt, parseResult, runAgent, runLimits, stripImages, planOf } from "../src/runner";
 import { shellBash } from "../src/shell";
 import { tooManyWakes } from "../src/waits";
 
@@ -1243,4 +1243,19 @@ test("an update overrides local edits, commits and branches, keeping a copy of e
   expect(readFileSync(join(install, "a.ts"), "utf8")).toBe("v2\n");
   expect(r.note).toContain(`noop/local-${sha}`);
   expect(existsSync(join(install, ".git", "refs", "heads", "noop", `local-${sha}`))).toBe(true);
+});
+
+test("a TodoWrite list becomes the run's plan, the step in progress named by its active form", () => {
+  expect(planOf({ todos: [
+    { content: "Read the screenshots", status: "completed", activeForm: "Reading" },
+    { content: "Build the checklist", status: "in_progress", activeForm: "Building the checklist" },
+    { content: "Open the PR", status: "pending", activeForm: "Opening" },
+    { content: "  ", status: "pending" },
+  ] })).toEqual([
+    { text: "Read the screenshots", state: "done" },
+    { text: "Building the checklist", state: "active" },
+    { text: "Open the PR", state: "todo" },
+  ]);
+  expect(planOf({})).toBeNull();
+  expect(planOf({ todos: [{ content: "x".repeat(300), status: "pending" }] })![0].text.length).toBe(120);
 });

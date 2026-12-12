@@ -533,6 +533,28 @@ describe("channel", () => {
     if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-short.png`);
   });
 
+  test("a running task shows its agent's plan as a checklist", async () => {
+    const plan = [
+      { text: "Read the reference screenshots", state: "done" },
+      { text: "Merge the task list PR", state: "done" },
+      { text: "Building the plan checklist", state: "active" },
+      { text: "Screenshot it in light and dark", state: "todo" },
+      { text: "Open the PR", state: "todo" },
+    ];
+    const app = await open("./App.tsx", { storage: STORAGE, network: {
+      ...hub([], []),
+      [`GET ${URL}/api/status`]: { body: { ...status, active: [{ ...status.active[0], state: "active", started: ts(1),
+        activity: { at: new Date().toISOString(), step: "Bash · bun test", steps: 12, plan } }] } },
+      [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0007", title: "截图检查 gallery", agent: "dev", state: "active", created: ts(1), started: ts(1), request: "做计划清单", runs: [] } },
+    }, width: 1200, height: 800, platform: "macos" });
+    await app.press("text:截图检查 gallery");
+    await app.waitFor("id:task-plan");
+    expect(app.shows("text:Plan · 2 of 5 done")).toBe(true);
+    expect(app.shows("text:Building the plan checklist")).toBe(true);
+    expect(app.shows("text:Open the PR")).toBe(true);
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-plan.png`).catch(() => {});
+  });
+
   test("a task page's box takes a pasted image and sends it with the words, landing on the end", async () => {
     const posts: { text: string; attachments?: string[] }[] = [];
     const said = Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, ts: ts(10 + i), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: `Task line ${i}\n${"Longer progress text. ".repeat(6)}` }));
