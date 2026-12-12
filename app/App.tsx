@@ -2213,6 +2213,66 @@ function InsightsPane(props: { hub: Hub; wide: boolean; onTask: (id: string) => 
   );
 }
 
+/** The history's status filter: id, label and the dot it shows (cloud/src/tools.ts HISTORY_FILTERS holds the states). */
+const HISTORY_FILTER = (): [string, string, IndicatorStatus][] => [
+  ["", L("All tasks", "全部任务"), "idle"],
+  ["active", L("In progress", "进行中"), "running"],
+  ["blocked", L("Needs your decision", "等你决定"), "waiting"],
+  ["waiting", L("Queued or waiting", "排队或等待"), "queued"],
+  ["done", L("Done", "完成"), "done"],
+  ["failed", L("Failed or cancelled", "失败或取消"), "error"],
+];
+const historyFilterLabel = (id: string) => HISTORY_FILTER().find((f) => f[0] === id)?.[1] ?? "";
+
+/** The filter button beside the history's search: a menu of states, each marked with its dot; tinted while a filter is on. */
+function StatusFilter(props: { value: string; onPick: (id: string) => void }) {
+  const on = () => !!props.value;
+  return (
+    <Menu
+      align="end"
+      offset={6}
+      margin={8}
+      popupStyle={menuBox()} popupStartingStyle={menuEnter()}
+      trigger={
+        <View
+          role="button"
+          testID="task-filter"
+          accessibilityLabel={on() ? L(`Filter: ${historyFilterLabel(props.value)}`, `筛选：${historyFilterLabel(props.value)}`) : L("Filter by status", "按状态筛选")}
+          hoverStyle={hovered()}
+          style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: 36, minWidth: 36, paddingHorizontal: on() ? 10 : 0, borderRadius: radius.control, borderCurve: "continuous", borderWidth: 0.5,
+            borderColor: on() ? alpha(colors.accent, 0.4) : alpha(colors.text, 0.14), backgroundColor: on() ? alpha(colors.accent, 0.1) : "transparent" }}
+        >
+          <Icon name="filter" size={15} tint={on() ? colors.accent : colors.muted} />
+          <If when={on()}><Text style={{ fontSize: 13, fontWeight: "500", color: colors.accent }}>{historyFilterLabel(props.value)}</Text></If>
+        </View>
+      }
+    >
+      <MenuPanel style={{ minWidth: 200 }}>
+        <Text style={{ fontSize: 12, fontWeight: "500", color: colors.faint, paddingHorizontal: 10, paddingTop: 4, paddingBottom: 4 }}>{L("Status", "状态")}</Text>
+        <Each of={HISTORY_FILTER()}>
+          {(f) => (
+            <MenuItem
+              testID={`task-filter-${f()[0] || "all"}`}
+              role="menuitemradio"
+              checked={f()[0] === props.value}
+              onSelect={() => f()[0] !== props.value && props.onPick(f()[0])}
+              hoverStyle={menuRowHover()}
+              activeStyle={menuRowHover()}
+              style={{ flexDirection: "row", alignItems: "center", gap: 10, height: 32, paddingHorizontal: 10, borderRadius: 6 }}
+            >
+              <View style={{ width: 14, alignItems: "center" }}>
+                <If when={f()[0]} else={<Icon name="layers" size={13} tint={colors.muted} />}><Indicator status={f()[2]} /></If>
+              </View>
+              <Text style={{ flex: 1, fontSize: 14, color: colors.text }}>{f()[1]}</Text>
+              <View style={{ width: 14 }}><If when={f()[0] === props.value}><Icon name="check" size={13} tint={colors.text} /></If></View>
+            </MenuItem>
+          )}
+        </Each>
+      </MenuPanel>
+    </Menu>
+  );
+}
+
 /** 全部任务: every task the team has, newest first, a page at a time. */
 function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => void }) {
   const tasks = signal<TaskInfo[]>([]);
@@ -2222,6 +2282,7 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
   const query = signal("");
   const searched = signal(""); // the query the shown results are for
   const searching = signal(false); // a first page is on its way (the field's spinner), not a "Load more"
+  const state = signal(""); // the status filter: "" for every task, else a HISTORY_FILTER id
   let asked = 0; // the newest request; an older answer that lands late is dropped
   async function load(reset: boolean) {
     const mine = ++asked;
@@ -2229,7 +2290,7 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
     const offset = reset ? 0 : untracked(tasks).length;
     const q = reset ? untracked(query).trim() : untracked(searched);
     if (reset) { searched.set(q); searching.set(true); }
-    const r = await props.hub.api("GET", `/api/tasks?limit=${HISTORY_PAGE}&offset=${offset}&q=${encodeURIComponent(q)}`);
+    const r = await props.hub.api("GET", `/api/tasks?limit=${HISTORY_PAGE}&offset=${offset}&q=${encodeURIComponent(q)}&state=${untracked(state)}`);
     if (mine !== asked) return;
     loading.set(false);
     searching.set(false);
@@ -2244,7 +2305,9 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
     <Scroll testID="task-history" style={{ flex: 1 }}>
       <View style={{ width: "100%", maxWidth: size.column, alignSelf: "center", gap: 12, paddingHorizontal: props.wide ? 32 : 16, paddingVertical: 20 }}>
         {/* searched on Return, not on every keystroke: each search reads every task on the server */}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <SearchField
+          style={{ flex: 1 }}
           testID="task-search"
           value={query()}
           onChange={query.set}
@@ -2255,7 +2318,17 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
           loading={searching()}
           hint={query().trim() !== searched()}
         />
+          <StatusFilter value={state()} onPick={(v) => { state.set(v); void load(true); }} />
+        </View>
         <If when={error()}><Text style={{ fontSize: 14, color: colors.danger }}>{error()}</Text></If>
+        <If when={state() && !searched() && total() !== null && !error()}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text testID="task-filter-count" style={{ fontSize: 13, color: colors.faint }}>
+              {total() === 0 ? L(`No ${historyFilterLabel(state()).toLowerCase()} tasks`, `没有${historyFilterLabel(state())}的任务`) : L(`${total()} ${historyFilterLabel(state()).toLowerCase()}`, `${total()} 个${historyFilterLabel(state())}`)}
+            </Text>
+            <Text role="button" testID="task-filter-clear" onPress={() => { state.set(""); void load(true); }} hoverStyle={{ color: colors.text }} style={{ fontSize: 13, color: colors.muted, cursor: "pointer" }}>{L("Show all", "显示全部")}</Text>
+          </View>
+        </If>
         <If when={searched() && total() !== null && !error()}>
           <Text style={{ fontSize: 13, color: colors.faint }}>
             {total() === 0
@@ -2272,15 +2345,25 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
             {(t) => (
               <View
                 role="button"
+                testID="task-row"
                 accessibilityLabel={`${t().id} ${t().title}`}
                 onPress={() => props.onTask(t().id)}
                 hoverStyle={hovered()}
-                style={{ minHeight: size.row, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, marginHorizontal: -10, borderRadius: 7 }}
+                style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: 10, paddingVertical: 10, marginHorizontal: -10, borderRadius: 10 }}
               >
-                <Indicator status={TONE[t().state ?? ""] ?? "idle"} />
-                <Text style={{ fontFamily: MONO, fontSize: 12.5, color: colors.faint }}>{t().id}</Text>
-                <Text style={{ flex: 1, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{t().title}</Text>
-                <Text style={{ fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{`${STATE_OF()[t().state ?? ""]?.[0] ?? ""} · ${clock(t().updated ?? "")}`}</Text>
+                {/* the dot sits on the title's line, the way a list marker does */}
+                <View style={{ height: 21, justifyContent: "center" }}><Indicator status={TONE[t().state ?? ""] ?? "idle"} /></View>
+                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                  <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
+                    <Text style={{ flex: 1, minWidth: 0, fontSize: 15, lineHeight: 21, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{t().title}</Text>
+                    <Text style={{ flexShrink: 0, fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{clock(t().updated ?? "")}</Text>
+                  </View>
+                  <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
+                    <Text style={{ flexShrink: 0, fontSize: 13, lineHeight: 18, color: STATE_OF()[t().state ?? ""]?.[1] ?? colors.muted }}>{STATE_OF()[t().state ?? ""]?.[0] ?? ""}</Text>
+                    <Text style={{ flexShrink: 0, fontFamily: MONO, fontSize: 12, color: colors.faint }}>{t().id}</Text>
+                    <If when={t().summary}><Text style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: colors.muted, numberOfLines: 1 }}>{t().summary}</Text></If>
+                  </View>
+                </View>
               </View>
             )}
           </Each>

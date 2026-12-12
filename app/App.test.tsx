@@ -951,6 +951,64 @@ describe("channel", () => {
     expect(app.shows("task matches")).toBe(false);
   });
 
+  test("all tasks: each row reads the state and the latest result under its title", async () => {
+    const tasks = [
+      { id: "T-2001", title: "Release NsVim v0.2.7", agent: "release-manager", state: "active", updated: ts(1) },
+      { id: "T-2002", title: "Review NSH #5767 input method prefix", agent: "reviewer", state: "blocked", updated: ts(8), summary: "Asked the author to keep start internal; the fix stays, the public API does not change." },
+      { id: "T-2003", title: "Fix ScrollView blank space after a taller window", agent: "rust-maintainer", state: "done", updated: ts(30), summary: "Opened PR #5771: the offset is clamped again whenever the viewport grows." },
+      { id: "T-2004", title: "Windows Input shows boxes for Chinese typed via WM_CHAR", agent: "rust-maintainer", state: "failed", updated: ts(90), summary: "RichEdit kept the Latin font for WM_CHAR input; needs the paste path instead." },
+    ];
+    for (const scheme of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", {
+        storage: STORAGE, width: 1100, height: 640, platform: "macos",
+        network: { ...hub([]), [`GET ${URL}/api/tasks?*`]: { body: { tasks, total: tasks.length } } },
+      });
+      app.setColorScheme(scheme);
+      await app.waitFor("Channel");
+      await app.press("label:All tasks");
+      await app.waitFor("Fix ScrollView blank space after a taller window");
+      await app.waitFor("text:/Opened PR #5771/");
+      await app.waitFor("Needs your decision");
+      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-history-${scheme}.png`);
+    }
+  });
+
+  test("all tasks: the filter menu narrows the list to one status and Show all clears it", async () => {
+    const tasks = [
+      { id: "T-2101", title: "Release NsVim v0.2.7", agent: "release-manager", state: "active", updated: ts(1) },
+      { id: "T-2102", title: "Fix ScrollView blank space after a taller window", agent: "rust-maintainer", state: "done", updated: ts(30), summary: "Opened PR #5771." },
+      { id: "T-2103", title: "Measure Spotish sidebar frames", agent: "rust-maintainer", state: "done", updated: ts(60), summary: "Worst frame 7.9 ms." },
+    ];
+    const asked: string[] = [];
+    for (const scheme of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", {
+        storage: STORAGE, width: 1100, height: 640, platform: "macos",
+        network: { ...hub([]), [`GET ${URL}/api/tasks?*`]: (req: { url: string }) => {
+          asked.push(req.url);
+          const shown = req.url.includes("state=done") ? tasks.filter((t) => t.state === "done") : tasks;
+          return { body: { tasks: shown, total: shown.length } };
+        } },
+      });
+      app.setColorScheme(scheme);
+      await app.waitFor("Channel");
+      await app.press("label:All tasks");
+      await app.waitFor("Release NsVim v0.2.7");
+      // a frame has to land before the trigger takes a press in the headless window; a capture waits for one
+      // without --target there is no platform to draw, and no frame to wait for either
+      await app.screenshot(`${process.env.NOOP_SHOT ?? "/tmp"}/task-filter-closed-${scheme}.png`).catch(() => {});
+      await app.press("id:task-filter");
+      await app.waitFor("id:task-filter-done");
+      await app.press("id:task-filter-done");
+      await app.waitFor("id:task-filter-count");
+      expect(app.shows("Release NsVim v0.2.7")).toBe(false);
+      expect(app.shows("Measure Spotish sidebar frames")).toBe(true);
+      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-filter-done-${scheme}.png`);
+      await app.press("id:task-filter-clear");
+      await app.waitFor("Release NsVim v0.2.7");
+    }
+    expect(asked.some((u) => u.includes("state=done"))).toBe(true);
+  });
+
   test("channels: the sidebar lists them with unread counts; a channel shows its goal, items, edit and archive", async () => {
     const posts: unknown[] = [];
     const fresh = ts(5);
