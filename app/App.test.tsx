@@ -563,7 +563,7 @@ describe("channel", () => {
       [`GET ${URL}/api/status`]: { body: { ...status, active: [{ ...status.active[0], state: "active", started: ts(1),
         steps: [{ day: "12-12", time: "15:01", text: "Read the screenshots" }, { day: "12-12", time: "15:04", text: "Opened the PR" }] }] } },
     }, width: 1200, height: 800, platform: "macos" });
-    await app.press("text:截图检查 gallery");
+    await app.press("text:截图检查 gallery >> nth=0");
     await app.waitFor("id:task-activity-toggle");
     expect(app.shows("id:task-talk-head")).toBe(true);
     expect(app.shows("text:Opened the PR")).toBe(false);
@@ -599,6 +599,24 @@ describe("channel", () => {
     await app.screenshot("/tmp/noop-frame.png").catch(() => {}); // a frame must land before the press registers
     await app.press("id:task-output >> nth=0");
     await app.waitUntil(() => app.shows("text:All checks pass."));
+  });
+
+  test("a main-chat message about a task names the task and its state on a light line that opens it", async () => {
+    const said = [{ id: "r1", ts: ts(5), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: "Opened PR #42 and asked about the release." }];
+    for (const scheme of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+        ...hub([], said),
+        [`GET ${URL}/api/status`]: { body: { ...status, recent: [{ ...status.recent[0], state: "blocked" }] } },
+        [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "blocked", created: ts(1), runs: [] } },
+      } });
+      app.setColorScheme(scheme);
+      await app.waitFor("id:task-ref-T-0005");
+      expect(app.shows("text:· Needs your decision")).toBe(true);
+      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-ref-${scheme}.png`).catch(() => {});
+      await app.screenshot("/tmp/noop-frame.png").catch(() => {}); // a frame must land before the press registers
+      await app.press("id:task-ref-T-0005");
+      await app.waitFor("id:task-head");
+    }
   });
 
   test("a task page sums up its decisions, their answers and the last result under Decisions & updates", async () => {
