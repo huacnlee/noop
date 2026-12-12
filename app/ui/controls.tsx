@@ -340,6 +340,25 @@ export function Indicator(props: { status: IndicatorStatus }) {
   return <View accessibilityLabel={props.status} style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, backgroundColor: statusColor(props.status) }} />;
 }
 
+/** A task's state as a 12px mark, so state reads by shape as well as color: queued a dashed ring, waiting a ring,
+ *  running a ring with a dot, done / failed a filled disc with a check / cross, cancelled a faint ring with a cross. */
+export function TaskMark(props: { state?: string }) {
+  const s = () => props.state ?? "";
+  const tone = () => statusColor(({ active: "running", failed: "error", done: "done", cancelled: "idle", inbox: "queued" } as Record<string, IndicatorStatus>)[s()] ?? "waiting");
+  const ring = (extra: ViewStyle = {}): ViewStyle => ({ width: 12, height: 12, borderRadius: 6, flexShrink: 0, borderWidth: 1.5, borderColor: tone(), alignItems: "center", justifyContent: "center", ...extra });
+  return (
+    <View accessibilityLabel={s() || "idle"}>
+      {s() === "done" || s() === "failed"
+        ? <View style={ring({ borderWidth: 0, backgroundColor: tone() })}><Icon name={s() === "done" ? "check" : "close"} size={8} tint={colors.background} /></View>
+        : s() === "active"
+          ? <View style={ring()}><View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: tone() }} /></View>
+          : s() === "cancelled"
+            ? <View style={ring()}><Icon name="close" size={7} tint={tone()} /></View>
+            : <View style={ring(s() === "inbox" ? { borderStyle: "dashed" } : {})} />}
+    </View>
+  );
+}
+
 /** A key, or keys: `1`, `Enter`, `⌘K`. `inverted` sits on a filled (primary) surface. */
 export function Kbd(props: { keys: string; inverted?: boolean }) {
   return (

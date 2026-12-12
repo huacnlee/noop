@@ -99,6 +99,7 @@ import {
   glass,
   IconButton,
   Indicator,
+  TaskMark,
   type IndicatorStatus,
   Input as TextField,
   SearchField,
@@ -2261,7 +2262,7 @@ function StatusFilter(props: { value: string; onPick: (id: string) => void }) {
               style={{ flexDirection: "row", alignItems: "center", gap: 10, height: 32, paddingHorizontal: 10, borderRadius: 6 }}
             >
               <View style={{ width: 14, alignItems: "center" }}>
-                <If when={f()[0]} else={<Icon name="layers" size={13} tint={colors.muted} />}><Indicator status={f()[2]} /></If>
+                <If when={f()[0]} else={<Icon name="layers" size={13} tint={colors.muted} />}><TaskMark state={f()[0]} /></If>
               </View>
               <Text style={{ flex: 1, fontSize: 14, color: colors.text }}>{f()[1]}</Text>
               <View style={{ width: 14 }}><If when={f()[0] === props.value}><Icon name="check" size={13} tint={colors.text} /></If></View>
@@ -2352,7 +2353,7 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
                 style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: 10, paddingVertical: 10, marginHorizontal: -10, borderRadius: 10 }}
               >
                 {/* the dot sits on the title's line, the way a list marker does */}
-                <View style={{ height: 21, justifyContent: "center" }}><Indicator status={TONE[t().state ?? ""] ?? "idle"} /></View>
+                <View style={{ height: 21, justifyContent: "center" }}><TaskMark state={t().state} /></View>
                 <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                   <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
                     <Text style={{ flex: 1, minWidth: 0, fontSize: 15, lineHeight: 21, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{t().title}</Text>
@@ -2876,7 +2877,7 @@ function MachineDetail(props: { hub: Hub; host: string; wide: boolean; onTask: (
             <View>
               <Each of={h()!.recent ?? []} key={(t) => t.id}>
                 {(t) => row(t().id, t().title, t().finished ? ago(t().finished) : "",
-                  <Text style={{ width: 14, fontSize: 13, color: STATE_OF()[t().state ?? ""]?.[1] ?? colors.faint }}>{STATE_OF()[t().state ?? ""]?.[2] ?? "·"}</Text>)}
+                  <TaskMark state={t().state} />)}
               </Each>
             </View>
           </If>
@@ -3092,7 +3093,7 @@ function Sidebar(props: {
             <Each of={queuedOpen() ? (s()?.recent ?? []).filter((t) => !(s()?.active ?? []).some((a) => a.id === t.id) && isQueued(t.state)) : []} key={(a) => a.id}>
               {(a) => (
                                 <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${STATE_OF()[a().state ?? ""]?.[0] ?? ""}`} menu={taskItems(a().id)}>
-                  <Indicator status={TONE[a().state ?? ""] ?? "idle"} />
+                  <TaskMark state={a().state} />
                   <Text style={{ ...rowText(), color: colors.muted }}>{a().title}</Text>
                   <Text style={{ maxWidth: "50%", minWidth: 0, flexShrink: 1, numberOfLines: 1, fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{a().state === "waiting" ? L("Waiting on subtasks", "等子任务") : a().state === "parked" ? L("Waiting", "等待") : a().state === "nohost" ? L(`Waiting for ${needsLabel((a() as { needs?: string }).needs)}`, `等 ${needsLabel((a() as { needs?: string }).needs)}`) : L("Queued", "排队中")}</Text>
                 </SidebarRow>
@@ -3104,7 +3105,7 @@ function Sidebar(props: {
             <Each of={!recentOpen() ? [] : (s()?.recent ?? []).filter((t) => !(s()?.active ?? []).some((a) => a.id === t.id) && !isQueued(t.state)).slice(0, 6)} key={(a) => a.id}>
               {(a) => (
                 <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${STATE_OF()[a().state ?? ""]?.[0] ?? ""}`}>
-                  <Indicator status={TONE[a().state ?? ""] ?? "idle"} />
+                  <TaskMark state={a().state} />
                   <Text style={{ ...rowText(), color: colors.muted }}>{a().title}</Text>
                   <Text style={{ fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{since(a().updated)}</Text>
                 </SidebarRow>
