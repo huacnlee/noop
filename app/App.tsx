@@ -2024,7 +2024,7 @@ type TaskActs = { busy: boolean; finish: () => void; cancel: () => void };
 const CHANNEL_HEAD = 52;
 const TASK_HEAD = 72;
 const AT_TASK_END = 24;
-type TaskRow = Row | { key: string; head: true } | { key: string; activity: true };
+type TaskRow = Row | { key: string; head: true } | { key: string; section: true } | { key: string; activity: true };
 
 /** One channel: its goal (editable), archive, and the tasks and cards that belong to it, newest first. */
 /** A channel's head above its conversation: name and purpose together, actions out of the way. The conversation itself is the main chat's. */
@@ -2560,7 +2560,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   const stateTint = () => (t()!.state === "failed" ? colors.danger : t()!.state === "blocked" ? colors.warn : colors.muted);
   // Like the main chat: one list aligned to its bottom, so a short conversation sits on the composer and the page
   // opens on the latest message; the head and the activity log are its first and last rows.
-  const list = computed((): TaskRow[] => (t() ? [{ key: "head", head: true }, ...timeline(), ...(t()!.steps?.length ? [{ key: "activity", activity: true as const }] : [])] : []));
+  const list = computed((): TaskRow[] => (t() ? [{ key: "head", head: true }, ...(timeline().length ? [{ key: "talk", section: true as const }] : []), ...timeline(), ...(t()!.steps?.length ? [{ key: "activity", activity: true as const }] : [])] : []));
   const rowCount = computed(() => list().length);
   effect(() => { rowCount(); if (untracked(atEnd)) setTimeout(() => page?.scrollToEnd({ animated: false }), 40); });
   const taskRow = (row: TaskRow): JSX.Element => {
@@ -2610,11 +2610,21 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
       </View>
     );
     if ("activity" in row) return (
-      <View style={{ marginTop: 24, gap: 6 }}>
-        <Button label={L("Activity", "运行记录")} variant="ghost" onPress={() => showActivity.set(!showActivity())} />
-        <If when={showActivity()}><Each of={t()!.steps ?? []}>{(st) => <Text style={{ fontSize: 13, lineHeight: 20, color: colors.muted }}>{`${st().day ?? ""} ${st().time ?? ""}  ${st().text}`}</Text>}</Each></If>
+      <View style={{ marginTop: 28, gap: 8 }}>
+        <SectionHead testID="task-activity-toggle" label={L("Activity", "运行记录")} count={t()!.steps?.length ?? 0} open={showActivity()} onPress={() => { const open = !showActivity(); showActivity.set(open); if (open) setTimeout(() => page?.scrollToEnd({ animated: !reduceMotion() }), 40); }} />
+        <If when={showActivity()}>
+          <View style={{ gap: 2, paddingLeft: 2 }}>
+            <Each of={t()!.steps ?? []}>{(st) => (
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                <Text style={{ flexShrink: 0, width: 92, fontSize: 12.5, lineHeight: 20, color: colors.faint, fontVariant: ["tabular-nums"] }}>{`${st().day ?? ""} ${st().time ?? ""}`.trim()}</Text>
+                <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, lineHeight: 20, color: colors.muted }}>{st().text}</Text>
+              </View>
+            )}</Each>
+          </View>
+        </If>
       </View>
     );
+    if ("section" in row) return <View style={{ marginTop: 18 }}><SectionHead testID="task-talk-head" label={L("Conversation", "对话")} /></View>;
     if ("day" in row) return <Text style={{ alignSelf: "center", fontSize: 13, color: colors.faint, marginTop: 22, marginBottom: 8 }}>{dayLabel(row.day)}</Text>;
     const e = row.event;
     if (e.from === "owner") return <OwnerBubble hub={props.hub} event={e} />;
@@ -8527,13 +8537,31 @@ function App() {
 
 mount(App);
 
+/** A small section label on the task page: a quiet uppercase-weight title, an optional count or detail, and, when it
+ * folds a section, a chevron that turns with it. The whole row is the hit target. */
+function SectionHead(props: { label: string; detail?: string; count?: number; open?: boolean; onPress?: () => void; testID?: string }) {
+  const foldable = () => props.onPress !== undefined;
+  return (
+    <View testID={props.testID} role={foldable() ? "button" : undefined} accessibilityState={foldable() ? { expanded: !!props.open } : undefined}
+      onPress={props.onPress} hoverStyle={foldable() ? { opacity: 0.8 } : undefined}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", paddingVertical: 2, cursor: foldable() ? "pointer" : undefined }}>
+      <Text style={{ fontSize: 12, fontWeight: "600", letterSpacing: 0.3, color: colors.muted }}>{props.label}</Text>
+      <If when={props.count}><Text style={{ fontSize: 12, color: colors.faint, fontVariant: ["tabular-nums"] }}>{String(props.count)}</Text></If>
+      <If when={props.detail}><Text style={{ fontSize: 12, color: colors.faint }}>{"· " + props.detail}</Text></If>
+      <If when={foldable()}>
+        <View style={{ transform: [{ rotate: props.open ? "0deg" : "-90deg" }] }}><Icon name="chevron-down" size={11} tint={colors.faint} /></View>
+      </If>
+    </View>
+  );
+}
+
 /** The running agent's plan as a checklist: a filled check when done, a spinner on the step in progress, an empty ring
  * for what is still ahead. A count above it says how far along the run is. */
 function PlanList(props: { items: { text: string; state: "done" | "active" | "todo" }[] }) {
   const done = () => props.items.filter((i) => i.state === "done").length;
   return (
     <View testID="task-plan" style={{ marginTop: 14, paddingHorizontal: 14, paddingVertical: 12, gap: 8, borderRadius: radius.inset, backgroundColor: colors.inset }}>
-      <Text style={{ fontSize: 12.5, fontWeight: "600", color: colors.muted }}>{L(`Plan · ${done()} of ${props.items.length} done`, `计划 · 已完成 ${done()}/${props.items.length}`)}</Text>
+      <SectionHead label={L("Plan", "计划")} detail={L(`${done()} of ${props.items.length} done`, `已完成 ${done()}/${props.items.length}`)} />
       <Each of={props.items}>
         {(it) => (
           <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 9 }}>

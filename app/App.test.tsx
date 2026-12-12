@@ -549,10 +549,28 @@ describe("channel", () => {
     }, width: 1200, height: 800, platform: "macos" });
     await app.press("text:截图检查 gallery");
     await app.waitFor("id:task-plan");
-    expect(app.shows("text:Plan · 2 of 5 done")).toBe(true);
+    expect(app.shows("text:Plan")).toBe(true);
+    expect(app.shows("text:· 2 of 5 done")).toBe(true);
     expect(app.shows("text:Building the plan checklist")).toBe(true);
     expect(app.shows("text:Open the PR")).toBe(true);
     if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-plan.png`).catch(() => {});
+  });
+
+  test("a task page labels its conversation and folds the activity log behind a counted section head", async () => {
+    const said = [{ id: "s1", ts: ts(5), from: "dev@linux-box", kind: "notice", ref: "T-0007", text: "Started on the gallery screenshots" }];
+    const app = await open("./App.tsx", { storage: STORAGE, network: {
+      ...hub([], said),
+      [`GET ${URL}/api/status`]: { body: { ...status, active: [{ ...status.active[0], state: "active", started: ts(1),
+        steps: [{ day: "12-12", time: "15:01", text: "Read the screenshots" }, { day: "12-12", time: "15:04", text: "Opened the PR" }] }] } },
+    }, width: 1200, height: 800, platform: "macos" });
+    await app.press("text:截图检查 gallery");
+    await app.waitFor("id:task-activity-toggle");
+    expect(app.shows("id:task-talk-head")).toBe(true);
+    expect(app.shows("text:Opened the PR")).toBe(false);
+    await app.screenshot("/tmp/noop-frame.png").catch(() => {}); // a frame must land before the press registers
+    await app.press("id:task-activity-toggle");
+    await app.waitFor("text:Opened the PR");
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-sections.png`).catch(() => {});
   });
 
   test("a task page's box takes a pasted image and sends it with the words, landing on the end", async () => {
