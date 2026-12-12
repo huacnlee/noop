@@ -994,7 +994,8 @@ describe("channel", () => {
       await app.press("label:All tasks");
       await app.waitFor("Release NsVim v0.2.7");
       // a frame has to land before the trigger takes a press in the headless window; a capture waits for one
-      await app.screenshot(`${process.env.NOOP_SHOT ?? "/tmp"}/task-filter-closed-${scheme}.png`);
+      // without --target there is no platform to draw, and no frame to wait for either
+      await app.screenshot(`${process.env.NOOP_SHOT ?? "/tmp"}/task-filter-closed-${scheme}.png`).catch(() => {});
       await app.press("id:task-filter");
       await app.waitFor("id:task-filter-done");
       await app.press("id:task-filter-done");
