@@ -601,6 +601,24 @@ describe("channel", () => {
     await app.waitUntil(() => app.shows("text:All checks pass."));
   });
 
+  test("a main-chat message about a task names the task and its state on a light line that opens it", async () => {
+    const said = [{ id: "r1", ts: ts(5), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: "Opened PR #42 and asked about the release." }];
+    for (const scheme of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+        ...hub([], said),
+        [`GET ${URL}/api/status`]: { body: { ...status, recent: [{ ...status.recent[0], state: "blocked" }] } },
+        [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "blocked", created: ts(1), runs: [] } },
+      } });
+      app.setColorScheme(scheme);
+      await app.waitFor("id:task-ref-T-0005");
+      expect(app.shows("text:· Needs your decision")).toBe(true);
+      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-ref-${scheme}.png`).catch(() => {});
+      await app.screenshot("/tmp/noop-frame.png").catch(() => {}); // a frame must land before the press registers
+      await app.press("id:task-ref-T-0005");
+      await app.waitFor("id:task-head");
+    }
+  });
+
   test("a task page's box takes a pasted image and sends it with the words, landing on the end", async () => {
     const posts: { text: string; attachments?: string[] }[] = [];
     const said = Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, ts: ts(10 + i), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: `Task line ${i}\n${"Longer progress text. ".repeat(6)}` }));

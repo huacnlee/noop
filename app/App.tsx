@@ -1789,6 +1789,8 @@ function Message(props: {
   /** Unread on this device; the dot by the name and the action under the message. */
   unread?: () => boolean;
   onToggleRead?: () => void;
+  /** In the main chat: a message about a task carries a light line naming the task and its state, pressed to open it. */
+  taskRef?: boolean;
 }) {
   const e = props.event;
   const selection = props.selection ?? new Map<string, Signal<Set<string>>>();
@@ -1904,10 +1906,34 @@ function Message(props: {
         ) : (
           body
         )}
+        <If when={props.taskRef && replyable ? taskOf(props.hub, e.ref!) : null}>
+          {(t) => <TaskRefLine id={e.ref!} title={t().title} state={t().state} />}
+        </If>
         <If when={touch && e.text.trim()}>
           <MsgActions id={e.id} text={e.text} show={() => touch || over()} unread={props.unread} onToggleRead={props.onToggleRead} onReply={e.ref && !(ask && !done()) ? () => props.onReply(e.ref!, replyable ? firstLine(e.text) : undefined) : undefined} />
         </If>
       </View>
+    </View>
+  );
+}
+
+/** A task the dashboard carries, by id. */
+function taskOf(hub: Hub, id: string): { title: string; state?: string } | null {
+  const s = hub.status();
+  return [...(s?.active ?? []), ...(s?.recent ?? [])].find((t) => t.id === id) ?? null;
+}
+
+/** "chat icon  Task title · Needs your decision": which task a main-chat message is about, inline and light, not a card. */
+function TaskRefLine(props: { id: string; title: string; state?: string }) {
+  const st = () => STATE_OF()[props.state ?? ""];
+  return (
+    <View role="link" testID={`task-ref-${props.id}`} accessibilityLabel={L(`Open task ${props.id}: ${props.title}`, `打开任务 ${props.id}：${props.title}`)} onPress={() => taskLink(props.id)}
+      hoverStyle={{ opacity: 0.75 }} style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", marginTop: 6, cursor: "pointer" }}>
+      <Icon name="chat" size={13} tint={colors.faint} />
+      <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 12.5, color: colors.muted, cursor: "pointer" }}>{props.title}</Text>
+      <If when={st()}>
+        <Text style={{ flexShrink: 0, fontSize: 12.5, color: props.state === "blocked" ? colors.warn : props.state === "failed" ? colors.danger : colors.faint, cursor: "pointer" }}>{`· ${st()![0]}`}</Text>
+      </If>
     </View>
   );
 }
@@ -7491,6 +7517,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                           onAnswer={answer}
                           onReply={reply}
                           selection={proposalSelection}
+                          taskRef
                           unread={() => reads.loaded() && !isRead(row.event, reads.state())}
                           onToggleRead={() => reads.toggle(row.event)}
                         />
