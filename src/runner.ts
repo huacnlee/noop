@@ -274,6 +274,8 @@ export function stripImages(line: string): string {
   return hit ? JSON.stringify(e) : line;
 }
 
+const CLAUDE_PROMPT_BLOCKED = "Claude’s prompt hook blocked the request before it reached the model";
+
 /** A run that died before reaching the provider — no tokens spent, no tool ran, so it is safe to spawn again. */
 const UNREACHABLE = /Can't reach the API server|workspace routing discovery failed|connection_failed|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|getaddrinfo/i;
 
@@ -331,6 +333,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const act = { at: Date.now(), step: undefined as string | undefined, steps: 0, model: startModel(cli, cmd, extraEnv.CODEX_HOME), plan: undefined as PlanItem[] | undefined };
   const inFlight = new Map<string, string>(); // tool_use id → tool name, until its result comes back
   let resultText: string | undefined, assistantText = "", turnErrors = "", seenTurnError = "";
+  let promptBlocked = false;
   const touch = () => {
     act.at = Date.now();
     if (tid) agentActivity.set(tid, { at: new Date(act.at).toISOString(), step: act.step, steps: act.steps, model: act.model, plan: act.plan });
@@ -338,7 +341,20 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   touch();
   const onLine = (line: string) => {
     let e: any;
-    try { e = JSON.parse(line); } catch { return; }
+    try { e = JSON.parse(line); } catch { return line; }
+    if (cli === "claude") {
+      const field = e.type === "result" && e.num_turns === 0 ? "result"
+        : e.type === "system" && e.subtype === "informational" && e.level === "warning" ? "content" : undefined;
+      if (field && typeof e[field] === "string" && e[field].startsWith("UserPromptSubmit operation blocked by hook:")) {
+        // Claude can include the submitted prompt in both events. Keep it out of result parsing and the log.
+        e[field] = CLAUDE_PROMPT_BLOCKED;
+        line = JSON.stringify(e);
+        if (field === "result") {
+          promptBlocked = true;
+          return line;
+        }
+      }
+    }
     if (codexJson) {
       const text = codexMessage(e);
       if (text !== undefined) assistantText += text + "\n\n";
@@ -346,7 +362,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       // empty run can still be retried, but put them in the text classify reads.
       const failure = codexTurnError(e);
       if (failure && failure !== seenTurnError) { seenTurnError = failure; turnErrors += `ERROR: ${failure}\n`; }
-      return;
+      return line;
     }
     if (agyJson) {
       const m = agyInitModel(e);
@@ -362,15 +378,15 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
           if (!inFlight.has(step.id) && step.state === "DONE") { act.step = toolStep(step.name, step.input); act.steps++; }
           inFlight.delete(step.id);
         }
-        return;
+        return line;
       }
       const delta = agyTextDelta(e);
-      if (delta !== undefined) { assistantText += delta; return; }
+      if (delta !== undefined) { assistantText += delta; return line; }
       const text = agyResult(e);
       if (text) resultText = resultText === undefined ? text : `${resultText}\n\n${text}`;
       const failure = agyError(e);
       if (failure && failure !== seenTurnError) { seenTurnError = failure; turnErrors += `ERROR: ${failure}\n`; }
-      return;
+      return line;
     }
     if (e.type === "system" && e.subtype === "init" && e.model) act.model = String(e.model);
     if (e.type === "assistant") {
@@ -390,6 +406,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       const text = typeof e.result === "string" ? e.result : "";
       resultText = resultText === undefined ? text : `${resultText}\n\n${text}`;
     }
+    return line;
   };
   // the log exists from the start and grows with stdout, so a long or killed run still leaves its transcript;
   // a failed write only loses that early copy, the full log is written again at exit
@@ -402,17 +419,22 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
     let all = "", buf = "";
     for await (const chunk of stream) {
       const t = dec.decode(chunk, { stream: true });
-      all += t;
       if (lines) {
         buf += t;
         const parts = buf.split("\n");
         buf = parts.pop()!;
-        parts.forEach(onLine);
-        if (log && parts.length) logPart(parts.map(stripImages).join("\n") + "\n");
-      } else if (log) logPart(t);
+        if (parts.length) {
+          const records = parts.map((line) => stripImages(onLine(line))).join("\n") + "\n";
+          all += records;
+          if (log) logPart(records);
+        }
+      } else {
+        all += t;
+        if (log) logPart(t);
+      }
       touch();
     }
-    if (lines && buf) onLine(buf);
+    if (lines && buf) all += stripImages(onLine(buf));
     return all;
   };
 
@@ -433,9 +455,13 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   clearTimeout(timer);
   clearInterval(watch);
   if (tid) agentActivity.delete(tid);
-  const logged = json ? raw.split("\n").map(stripImages).join("\n") : raw;
-  writeFileSync(logFile, `$ ${cmd.join(" ")}\n(exit ${code})\n\n${logged}\n\n[stderr]\n${err}`);
-  const out = json ? `${resultText ?? assistantText}${turnErrors}` : raw;
+  writeFileSync(logFile, `$ ${cmd.join(" ")}\n(exit ${code})\n\n${raw}\n\n[stderr]\n${err}`);
+  const response = resultText ?? assistantText;
+  const blockedResult: Result = { status: "failed", summary: CLAUDE_PROMPT_BLOCKED };
+  const text = promptBlocked && !response.trim()
+    ? `\`\`\`json\n${JSON.stringify(blockedResult)}\n\`\`\``
+    : response;
+  const out = json ? text + turnErrors : raw;
   if (timedOut) return `${out}${RUN_LIMIT} hit the ${Math.round(timeoutMs / 60_000)}-minute work limit${act.step ? `; last step: ${act.step}` : ""}`;
   if (stalled) return `${out}${STALLED} no output for ${Math.round(stallMs / 60_000)} minutes${act.step ? `; last step: ${act.step}` : ""}`;
   // A provider occasionally answers with an empty completion (no text, no tool call, exit 0) and Claude Code's own
