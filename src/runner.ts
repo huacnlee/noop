@@ -7,7 +7,7 @@ import { agyError, agyInitModel, agyResult, agySettingsJson, agyTextDelta, agyTo
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  type Cfg, HOME_DIR, L, P, ROOT, agentActivity, agentName, precedents, readAll, MEMORY_KEEP, readIf, unshim, readTail, recentJournal, signature,
+  type Cfg, type PlanItem, HOME_DIR, L, P, ROOT, agentActivity, agentName, precedents, readAll, MEMORY_KEEP, readIf, unshim, readTail, recentJournal, signature,
   promptStdin,
 } from "./core";
 import { agyDenied, claudeDisallowed } from "./gates";
@@ -238,6 +238,18 @@ export function workspaceNote(meta: Record<string, string | undefined>, root = R
 export const agentProcs = new Map<string, { kill: (sig?: number | NodeJS.Signals) => void }>();
 
 /** One line saying what a tool call does ("gh pr checks 814 -R longbridge/nsh", "读 src/cli.ts"), for "最近在做". */
+/** A TodoWrite call's list as the run's plan; null when it carries none. Long items are cut so the heartbeat stays small. */
+export function planOf(input: any): PlanItem[] | null {
+  const todos = Array.isArray(input?.todos) ? input.todos : null;
+  if (!todos?.length) return null;
+  return todos.slice(0, 20).flatMap((t: any) => {
+    const text = String(t?.status === "in_progress" && t?.activeForm ? t.activeForm : t?.content ?? "").trim();
+    if (!text) return [];
+    const state = t.status === "completed" ? "done" : t.status === "in_progress" ? "active" : "todo";
+    return [{ text: text.length > 120 ? text.slice(0, 119) + "…" : text, state } as PlanItem];
+  });
+}
+
 function toolStep(name: string, input: any): string {
   const i = input ?? {};
   const v = i.description || i.command || i.CommandLine || i.file_path || i.path || i.Path || i.TargetFile || i.pattern || i.Pattern || i.url || i.Url || i.query || i.Query || i.prompt || i.Prompt || "";
@@ -316,12 +328,12 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   // what the agent is doing: every chunk of output is a sign of life; Claude/Agy streams also name each step
   const codexJson = cli === "codex" && cmd.includes("--json");
   const json = cmd.includes("stream-json") || codexJson;
-  const act = { at: Date.now(), step: undefined as string | undefined, steps: 0, model: startModel(cli, cmd, extraEnv.CODEX_HOME) };
+  const act = { at: Date.now(), step: undefined as string | undefined, steps: 0, model: startModel(cli, cmd, extraEnv.CODEX_HOME), plan: undefined as PlanItem[] | undefined };
   const inFlight = new Map<string, string>(); // tool_use id → tool name, until its result comes back
   let resultText: string | undefined, assistantText = "", turnErrors = "", seenTurnError = "";
   const touch = () => {
     act.at = Date.now();
-    if (tid) agentActivity.set(tid, { at: new Date(act.at).toISOString(), step: act.step, steps: act.steps, model: act.model });
+    if (tid) agentActivity.set(tid, { at: new Date(act.at).toISOString(), step: act.step, steps: act.steps, model: act.model, plan: act.plan });
   };
   touch();
   const onLine = (line: string) => {
@@ -364,7 +376,10 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
     if (e.type === "assistant") {
       if (e.message?.model && !e.parent_tool_use_id) act.model = String(e.message.model);
       for (const c of e.message?.content ?? []) {
-        if (c.type === "tool_use") { inFlight.set(c.id, c.name); act.step = toolStep(c.name, c.input); act.steps++; }
+        if (c.type === "tool_use") {
+          inFlight.set(c.id, c.name); act.step = toolStep(c.name, c.input); act.steps++;
+          if (c.name === "TodoWrite" && !e.parent_tool_use_id) act.plan = planOf(c.input) ?? act.plan;
+        }
         else if (c.type === "text" && !e.parent_tool_use_id) assistantText += c.text;
       }
     } else if (e.type === "user") {
