@@ -2563,6 +2563,20 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
     }
     return out;
   });
+  /** The questions this task put to the owner, oldest first, each with its answer (or that it still waits), and the last run's
+   *  result: the head sums up what was decided and where it ended, so the owner need not read the whole conversation. */
+  const decisions = computed(() => {
+    const seen = new Set<string>(), all = talk(), out: { ref: string; ts: string; question: string; answer: string | null; ignored: boolean }[] = [];
+    for (const e of all) {
+      if (!isAsk(e) || seen.has(e.ref!)) continue;
+      seen.add(e.ref!);
+      const a = answerOf(merge(props.hub.events(), all), e.ref!);
+      const opt = a && a !== IGNORE ? optionText(e, a.split(/[\s,，]/)[0]) : "";
+      out.push({ ref: e.ref!, ts: e.ts, question: askLine(e.text) || e.ref!, answer: a === null ? null : a === IGNORE ? L("Ignored", "忽略") : opt && opt !== choiceLabel(a) ? opt : answerText(`${e.ref} ${a}`), ignored: a === IGNORE });
+    }
+    return out;
+  });
+  const lastRun = computed(() => { const r = older()?.runs ?? t()?.runs ?? []; const x = r[r.length - 1]; return x && t()?.state !== "active" && x.summary ? x : null; });
   const conversation = computed(() => taskConversation({ ...older(), ...t(), id: props.id, title: t()?.title ?? "", agent: t()?.agent ?? "", request: older()?.request ?? t()?.request, runs: older()?.runs ?? t()?.runs }, talk()));
   const timeline = computed(() => rows(conversation()));
   const settled = computed(() => answeredIds(merge(props.hub.events(), talk())));
@@ -2660,6 +2674,9 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
         </If>
         <If when={t()!.state === "active" && t()!.activity?.plan?.length ? t()!.activity!.plan! : null}>
           {(plan) => <PlanList items={plan()} />}
+        </If>
+        <If when={decisions().length ? decisions() : null}>
+          {(items) => <TaskDecisions items={items()} result={lastRun()} pending={(ref) => !settled().has(ref)} />}
         </If>
         <If when={outputs().length ? outputs() : null}>
           {(paths) => <TaskOutputs hub={props.hub} paths={paths()} />}
@@ -8622,6 +8639,41 @@ function SectionHead(props: { label: string; detail?: string; count?: number; op
 
 /** A task's reports and files under a small head, hung off a thin rail on the left like a task's own outputs; a report
  * opens in the reader, a file opens itself. Three at most, the rest behind "Show all". */
+/** The head's "Decisions & updates": each question the task asked, a time, and what the owner chose (or that it waits),
+ *  then where the last run ended. A small mark tells answered, waiting and ignored apart by shape, not only by color. */
+function TaskDecisions(props: { items: { ref: string; ts: string; question: string; answer: string | null; ignored: boolean }[]; result: { ts: string; status: string; summary: string } | null; pending: (ref: string) => boolean }) {
+  const row = (mark: JSX.Element, time: string, title: string, detail: string, tint: string, testID: string) => (
+    <View testID={testID} style={{ flexDirection: "row", alignItems: "flex-start", gap: 9 }}>
+      <View style={{ width: 16, height: 20, alignItems: "center", justifyContent: "center" }}>{mark}</View>
+      <View style={{ flexShrink: 1, minWidth: 0, flexGrow: 1, gap: 1 }}>
+        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+          <Text style={{ flexShrink: 1, minWidth: 0, flexGrow: 1, fontSize: 13.5, lineHeight: 20, color: colors.text }}>{title}</Text>
+          <Text style={{ flexShrink: 0, fontSize: 12, color: colors.faint, fontVariant: ["tabular-nums"] }}>{time}</Text>
+        </View>
+        <Text style={{ fontSize: 13, lineHeight: 19, color: tint }}>{detail}</Text>
+      </View>
+    </View>
+  );
+  const ring = (c: string) => <View style={{ width: 13, height: 13, borderRadius: 7, borderWidth: 1.5, borderColor: c }} />;
+  const check = (c: string) => <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: c, alignItems: "center", justifyContent: "center" }}><Icon name="check" size={9} tint="#ffffff" weight={3} /></View>;
+  const failed = () => props.result && /fail|error/i.test(props.result.status);
+  return (
+    <View testID="task-decisions" style={{ marginTop: 18, gap: 8 }}>
+      <SectionHead label={L("Decisions & updates", "决定与更新")} count={props.items.length} />
+      <View style={{ gap: 10 }}>
+        <Each of={props.items}>
+          {(d) => d().answer === null
+            ? row(ring(colors.warn), clock(d().ts), d().question, props.pending(d().ref) ? L(`${d().ref} · Needs your decision`, `${d().ref} · 等你决定`) : d().ref, colors.warn, "task-decision")
+            : row(d().ignored ? ring(colors.faint) : check(colors.up), clock(d().ts), d().question, `${d().ref} · ${d().answer}`, colors.muted, "task-decision")}
+        </Each>
+        <If when={props.result}>
+          {(r) => row(failed() ? <Icon name="close" size={12} tint={colors.danger} weight={2.5} /> : check(colors.muted), clock(r().ts), L("Result", "结果"), firstLine(r().summary), failed() ? colors.danger : colors.muted, "task-result")}
+        </If>
+      </View>
+    </View>
+  );
+}
+
 function TaskOutputs(props: { hub: Hub; paths: string[] }) {
   const all = signal(false);
   const shown = () => (all() ? props.paths : props.paths.slice(0, 3));

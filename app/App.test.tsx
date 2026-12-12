@@ -619,6 +619,31 @@ describe("channel", () => {
     }
   });
 
+  test("a task page sums up its decisions, their answers and the last result under Decisions & updates", async () => {
+    const said = [
+      { id: "d1", ts: ts(5), from: "dev@linux-box", kind: "decision", ref: "D-0101", text: "Merge NSH #5771 now?\n\nDetails", options: ["A: Merge now — ships today", "B: Wait — keeps it open"] },
+      { id: "d2", ts: ts(6), from: "owner", kind: "owner", text: "D-0101 A" },
+      { id: "d3", ts: ts(7), from: "dev@linux-box", kind: "decision", ref: "D-0102", text: "Release it this week?", options: ["A: Yes", "B: No"] },
+    ];
+    for (const scheme of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+        ...hub([], said),
+        [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "blocked", created: ts(1), decisions: ["D-0101", "D-0102"],
+          runs: [{ ts: ts(8), host: "linux-box", cli: "claude", status: "needs_decision", summary: "Opened PR #5771; waiting on the release question." }] } },
+      } });
+      app.setColorScheme(scheme);
+      await app.waitFor("text:T-0005 >> nth=0");
+      await app.press("text:T-0005 >> nth=0");
+      await app.waitFor("id:task-decisions");
+      expect(app.shows("text:Decisions & updates")).toBe(true);
+      expect(app.count("id:task-decision")).toBe(2);
+      await app.waitFor("text:/D-0101 · A: Merge now/");
+      await app.waitFor("text:/D-0102 · Needs your decision/");
+      await app.waitFor("id:task-result");
+      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-decisions-${scheme}.png`).catch(() => {});
+    }
+  });
+
   test("a task page's box takes a pasted image and sends it with the words, landing on the end", async () => {
     const posts: { text: string; attachments?: string[] }[] = [];
     const said = Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, ts: ts(10 + i), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: `Task line ${i}\n${"Longer progress text. ".repeat(6)}` }));
