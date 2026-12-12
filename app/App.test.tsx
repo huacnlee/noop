@@ -563,7 +563,7 @@ describe("channel", () => {
       [`GET ${URL}/api/status`]: { body: { ...status, active: [{ ...status.active[0], state: "active", started: ts(1),
         steps: [{ day: "12-12", time: "15:01", text: "Read the screenshots" }, { day: "12-12", time: "15:04", text: "Opened the PR" }] }] } },
     }, width: 1200, height: 800, platform: "macos" });
-    await app.press("text:截图检查 gallery");
+    await app.press("text:截图检查 gallery >> nth=0");
     await app.waitFor("id:task-activity-toggle");
     expect(app.shows("id:task-talk-head")).toBe(true);
     expect(app.shows("text:Opened the PR")).toBe(false);
