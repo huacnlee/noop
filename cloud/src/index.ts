@@ -998,7 +998,7 @@ export class Hub extends DurableObject<Env> {
     }
     if (p === "/api/settings" && m === "GET") return json(this.get("settings") ?? { current: {}, effective: {}, options: {} });
     if (p === "/api/tasks" && m === "GET") {
-      return json(taskHistory(this.mcp.store(), { query: url.searchParams.get("q") ?? "", offset: Number(url.searchParams.get("offset")), limit: Number(url.searchParams.get("limit")) }));
+      return json(taskHistory(this.mcp.store(), { query: url.searchParams.get("q") ?? "", offset: Number(url.searchParams.get("offset")), limit: Number(url.searchParams.get("limit")), state: url.searchParams.get("state") ?? "" }));
     }
     if (p === "/api/tasks/get" && m === "GET") {
       const t = taskInfo(this.mcp.store(), url.searchParams.get("id") ?? "");

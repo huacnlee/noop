@@ -129,14 +129,21 @@ function lastRunSummary(text: string): string | undefined {
 }
 
 /** Every task the fleet has, newest first, a page at a time. */
-export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number } = {}) {
+/** The history's status filter: each choice and the task states it covers. */
+export const HISTORY_FILTERS: Record<string, string[]> = {
+  active: ["active"], waiting: ["inbox", "waiting", "nohost", "parked"], blocked: ["blocked"], done: ["done"], failed: ["failed", "cancelled"],
+};
+
+export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number; state?: string } = {}) {
   const q = (opts.query ?? "").trim().toLowerCase();
+  const states = HISTORY_FILTERS[opts.state ?? ""];
   const seen = new Set<string>();
   const all = HISTORY_STATES.flatMap((s) => st.list(`tasks/${s}/`)
     .filter((f) => /^tasks\/[^/]+\/T-[^/]*\.md$/.test(f.path) && (s !== "rejected" || /^cancelled:/m.test(f.text)))
     .map((f) => historyRow(f, s)))
     .filter((t) => !seen.has(t.id) && !!seen.add(t.id)) // a task copied in two folders mid-sync shows once
     .filter((t) => !q || `${t.id} ${t.title} ${t.agent ?? ""}`.toLowerCase().includes(q))
+    .filter((t) => !states || states.includes(String(t.state ?? "")))
     .sort((a, b) => String(b.updated ?? "").localeCompare(String(a.updated ?? "")));
   const offset = Math.max(0, Number(opts.offset) || 0), limit = Math.max(1, Math.min(Number(opts.limit) || 50, 200));
   return { tasks: all.slice(offset, offset + limit), total: all.length };
