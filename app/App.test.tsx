@@ -573,6 +573,34 @@ describe("channel", () => {
     if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-sections.png`).catch(() => {});
   });
 
+  test("a task page lists its reports and files under Outputs, newest first, and opens a report in the reader", async () => {
+    const said = [
+      { id: "o1", ts: ts(5), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: "First pass", attachments: ["/media/1762650000000-first-pass.md", "/media/1762650000001-shot.png"] },
+      { id: "o2", ts: ts(6), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: "Logs", attachments: ["/media/1762650000002-build.log"] },
+      { id: "o3", ts: ts(7), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: "Final", attachments: ["/media/1762650000003-final-review.md", "/media/1762650000009-first-pass.md"] },
+      { id: "o4", ts: ts(8), from: "owner", kind: "owner", ref: "T-0005", text: "mine", attachments: ["/media/1762650000004-owner-notes.md"] },
+    ];
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+      ...hub([], said),
+      [`GET ${URL}/media/*`]: { body: "# Final review\n\nAll checks pass." },
+      [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "done", created: ts(1), runs: [] } },
+    } });
+    await app.waitFor("text:T-0005 >> nth=0");
+    await app.press("text:T-0005 >> nth=0");
+    await app.waitFor("id:task-outputs");
+    expect(app.shows("text:Outputs")).toBe(true);
+    // the image stays in the conversation, the owner's own file is not an output
+    expect(app.count("id:task-output")).toBe(3);
+    const at = (name: string) => app.layout(`text:${name} >> nth=0`)!.y;
+    // a report sent again (uploaded anew) lists once, at its newest place
+    expect(at("first-pass")).toBeLessThan(at("final-review"));
+    expect(at("final-review")).toBeLessThan(at("build.log"));
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-outputs.png`).catch(() => {});
+    await app.screenshot("/tmp/noop-frame.png").catch(() => {}); // a frame must land before the press registers
+    await app.press("id:task-output >> nth=0");
+    await app.waitUntil(() => app.shows("text:All checks pass."));
+  });
+
   test("a task page's box takes a pasted image and sends it with the words, landing on the end", async () => {
     const posts: { text: string; attachments?: string[] }[] = [];
     const said = Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, ts: ts(10 + i), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: `Task line ${i}\n${"Longer progress text. ".repeat(6)}` }));

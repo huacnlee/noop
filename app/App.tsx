@@ -882,10 +882,10 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
  * An attachment the client cannot show inline (a log, a patch, a pptx, a pdf): a card that opens the authenticated file
  * itself, instead of handing it to the image decoder and reporting the load as an expired image.
  */
-function FileAttachment(props: { src: string; name: string }) {
+function FileAttachment(props: { src: string; name: string; testID?: string }) {
   return (
     <View
-      testID="file-attachment"
+      testID={props.testID ?? "file-attachment"}
       role="button"
       accessibilityLabel={L(`Open ${props.name}`, `打开 ${props.name}`)}
       onPress={() => void openUrl(props.src).catch(() => {})}
@@ -1172,12 +1172,12 @@ function PastedDoc(props: { name: string; size: number }) {
   );
 }
 
-function DocAttachment(props: { src: string; name: string }) {
+function DocAttachment(props: { src: string; name: string; testID?: string }) {
   const active = () => reading()?.src === props.src && reading()?.at === readerAt();
   const stem = () => props.name.replace(/\.(md|markdown)$/i, "");
   return (
     <View
-      testID="doc-attachment"
+      testID={props.testID ?? "doc-attachment"}
       role="button"
       accessibilityLabel={L(`Open ${props.name}`, `打开 ${props.name}`)}
       accessibilityState={{ selected: active() }}
@@ -2527,6 +2527,16 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
     const refs = new Set([props.id, ...(older()?.decisions ?? []), ...(t()?.decision ? [t()!.decision!] : [])]);
     return merge(merge(older()?.events ?? [], props.hub.events()), saying()).filter((e) => !!e.ref && refs.has(e.ref) && (e.thread || !(isHub(e.from) && e.kind === "system")));
   });
+  /** What the task produced: the reports and files the team attached to it, newest first, each name once: a rewritten report is uploaded anew and only its newest copy lists (images stay in
+   *  the conversation). The head lists them so a finished task's result is one press away, not a scroll down. */
+  const outputs = computed(() => {
+    const seen = new Set<string>(), out: string[] = [];
+    for (const e of [...talk()].reverse()) {
+      if (e.from === "owner") continue;
+      for (const p of [...(e.attachments ?? [])].reverse()) if (!isImage(p) && !isVideo(p) && !seen.has(attachmentName(p))) { seen.add(attachmentName(p)); out.push(p); }
+    }
+    return out;
+  });
   const conversation = computed(() => taskConversation({ ...older(), ...t(), id: props.id, title: t()?.title ?? "", agent: t()?.agent ?? "", request: older()?.request ?? t()?.request, runs: older()?.runs ?? t()?.runs }, talk()));
   const timeline = computed(() => rows(conversation()));
   const settled = computed(() => answeredIds(merge(props.hub.events(), talk())));
@@ -2624,6 +2634,9 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
         </If>
         <If when={t()!.state === "active" && t()!.activity?.plan?.length ? t()!.activity!.plan! : null}>
           {(plan) => <PlanList items={plan()} />}
+        </If>
+        <If when={outputs().length ? outputs() : null}>
+          {(paths) => <TaskOutputs hub={props.hub} paths={paths()} />}
         </If>
         <If when={t()!.state === "nohost"}>
           <View testID="task-nohost" style={{ marginTop: 16, paddingHorizontal: 14, paddingVertical: 11, borderRadius: radius.inset, backgroundColor: tints.warn }}>
@@ -8576,6 +8589,31 @@ function SectionHead(props: { label: string; detail?: string; count?: number; op
       <If when={foldable()}>
         <View style={{ transform: [{ rotate: props.open ? "0deg" : "-90deg" }] }}><Icon name="chevron-down" size={11} tint={colors.faint} /></View>
       </If>
+    </View>
+  );
+}
+
+/** A task's reports and files under a small head, hung off a thin rail on the left like a task's own outputs; a report
+ * opens in the reader, a file opens itself. Three at most, the rest behind "Show all". */
+function TaskOutputs(props: { hub: Hub; paths: string[] }) {
+  const all = signal(false);
+  const shown = () => (all() ? props.paths : props.paths.slice(0, 3));
+  return (
+    <View testID="task-outputs" style={{ marginTop: 18, gap: 8 }}>
+      <SectionHead label={L("Outputs", "产物")} count={props.paths.length} />
+      <View style={{ gap: 6, paddingLeft: 12, borderLeftWidth: 1.5, borderLeftColor: alpha(colors.text, 0.1), marginLeft: 4 }}>
+        <Each of={shown()}>
+          {(p) => {
+            const src = mediaUrl(props.hub.cfg.url, props.hub.cfg.token, p());
+            return isDoc(p()) ? <DocAttachment testID="task-output" src={src} name={attachmentName(p())} /> : <FileAttachment testID="task-output" src={src} name={attachmentName(p())} />;
+          }}
+        </Each>
+        <If when={props.paths.length > 3 && !all()}>
+          <View testID="task-outputs-more" role="button" onPress={() => all.set(true)} hoverStyle={{ opacity: 0.8 }} style={{ alignSelf: "flex-start", paddingVertical: 2, cursor: "pointer" }}>
+            <Text style={{ fontSize: 12.5, color: colors.muted }}>{L(`Show all ${props.paths.length}`, `显示全部 ${props.paths.length} 个`)}</Text>
+          </View>
+        </If>
+      </View>
     </View>
   );
 }
