@@ -2223,10 +2223,15 @@ const HISTORY_FILTER = (): [string, string, IndicatorStatus][] => [
   ["done", L("Done", "完成"), "done"],
   ["failed", L("Failed or cancelled", "失败或取消"), "error"],
 ];
+/** The history's order: id and label (cloud/src/tools.ts taskHistory sorts). */
+const HISTORY_SORT = (): [string, string][] => [
+  ["", L("Recently updated", "最近更新")],
+  ["created", L("Recently created", "最近创建")],
+];
 const historyFilterLabel = (id: string) => HISTORY_FILTER().find((f) => f[0] === id)?.[1] ?? "";
 
 /** The filter button beside the history's search: a menu of states, each marked with its dot; tinted while a filter is on. */
-function StatusFilter(props: { value: string; onPick: (id: string) => void }) {
+function StatusFilter(props: { value: string; onPick: (id: string) => void; sort: string; onSort: (id: string) => void }) {
   const on = () => !!props.value;
   return (
     <Menu
@@ -2269,6 +2274,25 @@ function StatusFilter(props: { value: string; onPick: (id: string) => void }) {
             </MenuItem>
           )}
         </Each>
+        <View style={{ height: 0.5, backgroundColor: alpha(colors.text, 0.1), marginVertical: 4, marginHorizontal: 6 }} />
+        <Text style={{ fontSize: 12, fontWeight: "500", color: colors.faint, paddingHorizontal: 10, paddingTop: 4, paddingBottom: 4 }}>{L("Sort by", "排序")}</Text>
+        <Each of={HISTORY_SORT()}>
+          {(o) => (
+            <MenuItem
+              testID={`task-sort-${o()[0] || "updated"}`}
+              role="menuitemradio"
+              checked={o()[0] === props.sort}
+              onSelect={() => o()[0] !== props.sort && props.onSort(o()[0])}
+              hoverStyle={menuRowHover()}
+              activeStyle={menuRowHover()}
+              style={{ flexDirection: "row", alignItems: "center", gap: 10, height: 32, paddingHorizontal: 10, borderRadius: 6 }}
+            >
+              <View style={{ width: 14, alignItems: "center" }}><Icon name={o()[0] ? "plus" : "pencil"} size={13} tint={colors.muted} /></View>
+              <Text style={{ flex: 1, fontSize: 14, color: colors.text }}>{o()[1]}</Text>
+              <View style={{ width: 14 }}><If when={o()[0] === props.sort}><Icon name="check" size={13} tint={colors.text} /></If></View>
+            </MenuItem>
+          )}
+        </Each>
       </MenuPanel>
     </Menu>
   );
@@ -2284,6 +2308,7 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
   const searched = signal(""); // the query the shown results are for
   const searching = signal(false); // a first page is on its way (the field's spinner), not a "Load more"
   const state = signal(""); // the status filter: "" for every task, else a HISTORY_FILTER id
+  const sort = signal(""); // the order: "" newest change first, "created" newest task first
   let asked = 0; // the newest request; an older answer that lands late is dropped
   async function load(reset: boolean) {
     const mine = ++asked;
@@ -2291,7 +2316,7 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
     const offset = reset ? 0 : untracked(tasks).length;
     const q = reset ? untracked(query).trim() : untracked(searched);
     if (reset) { searched.set(q); searching.set(true); }
-    const r = await props.hub.api("GET", `/api/tasks?limit=${HISTORY_PAGE}&offset=${offset}&q=${encodeURIComponent(q)}&state=${untracked(state)}`);
+    const r = await props.hub.api("GET", `/api/tasks?limit=${HISTORY_PAGE}&offset=${offset}&q=${encodeURIComponent(q)}&state=${untracked(state)}&sort=${untracked(sort)}`);
     if (mine !== asked) return;
     loading.set(false);
     searching.set(false);
@@ -2319,7 +2344,7 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
           loading={searching()}
           hint={query().trim() !== searched()}
         />
-          <StatusFilter value={state()} onPick={(v) => { state.set(v); void load(true); }} />
+          <StatusFilter value={state()} onPick={(v) => { state.set(v); void load(true); }} sort={sort()} onSort={(v) => { sort.set(v); void load(true); }} />
         </View>
         <If when={error()}><Text style={{ fontSize: 14, color: colors.danger }}>{error()}</Text></If>
         <If when={state() && !searched() && total() !== null && !error()}>
