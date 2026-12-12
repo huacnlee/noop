@@ -2272,15 +2272,25 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
             {(t) => (
               <View
                 role="button"
+                testID="task-row"
                 accessibilityLabel={`${t().id} ${t().title}`}
                 onPress={() => props.onTask(t().id)}
                 hoverStyle={hovered()}
-                style={{ minHeight: size.row, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, marginHorizontal: -10, borderRadius: 7 }}
+                style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: 10, paddingVertical: 10, marginHorizontal: -10, borderRadius: 10 }}
               >
-                <Indicator status={TONE[t().state ?? ""] ?? "idle"} />
-                <Text style={{ fontFamily: MONO, fontSize: 12.5, color: colors.faint }}>{t().id}</Text>
-                <Text style={{ flex: 1, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{t().title}</Text>
-                <Text style={{ fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{`${STATE_OF()[t().state ?? ""]?.[0] ?? ""} · ${clock(t().updated ?? "")}`}</Text>
+                {/* the dot sits on the title's line, the way a list marker does */}
+                <View style={{ height: 21, justifyContent: "center" }}><Indicator status={TONE[t().state ?? ""] ?? "idle"} /></View>
+                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                  <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
+                    <Text style={{ flex: 1, minWidth: 0, fontSize: 15, lineHeight: 21, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{t().title}</Text>
+                    <Text style={{ flexShrink: 0, fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{clock(t().updated ?? "")}</Text>
+                  </View>
+                  <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
+                    <Text style={{ flexShrink: 0, fontSize: 13, lineHeight: 18, color: STATE_OF()[t().state ?? ""]?.[1] ?? colors.muted }}>{STATE_OF()[t().state ?? ""]?.[0] ?? ""}</Text>
+                    <Text style={{ flexShrink: 0, fontFamily: MONO, fontSize: 12, color: colors.faint }}>{t().id}</Text>
+                    <If when={t().summary}><Text style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: colors.muted, numberOfLines: 1 }}>{t().summary}</Text></If>
+                  </View>
+                </View>
               </View>
             )}
           </Each>

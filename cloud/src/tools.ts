@@ -118,8 +118,15 @@ const historyRow = (f: FileRow, folder: string) => {
   const { meta: m } = parseDoc(f.text);
   const state = folder === "waiting" && m.wake_at ? "parked" : folder === "inbox" && m.parked && m.requires ? "nohost" : folder === "rejected" ? "cancelled" : folder;
   return { id: m.id || f.path.split("/").pop()!.replace(/\.md$/, ""), title: m.title ?? "", agent: m.agent, host: m.claimed_by, state, needs: state === "nohost" ? m.requires : undefined,
-    started: m.started, created: m.created, finished: m.finished ?? m.cancelled, updated: m.finished ?? m.cancelled ?? m.started ?? m.created ?? f.updated, attempt: m.attempt, cli: m.cli_used, model: m.model };
+    started: m.started, created: m.created, finished: m.finished ?? m.cancelled, updated: m.finished ?? m.cancelled ?? m.started ?? m.created ?? f.updated, attempt: m.attempt, cli: m.cli_used, model: m.model, summary: lastRunSummary(f.text) };
 };
+
+/** The task's latest run summary, one line: what the history row reads under the title. */
+function lastRunSummary(text: string): string | undefined {
+  let last: string | undefined;
+  for (const r of text.matchAll(/\n## Run [^\n]*\n\*\*\w+\*\* — ([^\n]*)/g)) last = r[1];
+  return last ? last.trim().slice(0, 200) : undefined;
+}
 
 /** Every task the fleet has, newest first, a page at a time. */
 export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number } = {}) {

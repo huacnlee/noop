@@ -951,6 +951,28 @@ describe("channel", () => {
     expect(app.shows("task matches")).toBe(false);
   });
 
+  test("all tasks: each row reads the state and the latest result under its title", async () => {
+    const tasks = [
+      { id: "T-2001", title: "Release NsVim v0.2.7", agent: "release-manager", state: "active", updated: ts(1) },
+      { id: "T-2002", title: "Review NSH #5767 input method prefix", agent: "reviewer", state: "blocked", updated: ts(8), summary: "Asked the author to keep start internal; the fix stays, the public API does not change." },
+      { id: "T-2003", title: "Fix ScrollView blank space after a taller window", agent: "rust-maintainer", state: "done", updated: ts(30), summary: "Opened PR #5771: the offset is clamped again whenever the viewport grows." },
+      { id: "T-2004", title: "Windows Input shows boxes for Chinese typed via WM_CHAR", agent: "rust-maintainer", state: "failed", updated: ts(90), summary: "RichEdit kept the Latin font for WM_CHAR input; needs the paste path instead." },
+    ];
+    for (const scheme of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", {
+        storage: STORAGE, width: 1100, height: 640, platform: "macos",
+        network: { ...hub([]), [`GET ${URL}/api/tasks?*`]: { body: { tasks, total: tasks.length } } },
+      });
+      app.setColorScheme(scheme);
+      await app.waitFor("Channel");
+      await app.press("label:All tasks");
+      await app.waitFor("Fix ScrollView blank space after a taller window");
+      await app.waitFor("text:/Opened PR #5771/");
+      await app.waitFor("Needs your decision");
+      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-history-${scheme}.png`);
+    }
+  });
+
   test("channels: the sidebar lists them with unread counts; a channel shows its goal, items, edit and archive", async () => {
     const posts: unknown[] = [];
     const fresh = ts(5);

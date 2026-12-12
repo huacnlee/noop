@@ -296,7 +296,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         const needle = q("q").toLowerCase(), offset = Number(q("offset")) || 0, limit = Number(q("limit")) || 30;
         const all = tasks.filter((t) => !needle || `${t.id} ${t.title} ${t.agent}`.toLowerCase().includes(needle))
           .sort((a, c) => String(c.updated ?? "").localeCompare(String(a.updated ?? "")));
-        return ok({ tasks: all.slice(offset, offset + limit), total: all.length });
+        return ok({ tasks: all.slice(offset, offset + limit).map((t) => ({ ...t, summary: t.runs?.at(-1)?.summary })), total: all.length });
       }
       case "GET /api/tasks/get": {
         const t = tasks.find((x) => x.id === q("id"));

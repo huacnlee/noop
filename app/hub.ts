@@ -64,6 +64,8 @@ export type TaskInfo = {
   needs?: string;
   started?: string; created?: string; finished?: string; updated?: string; attempt?: string; decision?: string; cli?: string; model?: string;
   request?: string;
+  /** history rows: the latest run's summary, one line. */
+  summary?: string;
   /** state "active": its agent's latest sign of life. */
   activity?: Activity;
   runs?: { ts: string; host: string; cli: string; status: string; summary: string }[];
