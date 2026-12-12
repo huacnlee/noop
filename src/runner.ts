@@ -446,10 +446,14 @@ export function parseResult(out: string): Result {
   return { status: "failed", summary: `agent returned no result block. tail: ${out.slice(-300)}` };
 }
 
+const RESULT_STATUSES = new Set<string>(["done", "needs_decision", "failed", "delegated", "waiting"]);
+
 function parsed(text: string): Result | null {
   try {
     const r = JSON.parse(text);
-    if (!r?.status) return null;
+    // Reject non-result JSON payloads (e.g. stderr `AGY_ERROR: {"status":"RESOURCE_EXHAUSTED",...}`) so
+    // callers see status="failed" and run classify() for quota cooldown and account failover.
+    if (typeof r?.status !== "string" || !RESULT_STATUSES.has(r.status)) return null;
     // a model may omit the summary (e.g. a menu run that only dispatches followups); never show "undefined" to the owner
     if (typeof r.summary !== "string" || !r.summary.trim()) {
       const titles = Array.isArray(r.followups) ? r.followups.map((f: { title?: string }) => f?.title).filter(Boolean) : [];

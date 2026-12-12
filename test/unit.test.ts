@@ -89,6 +89,9 @@ test("result parsing", () => {
   expect(parseResult('```json\n{"status":"done"}\n```').summary).toBe("(done, no summary)");
   // codex sometimes ends its reply with a bare JSON object instead of a fenced ```json block
   expect(parseResult('{"status":"done","summary":"ok"}').status).toBe("done");
+  // non-result JSON objects with arbitrary status strings (e.g. CLI/API error payloads) are ignored
+  expect(parseResult('[exit 3] AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","error_code":429}').status).toBe("failed");
+  expect(parseResult('```json\n{"status":"done","summary":"real"}\n```\n```json\n{"status":"ERROR","code":500}\n```')).toMatchObject({ status: "done", summary: "real" });
 });
 
 test("result parsing keeps a lone backslash such as a Windows drive path", () => {
