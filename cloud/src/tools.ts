@@ -134,7 +134,8 @@ export const HISTORY_FILTERS: Record<string, string[]> = {
   active: ["active"], waiting: ["inbox", "waiting", "nohost", "parked"], blocked: ["blocked"], done: ["done"], failed: ["failed", "cancelled"],
 };
 
-export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number; state?: string } = {}) {
+export function taskHistory(st: ToolStore, opts: { query?: string; offset?: number; limit?: number; state?: string; sort?: string } = {}) {
+  const key = opts.sort === "created" ? "created" : "updated"; // newest last change, or newest first created
   const q = (opts.query ?? "").trim().toLowerCase();
   const states = HISTORY_FILTERS[opts.state ?? ""];
   const seen = new Set<string>();
@@ -144,7 +145,7 @@ export function taskHistory(st: ToolStore, opts: { query?: string; offset?: numb
     .filter((t) => !seen.has(t.id) && !!seen.add(t.id)) // a task copied in two folders mid-sync shows once
     .filter((t) => !q || `${t.id} ${t.title} ${t.agent ?? ""}`.toLowerCase().includes(q))
     .filter((t) => !states || states.includes(String(t.state ?? "")))
-    .sort((a, b) => String(b.updated ?? "").localeCompare(String(a.updated ?? "")));
+    .sort((a, b) => String(b[key] ?? b.updated ?? "").localeCompare(String(a[key] ?? a.updated ?? "")));
   const offset = Math.max(0, Number(opts.offset) || 0), limit = Math.max(1, Math.min(Number(opts.limit) || 50, 200));
   return { tasks: all.slice(offset, offset + limit), total: all.length };
 }

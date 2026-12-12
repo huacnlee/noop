@@ -1047,8 +1047,14 @@ describe("channel", () => {
       if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-filter-done-${scheme}.png`);
       await app.press("id:task-filter-clear");
       await app.waitFor("Release NsVim v0.2.7");
+      // the same menu orders the list: newest created first
+      await app.press("id:task-filter");
+      await app.waitFor("id:task-sort-created");
+      await app.press("id:task-sort-created");
+      await app.waitFor("Release NsVim v0.2.7");
     }
     expect(asked.some((u) => u.includes("state=done"))).toBe(true);
+    expect(asked.some((u) => u.includes("sort=created"))).toBe(true);
   });
 
   test("channels: the sidebar lists them with unread counts; a channel shows its goal, items, edit and archive", async () => {
