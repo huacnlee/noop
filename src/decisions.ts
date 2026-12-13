@@ -171,7 +171,7 @@ function duplicateSupervisorWaits(card: Record<string, string>) {
     if (runStart < 0) continue;
 
     const key = JSON.stringify([
-      meta.source, meta.agent, meta.host, meta.requires || "", meta.prefer, meta.cli, meta.repo,
+      meta.source, meta.agent, meta.host, meta.claimed_by, meta.requires || "", meta.prefer, meta.cli, meta.repo,
       meta.waiting_on, meta.wait_check, meta.wait_check_base, body.slice(0, runStart).trim(),
     ]);
     const group = groups.get(key) ?? [];

@@ -331,6 +331,7 @@ for (const [action, resolve] of [
       { id: "T-9608", created: "2026-01-08", extra: {}, spec: transcript + "Use production." },
       { id: "T-9609", created: "2026-01-09", extra: {}, spec: "Observe current state." },
       { id: "T-9610", created: "2026-01-10", extra: {}, spec: "Observe current state.\n\n## Run 2026-01-13T12:00:00Z · host · cli\n**failed** — Earlier attempt" },
+      { id: "T-9611", created: "2026-01-11", extra: { claimed_by: "other-host" }, spec: "Observe current state." },
     ];
     const ids = fixtures.map(({ id }) => id);
     const cardPath = (state: string) => P("decisions", state, `${card}.md`);
@@ -341,7 +342,7 @@ for (const [action, resolve] of [
       }, "context");
       for (const { id, created, extra, spec } of fixtures)
         writeDoc(taskPath("blocked", id), { ...base, ...extra, id, created },
-          `${spec}\n\n## Run 2026-01-15T12:00:00Z · host · cli\n**waiting** — Evidence from ${id}`);
+          `${spec}\n\n## Run 2026-01-15T12:00:00Z · ${extra.claimed_by ?? "host"} · cli\n**waiting** — Evidence from ${id}`);
       mkdirSync(cardPath("closed"));
       expect(() => resolve(card)).toThrow();
       expect(existsSync(cardPath("open"))).toBe(true);
@@ -357,7 +358,7 @@ for (const [action, resolve] of [
         expect(meta.approval).toBe("superseded:T-9602");
         expect(body).toContain(`Evidence from ${id}`);
       }
-      for (const id of ["T-9602", "T-9604", "T-9605", "T-9606", "T-9607", "T-9608", "T-9609", "T-9610"]) {
+      for (const id of ["T-9602", "T-9604", "T-9605", "T-9606", "T-9607", "T-9608", "T-9609", "T-9610", "T-9611"]) {
         const { meta } = readDoc(taskPath("inbox", id));
         expect(meta.resumes).toBe(card);
         expect(meta.gate_override).toBeUndefined();
