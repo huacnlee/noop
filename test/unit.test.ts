@@ -1243,6 +1243,33 @@ test("an update overrides local edits, commits and branches, keeping a copy of e
   expect(readFileSync(join(install, "a.ts"), "utf8")).toBe("v2\n");
   expect(r.note).toContain(`noop/local-${sha}`);
   expect(existsSync(join(install, ".git", "refs", "heads", "noop", `local-${sha}`))).toBe(true);
+
+  await git(install, "checkout", "--detach", "-q", "main");
+  writeFileSync(join(install, "a.ts"), "detached work\n");
+  await git(install, "commit", "-qam", "detached work");
+  const detached = (await git(install, "rev-parse", "HEAD")).stdout.toString().trim();
+  const short = (await git(install, "rev-parse", "--short=7", "HEAD")).stdout.toString().trim();
+  const saved = `noop/local-${short}`;
+
+  await git(install, "branch", saved, "main");
+  r = await forceToUpstream(install, "main", "origin/main", backup);
+  expect(r.ok).toBe(false);
+  expect(r.error).toContain(saved);
+  expect((await git(install, "rev-parse", "HEAD")).stdout.toString().trim()).toBe(detached);
+  expect((await git(install, "rev-parse", saved)).stdout.toString().trim()).not.toBe(detached);
+  await git(install, "branch", "-d", saved);
+
+  r = await forceToUpstream(install, "main", "origin/main", backup);
+  expect(r.ok).toBe(true);
+  expect(r.note).toContain(saved);
+  expect((await git(install, "rev-parse", saved)).stdout.toString().trim()).toBe(detached);
+  expect((await git(install, "symbolic-ref", "--short", "HEAD")).stdout.toString().trim()).toBe("main");
+  expect(readFileSync(join(install, "a.ts"), "utf8")).toBe("v2\n");
+
+  await git(install, "checkout", "--detach", "-q", detached);
+  r = await forceToUpstream(install, "main", "origin/main", backup);
+  expect(r.ok).toBe(true);
+  expect((await git(install, "rev-parse", saved)).stdout.toString().trim()).toBe(detached);
 });
 
 test("a TodoWrite list becomes the run's plan, the step in progress named by its active form", () => {
