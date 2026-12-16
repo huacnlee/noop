@@ -3,7 +3,6 @@
 // gallery's), its shared UI layer (nsh-gallery-ui: palette, icons, tooltips, scroll bars), its
 // sidebar + toolbar layout; sized up for reading a chat all day (16 pt text, 40 pt controls).
 import { composerBeam } from "./ui/composer-beam";
-import { ReaderSheet } from "./ui/reader-sheet";
 import { L, lang, LANG_KEY, LANGS } from "./i18n";
 
 /** A sender's name in the current language (agents localized, others without the @host). */
@@ -1215,12 +1214,12 @@ const DOC_LIST_MIN_PANE = 600;
 const docListShut = signal(false);
 /** A report's day in the switcher: "12-01 14:05". */
 const docDay = (ts: string) => { const d = new Date(ts); const p = (n: number) => String(n).padStart(2, "0"); return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
-/** The report sheet, with independent text zoom and panel maximization. */
 /**
- * The report reader. Beside the chat (`wide`) it runs to the window's top edge: its header is part of the window's
- * title bar (drags the window, and leaves room for the window buttons Linux and Windows draw at the right).
+ * The report reader, with its own text zoom. A report in a message opens it in a dialog over the window (`dialog`, a
+ * sheet on phones) that closes with Escape, a press beside it or its close button; the Reports page (`page`) shows it
+ * inline beside the list of every report, with no close or maximize button.
  */
-function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpand: () => void; onClose: () => void; /** The last 7 days' reports, newest first, to switch between. */ docs?: (DocRef & { ts: string })[]; onPick?: (d: DocRef) => void; /** The pane's width beside the chat. */ width?: number }) {
+function DocPane(props: { doc: DocRef; wide: boolean; mode?: "dialog" | "page"; expanded?: boolean; onExpand?: () => void; onClose?: () => void; /** Reports to switch between, newest first. */ docs?: (DocRef & { ts: string })[]; onPick?: (d: DocRef) => void; /** The pane's width. */ width?: number }) {
   const others = () => props.docs ?? [];
   // the list beside the text only while the text keeps a reading width; narrower, the title switches reports
   const listable = () => props.wide && others().length > 1 && (props.width ?? Infinity) >= DOC_LIST_MIN_PANE;
@@ -1246,10 +1245,7 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
   );
   return (
     <View testID="doc-reader" style={{ flex: 1, minWidth: 0, backgroundColor: colors.background }}>
-      <View
-        desktop={props.wide ? { windowDrag: true } : undefined}
-        style={{ flexDirection: "row", alignItems: "center", gap: 2, height: size.bar, paddingLeft: 14, paddingRight: (props.wide && hasWindow ? titleBar().right : 0) + 8, borderBottomWidth: 0.5, borderColor: surfaceEdge(), backgroundColor: colors.background }}
-      >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, height: size.bar, paddingLeft: 14, paddingRight: 8, borderBottomWidth: 0.5, borderColor: surfaceEdge(), backgroundColor: colors.background }}>
         <If when={listable()} else={<Icon name="document" size={16} tint={colors.muted} />}>
           {btn({ id: "doc-list-toggle", icon: "contents", label: docListShut() ? L("Show report list", "显示报告列表") : L("Hide report list", "隐藏报告列表"), pop: false, onPress: () => docListShut.set(!docListShut()) })}
         </If>
@@ -1291,10 +1287,12 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
         {btn({ id: "doc-zoom-in", icon: "zoom-in", label: L("Larger text", "放大文字"), disabled: step() === DOC_SCALES.length - 1, onPress: () => step.set(Math.min(DOC_SCALES.length - 1, step() + 1)) })}
         {/* the hub serves Markdown as an attachment (cloud/src/uploads.ts), so opening the file saves it */}
         {btn({ id: "doc-download", icon: "download", label: L("Download", "下载"), onPress: () => void openUrl(props.doc.src).catch(() => {}) })}
-        <If when={props.wide}>
-          {btn({ id: "doc-expand", icon: props.expanded ? "minimize" : "maximize", label: props.expanded ? L("Restore reader", "还原阅读栏") : L("Maximize reader", "放大阅读栏"), on: props.expanded, pop: false, onPress: props.onExpand })}
+        <If when={props.wide && props.mode !== "page" && props.onExpand}>
+          {btn({ id: "doc-expand", icon: props.expanded ? "minimize" : "maximize", label: props.expanded ? L("Restore reader", "还原阅读栏") : L("Maximize reader", "放大阅读栏"), on: props.expanded, pop: false, onPress: () => props.onExpand?.() })}
         </If>
-        {btn({ id: "doc-close", icon: "close", label: L("Close reader", "关闭阅读栏"), onPress: props.onClose })}
+        <If when={props.mode !== "page"}>
+          {btn({ id: "doc-close", icon: "close", label: L("Close reader", "关闭阅读栏"), onPress: () => props.onClose?.() })}
+        </If>
       </View>
       <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
       <If when={listed()}>
@@ -1334,6 +1332,47 @@ function DocPane(props: { doc: DocRef; wide: boolean; expanded: boolean; onExpan
   );
 }
 
+/**
+ * The Reports page, under the main chat in the sidebar: every Markdown report the team attached to a message, newest
+ * first. Wide, the list sits beside the open report (the newest until another is picked); narrow, it is the whole page
+ * and a report opens in the reader dialog or sheet.
+ */
+function ReportsPage(props: { docs: (DocRef & { ts: string })[]; wide: boolean; width: number; onOpen: (d: DocRef) => void }) {
+  const picked = signal<string | null>(null);
+  const current = () => props.docs.find((d) => d.src === picked()) ?? props.docs[0];
+  return (
+    <View testID="reports" style={{ flex: 1, minWidth: 0 }}>
+      <If when={props.docs.length} else={
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 6 }}>
+          <Icon name="document" size={22} tint={colors.faint} />
+          <Text testID="reports-empty" style={{ fontSize: 14, color: colors.muted, textAlign: "center" }}>{L("No reports yet", "还没有报告")}</Text>
+          <Text style={{ fontSize: 12.5, color: colors.faint, textAlign: "center" }}>{L("Markdown reports the team attaches to messages are listed here.", "成员附在消息里的 Markdown 报告会列在这里。")}</Text>
+        </View>
+      }>
+        <If when={props.wide} else={
+          <Scroll testID="reports-list" style={{ flex: 1 }}>
+            <View style={{ padding: 8, gap: 1 }}>
+              {props.docs.map((r) => { const d = () => r; return (
+                <View role="button" testID="reports-item" accessibilityLabel={titleOf(d().src) ?? d().name} onPress={() => props.onOpen(d())}
+                  hoverStyle={{ backgroundColor: alpha(colors.text, 0.05) }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, paddingVertical: 10, borderRadius: radius.control }}>
+                  <Icon name="document" size={17} tint={colors.muted} />
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text style={{ fontSize: 14.5, color: colors.text, numberOfLines: 2 }}>{titleOf(d().src) ?? d().name}</Text>
+                    <Text style={{ fontSize: 12, color: colors.faint, fontVariant: ["tabular-nums"] }}>{docDay(d().ts)}</Text>
+                  </View>
+                  <Icon name="chevron" size={14} tint={colors.faint} />
+                </View>
+              ); })}
+            </View>
+          </Scroll>
+        }>
+          <DocPane mode="page" doc={current()!} wide docs={props.docs} width={props.width} onPick={(d) => picked.set(d.src)} />
+        </If>
+      </If>
+    </View>
+  );
+}
 
 // ---------------------------------------------------------------- timeline
 
@@ -2927,6 +2966,8 @@ function Sidebar(props: {
   onRules: () => void;
   tasks: () => boolean;
   onTasks: () => void;
+  reports: () => boolean;
+  onReports: () => void;
   channels: Channels;
   channel: () => string | null;
   onChannel: (slug: string) => void;
@@ -3015,6 +3056,10 @@ function Sidebar(props: {
               <If when={props.unread()}>
                 <Count testID="channel-unread" accessibilityLabel={L(`${props.unread()} unread`, `${props.unread()} 条未读`)} value={props.unread()} />
               </If>
+            </SidebarRow>
+            <SidebarRow onPress={props.onReports} selected={props.reports()} title={L("Reports", "报告")}>
+              <Icon name="document" size={17} tint={props.reports() ? colors.text : colors.muted} />
+              <Text testID="sidebar-reports" style={{ ...rowText(), color: colors.muted }}>{L("Reports", "报告")}</Text>
             </SidebarRow>
             <SidebarRow onPress={props.onTasks} selected={props.tasks()} title={L("All tasks", "全部任务")}>
               <Icon name="layers" size={17} tint={colors.muted} />
@@ -6291,7 +6336,6 @@ const SHORTCUTS = (): [string, string][] => [
   [`G  ·  ${keymap.label("alt+g")}`, L("Back to bottom", "回到底部")],
   ["Esc", L("Cancel reply / leave the message box / close", "取消回复 / 离开输入框 / 关闭")],
   [keymap.label("shift+escape"), L("Maximize / restore report reader", "放大 / 还原阅读栏")],
-  [`${keymap.label("mod+alt+left")} / ${keymap.label("mod+alt+right")}`, L("Resize report reader", "调整阅读栏宽度")],
   [keymap.label("mod+,"), L("Team settings", "团队设置")],
   [keymap.label("mod+b"), L("Show / hide sidebar", "显示 / 隐藏侧栏")],
   [keymap.label("mod+shift+l"), L("Toggle light / dark", "切换浅色 / 深色")],
@@ -6358,6 +6402,7 @@ type Route =
   | { name: "routine"; routine: string }
   | { name: "rules" }
   | { name: "tasks" }
+  | { name: "reports" }
   | { name: "doc"; path: string };
 const CHANNEL: Route = { name: "channel" };
 
@@ -6452,7 +6497,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   /** A task: from a machine's page it goes on top (back returns to the machine), else in place. */
   const openTask = (id: string) => {
     const t = untracked(top);
-    if (t.name === "host" || t.name === "tasks" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
+    if (t.name === "host" || t.name === "tasks" || t.name === "reports" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
     else show({ name: "task", id });
   };
   taskLink = openTask;
@@ -6516,8 +6561,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   // a different hub or a sign-out starts with no reports kept from the last one
   cleanup(clearDocCache);
   const readerWide = signal(false);
-  const resizedReaderWidth = signal<number | null>(null);
-  /** The sheet covers only the conversation, keeping the navigation sidebar accessible. */
+  /** The width beside the navigation sidebar: the page's room. */
   const chatRoom = () => windowSize().width - (wide() && sidebarOpen() ? size.sidebar : 0);
   /**
    * macOS, wide: the chat floats as a pane of Liquid Glass inset from the window's edges, on the window's glass (the
@@ -6536,35 +6580,16 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       currentWindow().set({ titleBar: { style: "hidden", height: size.bar, ...(inset ? { controlsOffset: { x: inset, y: inset } } : {}) } });
     });
   }
-  const readerSide = () => wide() && chatRoom() >= 860;
-  // It opens at a reading width (about 70 characters of report text), leaving a strip of the chat to click back to.
-  const readerWidth = () => Math.min(chatRoom(), resizedReaderWidth() ?? Math.max(360, Math.min(READER_WIDTH, chatRoom() - 200)));
   const shownDoc = () => { const d = reading(); return d && d.at === readerAt() ? d : null; };
-  /**
-   * When the conversation was entered: reports already there stay closed (their cards and the header's button open
-   * them). On a desktop a report that arrives later, while the reader has room beside the chat, opens by itself; on a
-   * phone, where the reader is a sheet over the chat, only the user opens it.
-   */
-  let enteredAt = "";
-  effect(() => { scope(); enteredAt = new Date().toISOString(); });
-  let autoDoc: string | undefined;
-  effect(() => {
-    const d = latestDoc();
-    if (d?.src === autoDoc) return;
-    autoDoc = d?.src;
-    if (!d || d.ts <= enteredAt || touch || !untracked(readerSide)) return;
-    untracked(() => reading.set({ src: d.src, name: d.name, at: `channel:${scope() ?? ""}` }));
-  });
-  /** The conversation's reports from the last 7 days, for the reader's switcher. */
-  const recentReports = computed(() => recentDocs(shown()).map((d) => ({ src: mediaUrl(hub.cfg.url, hub.cfg.token, d.path), name: d.name, ts: d.ts })));
+  /** Every report the team attached to a message (main chat, channels and tasks), newest first, for the Reports page. */
+  const allReports = computed(() => recentDocs(hub.events(), Date.now(), Infinity).map((d) => ({ src: mediaUrl(hub.cfg.url, hub.cfg.token, d.path), name: d.name, ts: d.ts })));
   const toggleReaderWide = () => { if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut")); readerWide.set(!untracked(readerWide)); };
-  // Shift+Esc maximizes or restores the open reader beside the chat
+  // Shift+Esc maximizes or restores the open reader dialog
   keymap.bind("shift+escape", () => { if (!touch && untracked(shownDoc)) toggleReaderWide(); }, { when: "always" });
   const readerPane = () => {
     const d = shownDoc();
     if (!d) return null;
-    return <DocPane doc={d} wide={!touch} expanded={readerWide()} onExpand={toggleReaderWide} onClose={() => reading.set(null)}
-      docs={recentReports()} width={readerWide() ? chatRoom() : readerWidth()} onPick={(r) => reading.set({ src: r.src, name: r.name, at: readerAt() })} />;
+    return <DocPane mode="dialog" doc={d} wide={!touch} expanded={readerWide()} onExpand={toggleReaderWide} onClose={() => reading.set(null)} />;
   };
   /** The messages on screen, as the list last reported them, and the view they were in. */
   const visibleMessages = signal<{ scope: string | null; events: HubEvent[] }>({ scope: null, events: [] });
@@ -7231,6 +7256,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   );
   keymap.bind("escape", () => {
     if (help()) help.set(false);
+    else if (shownDoc()) reading.set(null);
     else if (drawer()) drawer.set(false);
     else if (replyTo()) replyTo.set(null);
     else if (focused()) composer?.blur();
@@ -7254,6 +7280,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       onRules={() => openRules()}
       tasks={() => top().name === "tasks"}
       onTasks={() => show({ name: "tasks" })}
+      reports={() => top().name === "reports"}
+      onReports={() => show({ name: "reports" })}
       channels={channels}
       channel={() => (onChannel() ? scope() : null)}
       onChannel={(slug) => openScope(slug)}
@@ -7709,6 +7737,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "team": return wide() ? L("Team settings", "团队设置") : L("Settings", "设置");
       case "task": return L(`Task ${r.id}`, `任务 ${r.id}`);
       case "tasks": return L("All tasks", "全部任务");
+      case "reports": return L("Reports", "报告");
       case "host": return L(`Machine ${r.host}`, `机器 ${r.host}`);
       case "notify": return L("Notifications", "通知");
       case "settings": return phoneSectionTitle(r.section);
@@ -7719,7 +7748,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     }
   };
   /** The back button's label, the page below's short name. */
-  const backTitle = (r: Route | undefined) => (!r ? "" : r.name === "channel" ? L("Channel", "主会话") : r.name === "team" ? L("Settings", "设置") : r.name === "host" ? L("Machines", "机器") : r.name === "rules" ? L("Memory", "记忆") : r.name === "tasks" ? L("All tasks", "全部任务") : titleOf(r));
+  const backTitle = (r: Route | undefined) => (!r ? "" : r.name === "channel" ? L("Channel", "主会话") : r.name === "team" ? L("Settings", "设置") : r.name === "host" ? L("Machines", "机器") : r.name === "rules" ? L("Memory", "记忆") : r.name === "tasks" ? L("All tasks", "全部任务") : r.name === "reports" ? L("Reports", "报告") : titleOf(r));
   const below = (r: Route) => { const rs = nav.routes(); const i = rs.indexOf(r); return i > 0 ? rs[i - 1] : undefined; };
   /** A folded page's compact title in its bar: pressing it scrolls back to the head. Centered in two lines in a phone's system header. */
   const FoldedTitle = (p: { folded: Folded; stacked?: boolean }) => (
@@ -7794,7 +7823,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       </View>
       <If when={actsOf(p.route)}>{(a) => <TaskActButtons acts={a()} />}</If>
       <If when={p.route === CHANNEL && !shownDoc() && latestDoc()}>
-        <IconButton icon="document" size={macHead() ? "sm" : undefined} label={L("Open latest report", "打开最新报告")} onPress={() => { const d = latestDoc(); reading.set(d && { src: d.src, name: d.name, at: readerAt() }); }} testID="doc-reopen" />
+        <IconButton icon="document" size={macHead() ? "sm" : undefined} label={L("Reports", "报告")} onPress={() => show({ name: "reports" })} testID="doc-reopen" />
       </If>
       <If when={!wide() && p.route === CHANNEL}>
         <IconButton icon="sliders" label={L("Settings", "设置")} onPress={openTeam} testID="settings-top" />
@@ -7806,6 +7835,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "channel": return channelPage();
       case "task": return <TaskDetail hub={hub} id={r.id} wide={wide()} onFold={(f) => taskFolds.update((m) => ({ ...m, [r.id]: f }))} onActions={(a) => taskActs.update((m) => ({ ...m, [r.id]: a }))} />;
       case "tasks": return <TaskHistory hub={hub} wide={wide()} onTask={openTask} />;
+      case "reports": return <ReportsPage docs={allReports()} wide={wide()} width={chatRoom()} onOpen={(d) => reading.set({ src: d.src, name: d.name, at: readerAt() })} />;
       case "host": return <MachineDetail hub={hub} host={r.host} wide={wide()} onTask={openTask} />;
       case "team":
         return (
@@ -7886,12 +7916,24 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       </If>
       </View>
 
+      {/* A report opened from a message: a dialog over the window, closed with Escape, a press beside it or its close button. */}
       <If when={!touch}>
-        <ReaderSheet open={!!shownDoc()} availableWidth={chatRoom()} insetLeft={windowSize().width - chatRoom()}
-          width={readerWidth()} expanded={readerWide()} onResize={(width) => resizedReaderWidth.set(width)}
-          onClose={() => reading.set(null)}>
-          {readerPane()}
-        </ReaderSheet>
+        <Dialog
+          testID="doc-dialog"
+          open={!!shownDoc()}
+          animation="fade"
+          onOpenChange={({ open }) => { if (!open) reading.set(null); }}
+          backdropClass="bg-scrim"
+          style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: readerWide() ? 0 : 32, pointerEvents: "box-none" }}
+        >
+          <View testID="doc-side" style={{
+            width: readerWide() ? "100%" : Math.min(windowSize().width - 64, READER_WIDTH + 120), height: "100%", maxHeight: readerWide() ? "100%" : 1000,
+            borderRadius: readerWide() ? 0 : corner.dialog, borderCurve: "continuous", borderWidth: readerWide() ? 0 : 0.5, borderColor: colors.border,
+            backgroundColor: colors.background, overflow: "hidden", boxShadow: readerWide() ? "none" : "0 18px 48px rgba(0,0,0,0.22)",
+          }}>
+            {readerPane()}
+          </View>
+        </Dialog>
       </If>
 
       {/* A touch screen: the sidebar is a sheet from the left edge, the report reader one from the bottom over the chat. */}
