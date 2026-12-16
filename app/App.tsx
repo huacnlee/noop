@@ -97,6 +97,7 @@ import {
   composerGlass,
   corner,
   controlFont,
+  seeThrough,
   edge,
   fill,
   menuGlass,
@@ -1945,7 +1946,7 @@ function Message(props: {
             style={{
               marginTop: 6,
               borderRadius: radius.card,
-              backgroundColor: colors.surface,
+              backgroundColor: seeThrough(colors.surface),
               opacity: 1,
               overflow: "hidden",
               transitionProperty: "opacity",
@@ -3716,9 +3717,9 @@ function Dropdown(props: { label: string; value: string; options: DropdownOption
           role="button"
           testID={props.testID}
           accessibilityLabel={`${props.label}${L(": ", "：")}${props.value}`}
-          // The look of a secondary `Button`: the field's fill, a hairline edge and a soft drop, at a control's height
+          // The look of a secondary `Button`: the field's fill and a hairline edge, at a control's height
           hoverStyle={{ backgroundColor: colors.field, borderColor: alpha(colors.text, edge.hover) }}
-          style={{ flexDirection: "row", alignItems: "center", gap: 6, height: size.control, paddingLeft: 12, paddingRight: 10, borderRadius: corner.control, borderCurve: "continuous", borderWidth: 1, borderColor: alpha(colors.text, edge.rest), backgroundColor: colors.field, boxShadow: "0 1px 2px rgba(0,0,0,0.06)", cursor: "default" }}
+          style={{ flexDirection: "row", alignItems: "center", gap: 6, height: size.control, paddingLeft: 12, paddingRight: 10, borderRadius: corner.control, borderCurve: "continuous", borderWidth: 1, borderColor: alpha(colors.text, edge.rest), backgroundColor: colors.field, cursor: "default" }}
         >
           <Text style={{ fontSize: font.xs, color: colors.muted }}>{props.label}</Text>
           <Text style={{ fontSize: font.sm, fontWeight: "500", color: colors.text }}>{props.value}</Text>

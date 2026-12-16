@@ -72,15 +72,18 @@ export function Button(props: {
     }
   };
   const look = (): ViewStyle => {
-    if (props.checked) return { ...wash(fill.selected), borderColor: "transparent" };
+    // the picked option: a light tint of its check's blue and a blue edge, so it reads as chosen (a grey wash read as
+    // a pressed or disabled button)
+    if (props.checked) return { backgroundColor: alpha(colors.info, 0.08), borderColor: alpha(colors.info, 0.35) };
     switch (variant()) {
       case "primary":
-        return { backgroundColor: colors.accentFill, borderColor: "transparent", boxShadow: "0 1px 2px rgba(0,0,0,0.12)" };
-      // a raised control: a hairline edge and a soft drop, on the field's fill
+        return { backgroundColor: colors.accentFill, borderColor: "transparent" };
+      // flat, as every control: the field's fill and a hairline edge (a drop under a button reads as a smudge on the
+      // see-through surfaces it sits on)
       case "secondary":
-        return { backgroundColor: colors.field, borderColor: alpha(colors.text, edge.rest), boxShadow: "0 1px 2px rgba(0,0,0,0.06)" };
+        return { backgroundColor: colors.field, borderColor: alpha(colors.text, edge.rest) };
       case "outline":
-        return { backgroundColor: "transparent", borderColor: toned() ? alpha(toned()!, 0.45) : alpha(colors.text, edge.rest), boxShadow: "0 1px 2px rgba(0,0,0,0.04)" };
+        return { backgroundColor: "transparent", borderColor: toned() ? alpha(toned()!, 0.45) : alpha(colors.text, edge.rest) };
       case "ghost":
         return { backgroundColor: "transparent", borderColor: "transparent" };
       case "danger":

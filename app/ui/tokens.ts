@@ -116,6 +116,13 @@ export const glass = (tint: string, cornerRadius: number): ViewStyle => ({
     : { backgroundColor: alpha(tint, 0.55), glassEffect: "regular" as const, backdropFilter: "blur(20px)" }),
 });
 
+/**
+ * A card that lies on Windows' see-through window (a decision in the timeline, nothing scrolling under it): its fill
+ * thinned so the Acrylic shows through, as the pane it sits in does. No blur of its own: the material under it is
+ * already blurred. Elsewhere the fill as given.
+ */
+export const seeThrough = (fill: string): string => (platform.os === "windows" ? alpha(fill, 0.55) : fill);
+
 /** iOS 26 and later draw Liquid Glass; earlier iOS falls back to a blur. */
 export const iosGlass = platform.os === "ios" && Number.parseFloat(platform.version) >= 26;
 

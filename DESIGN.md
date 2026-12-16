@@ -66,8 +66,12 @@ legible. When a change here and the code disagree, fix one of them in the same c
   and read as one set. Phones keep fields at 16 pt, under which iOS zooms a focused field.
 - Corners stay tight (`corner` in `tokens.ts`): field 7, button 6, icon button 5, badge 4, key 3. Only the surfaces
   controls sit on are soft: menu popup 10, settings card 14, dialog 16, composer 24.
+- Controls are flat: no drop shadow under a button, a dropdown or a field (on a see-through surface a drop reads as a
+  smudge). Shadows belong to surfaces that float: menus, popovers, dialogs.
 - A trigger that opens a choice (`Dropdown`) looks like a secondary `Button`: the field's fill, a 1 pt edge at
-  `edge.rest`, a soft drop, a firmer edge under the pointer.
+  `edge.rest`, a firmer edge under the pointer.
+- A picked option (`Button` `checked`) takes a light tint of its check's blue and a blue edge, never a grey wash,
+  which reads as pressed or disabled.
 - A text field's focus strengthens its edge (`fieldFocus`) and draws no ring. Buttons, switches and chips keep the
   keyboard focus ring (`focusRing`): they have no caret to show where the focus is.
 
