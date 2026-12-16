@@ -550,8 +550,6 @@ const paneGlass = (): ViewStyle => {
       : "0 1px 3px rgba(0, 0, 0, 0.05)",
   };
 };
-/** The report reader's width when it first opens. */
-const READER_WIDTH = 760;
 
 /** Links use a quiet, underlined accent shared by the app's themes. */
 const linkColor = () => token("link");
@@ -1091,7 +1089,7 @@ function ImagePager(props: { urls: string[]; start: () => number; /** The viewer
   );
 }
 
-/** The report open in the chat's reader pane: one at a time, shared by every file card in the timeline. */
+/** The report open in the reader (a dialog on a desktop, a sheet on a phone): one at a time, shared by every report card. */
 type DocRef = { src: string; name: string; at?: string };
 const reading = signal<DocRef | null>(null);
 /** The page the reader belongs to (a channel or a task); a report opened on one page never shows on another. */
@@ -6719,6 +6717,9 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
    * backdrop or its close button. It never opens by itself; every report also lists on the Reports page (owner, T-15452).
    */
   const shownDoc = () => { const d = reading(); return d && d.at === readerAt() ? d : null; };
+  /** When the reader dialog last closed itself (its own Escape): the page-level Escape then leaves the page alone. */
+  let docClosedAt = 0;
+  const closeDoc = () => { docClosedAt = Date.now(); reading.set(null); };
   /** The reader dialog's size: a reading width with the window around it, or nearly the whole window maximized. */
   const readerBox = () => {
     const w = windowSize();
@@ -6728,6 +6729,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   };
   /** The conversation's reports from the last 7 days, for the reader's switcher. */
   const recentReports = computed(() => recentDocs(shown()).map((d) => ({ src: mediaUrl(hub.cfg.url, hub.cfg.token, d.path), name: d.name, ts: d.ts })));
+  /** Every report, as the Reports page lists them: a phone opens them from there in the reader sheet. */
+  const allReports = computed(() => recentDocs(hub.events(), Date.now(), Infinity).map((d) => ({ src: mediaUrl(hub.cfg.url, hub.cfg.token, d.path), name: d.name, ts: d.ts })));
   const toggleReaderWide = () => { if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(180, "easeInEaseOut")); readerWide.set(!untracked(readerWide)); };
   // Shift+Esc maximizes or restores the open reader
   keymap.bind("shift+escape", () => { if (!touch && untracked(shownDoc)) toggleReaderWide(); }, { when: "always" });
@@ -6735,7 +6738,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     const d = shownDoc();
     if (!d) return null;
     return <DocPane doc={d} wide={!touch} expanded={readerWide()} onExpand={toggleReaderWide} onClose={() => reading.set(null)}
-      docs={recentReports()} width={readerBox().width} onPick={(r) => reading.set({ src: r.src, name: r.name, at: readerAt() })} />;
+      docs={readerAt() === "reports" ? allReports() : recentReports()} width={readerBox().width} onPick={(r) => reading.set({ src: r.src, name: r.name, at: readerAt() })} />;
   };
   /** The messages on screen, as the list last reported them, and the view they were in. */
   const visibleMessages = signal<{ scope: string | null; events: HubEvent[] }>({ scope: null, events: [] });
@@ -7402,7 +7405,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   );
   keymap.bind("escape", () => {
     if (help()) help.set(false);
-    else if (untracked(shownDoc)) reading.set(null); // the open report first, never the page under it
+    else if (untracked(shownDoc)) closeDoc(); // the open report first, never the page under it
+    else if (Date.now() - docClosedAt < 250) return; // the same Escape already closed the report
     else if (drawer()) drawer.set(false);
     else if (replyTo()) replyTo.set(null);
     else if (focused()) composer?.blur();
@@ -8071,7 +8075,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
           testID="doc-dialog"
           open={!!shownDoc()}
           animation="fade"
-          onOpenChange={({ open }) => { if (!open) reading.set(null); }}
+          onOpenChange={({ open }) => { if (!open) closeDoc(); }}
           backdropClass="bg-scrim"
           backdropTestID="doc-backdrop"
           style={{ flex: 1, alignItems: "center", justifyContent: "center", pointerEvents: "box-none" }}

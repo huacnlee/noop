@@ -1592,6 +1592,7 @@ describe("images", () => {
     await app.press("id:doc-attachment");
     await app.waitFor("id:doc-side");
     await app.waitUntil(() => app.shows("text:T-9170 Push notifications"));
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/report-dialog.png`).catch(() => {});
     expect(app.shows("id:task-chip-T-9170")).toBe(false);
     expect(app.shows("text:Markdown · Reading")).toBe(true);
     expect(app.shows("text:100%")).toBe(true);
@@ -1662,6 +1663,7 @@ describe("images", () => {
     await app.waitFor("label:Stale body");
     await app.press("id:doc-list-item >> nth=1");
     await app.waitUntil(() => app.shows("text:Alpha body"));
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/reports-page.png`).catch(() => {});
     // a page, not an overlay: nothing to close, and no dialog over it
     expect(app.shows("id:doc-close")).toBe(false);
     expect(app.shows("id:doc-dialog")).toBe(false);
@@ -1690,6 +1692,9 @@ describe("images", () => {
     // back on the channel, the task's report is not shown in the channel's reader
     await app.keyboard.press("Escape");
     await app.waitUntil(() => !app.shows("id:doc-reader"));
+    // Escape closed only the report: the task page under it stays
+    await app.wait(300);
+    expect(app.shows("id:doc-attachment")).toBe(true);
     await app.press("label:Channel");
     await app.waitUntil(() => app.shows("text:开始处理 T-0007，很快完成"));
     expect(app.shows("id:doc-reader")).toBe(false);
