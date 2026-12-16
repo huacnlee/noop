@@ -283,7 +283,7 @@ export const setApprovalGate = (fn: (source: string) => boolean) => { approvalGa
 
 /** Like asText, for the option fields of a task made from model output: absent stays absent, and a list (an agent
  *  told "leave requires empty" sent `[]`) joins into the comma-separated form the card stores. */
-const optText = (v: unknown): string | undefined =>
+export const optText = (v: unknown): string | undefined =>
   v === undefined || v === null ? undefined : Array.isArray(v) ? v.map(asText).join(",") : asText(v);
 
 export function newTask(title: string, body = "", o: TaskOpts = {}): string {
@@ -381,7 +381,10 @@ export type HostBeat = { host: string; caps: string[]; seen: string; busy: numbe
 
 /** A running agent's latest sign of life: any output; for Claude also the step it took ("Bash · gh pr checks 814"). */
 export type Activity = { at: string; step?: string; steps: number;
-  /** The model actually answering (Claude reports it in its stream; Codex: the one it was started with). */ model?: string };
+  /** The model actually answering (Claude reports it in its stream; Codex: the one it was started with). */ model?: string;
+  /** Claude's own plan for the run, from its latest TodoWrite: each item and whether it is done, in progress or not started. */
+  plan?: PlanItem[] };
+export type PlanItem = { text: string; state: "done" | "active" | "todo" };
 /** This process's running agents (written by runAgent, published in the heartbeat). */
 export const agentActivity = new Map<string, Activity>();
 

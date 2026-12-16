@@ -99,6 +99,7 @@ import {
   glass,
   IconButton,
   Indicator,
+  TaskMark,
   type IndicatorStatus,
   Input as TextField,
   SearchField,
@@ -881,10 +882,10 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
  * An attachment the client cannot show inline (a log, a patch, a pptx, a pdf): a card that opens the authenticated file
  * itself, instead of handing it to the image decoder and reporting the load as an expired image.
  */
-function FileAttachment(props: { src: string; name: string }) {
+function FileAttachment(props: { src: string; name: string; testID?: string }) {
   return (
     <View
-      testID="file-attachment"
+      testID={props.testID ?? "file-attachment"}
       role="button"
       accessibilityLabel={L(`Open ${props.name}`, `打开 ${props.name}`)}
       onPress={() => void openUrl(props.src).catch(() => {})}
@@ -1171,12 +1172,12 @@ function PastedDoc(props: { name: string; size: number }) {
   );
 }
 
-function DocAttachment(props: { src: string; name: string }) {
+function DocAttachment(props: { src: string; name: string; testID?: string }) {
   const active = () => reading()?.src === props.src && reading()?.at === readerAt();
   const stem = () => props.name.replace(/\.(md|markdown)$/i, "");
   return (
     <View
-      testID="doc-attachment"
+      testID={props.testID ?? "doc-attachment"}
       role="button"
       accessibilityLabel={L(`Open ${props.name}`, `打开 ${props.name}`)}
       accessibilityState={{ selected: active() }}
@@ -1788,6 +1789,8 @@ function Message(props: {
   /** Unread on this device; the dot by the name and the action under the message. */
   unread?: () => boolean;
   onToggleRead?: () => void;
+  /** In the main chat: a message about a task carries a light line naming the task and its state, pressed to open it. */
+  taskRef?: boolean;
 }) {
   const e = props.event;
   const selection = props.selection ?? new Map<string, Signal<Set<string>>>();
@@ -1903,10 +1906,34 @@ function Message(props: {
         ) : (
           body
         )}
+        <If when={props.taskRef && replyable ? taskOf(props.hub, e.ref!) : null}>
+          {(t) => <TaskRefLine id={e.ref!} title={t().title} state={t().state} />}
+        </If>
         <If when={touch && e.text.trim()}>
           <MsgActions id={e.id} text={e.text} show={() => touch || over()} unread={props.unread} onToggleRead={props.onToggleRead} onReply={e.ref && !(ask && !done()) ? () => props.onReply(e.ref!, replyable ? firstLine(e.text) : undefined) : undefined} />
         </If>
       </View>
+    </View>
+  );
+}
+
+/** A task the dashboard carries, by id. */
+function taskOf(hub: Hub, id: string): { title: string; state?: string } | null {
+  const s = hub.status();
+  return [...(s?.active ?? []), ...(s?.recent ?? [])].find((t) => t.id === id) ?? null;
+}
+
+/** "chat icon  Task title · Needs your decision": which task a main-chat message is about, inline and light, not a card. */
+function TaskRefLine(props: { id: string; title: string; state?: string }) {
+  const st = () => STATE_OF()[props.state ?? ""];
+  return (
+    <View role="link" testID={`task-ref-${props.id}`} accessibilityLabel={L(`Open task ${props.id}: ${props.title}`, `打开任务 ${props.id}：${props.title}`)} onPress={() => taskLink(props.id)}
+      hoverStyle={{ opacity: 0.75 }} style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", marginTop: 6, cursor: "pointer" }}>
+      <Icon name="chat" size={13} tint={colors.faint} />
+      <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 12.5, color: colors.muted, cursor: "pointer" }}>{props.title}</Text>
+      <If when={st()}>
+        <Text style={{ flexShrink: 0, fontSize: 12.5, color: props.state === "blocked" ? colors.warn : props.state === "failed" ? colors.danger : colors.faint, cursor: "pointer" }}>{`· ${st()![0]}`}</Text>
+      </If>
     </View>
   );
 }
@@ -2023,7 +2050,7 @@ type TaskActs = { busy: boolean; finish: () => void; cancel: () => void };
 const CHANNEL_HEAD = 52;
 const TASK_HEAD = 72;
 const AT_TASK_END = 24;
-type TaskRow = Row | { key: string; head: true } | { key: string; activity: true };
+type TaskRow = Row | { key: string; head: true } | { key: string; section: true } | { key: string; activity: true };
 
 /** One channel: its goal (editable), archive, and the tasks and cards that belong to it, newest first. */
 /** A channel's head above its conversation: name and purpose together, actions out of the way. The conversation itself is the main chat's. */
@@ -2213,6 +2240,90 @@ function InsightsPane(props: { hub: Hub; wide: boolean; onTask: (id: string) => 
   );
 }
 
+/** The history's status filter: id, label and the dot it shows (cloud/src/tools.ts HISTORY_FILTERS holds the states). */
+const HISTORY_FILTER = (): [string, string, IndicatorStatus][] => [
+  ["", L("All tasks", "全部任务"), "idle"],
+  ["active", L("In progress", "进行中"), "running"],
+  ["blocked", L("Needs your decision", "等你决定"), "waiting"],
+  ["waiting", L("Queued or waiting", "排队或等待"), "queued"],
+  ["done", L("Done", "完成"), "done"],
+  ["failed", L("Failed or cancelled", "失败或取消"), "error"],
+];
+/** The history's order: id and label (cloud/src/tools.ts taskHistory sorts). */
+const HISTORY_SORT = (): [string, string][] => [
+  ["", L("Recently updated", "最近更新")],
+  ["created", L("Recently created", "最近创建")],
+];
+const historyFilterLabel = (id: string) => HISTORY_FILTER().find((f) => f[0] === id)?.[1] ?? "";
+
+/** The filter button beside the history's search: a menu of states, each marked with its dot; tinted while a filter is on. */
+function StatusFilter(props: { value: string; onPick: (id: string) => void; sort: string; onSort: (id: string) => void }) {
+  const on = () => !!props.value;
+  return (
+    <Menu
+      align="end"
+      offset={6}
+      margin={8}
+      popupStyle={menuBox()} popupStartingStyle={menuEnter()}
+      trigger={
+        <View
+          role="button"
+          testID="task-filter"
+          accessibilityLabel={on() ? L(`Filter: ${historyFilterLabel(props.value)}`, `筛选：${historyFilterLabel(props.value)}`) : L("Filter by status", "按状态筛选")}
+          hoverStyle={hovered()}
+          style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: 36, minWidth: 36, paddingHorizontal: on() ? 10 : 0, borderRadius: radius.control, borderCurve: "continuous", borderWidth: 0.5,
+            borderColor: on() ? alpha(colors.accent, 0.4) : alpha(colors.text, 0.14), backgroundColor: on() ? alpha(colors.accent, 0.1) : "transparent" }}
+        >
+          <Icon name="filter" size={15} tint={on() ? colors.accent : colors.muted} />
+          <If when={on()}><Text style={{ fontSize: 13, fontWeight: "500", color: colors.accent }}>{historyFilterLabel(props.value)}</Text></If>
+        </View>
+      }
+    >
+      <MenuPanel style={{ minWidth: 200 }}>
+        <Text style={{ fontSize: 12, fontWeight: "500", color: colors.faint, paddingHorizontal: 10, paddingTop: 4, paddingBottom: 4 }}>{L("Status", "状态")}</Text>
+        <Each of={HISTORY_FILTER()}>
+          {(f) => (
+            <MenuItem
+              testID={`task-filter-${f()[0] || "all"}`}
+              role="menuitemradio"
+              checked={f()[0] === props.value}
+              onSelect={() => f()[0] !== props.value && props.onPick(f()[0])}
+              hoverStyle={menuRowHover()}
+              activeStyle={menuRowHover()}
+              style={{ flexDirection: "row", alignItems: "center", gap: 10, height: 32, paddingHorizontal: 10, borderRadius: 6 }}
+            >
+              <View style={{ width: 14, alignItems: "center" }}>
+                <If when={f()[0]} else={<Icon name="layers" size={13} tint={colors.muted} />}><TaskMark state={f()[0]} /></If>
+              </View>
+              <Text style={{ flex: 1, fontSize: 14, color: colors.text }}>{f()[1]}</Text>
+              <View style={{ width: 14 }}><If when={f()[0] === props.value}><Icon name="check" size={13} tint={colors.text} /></If></View>
+            </MenuItem>
+          )}
+        </Each>
+        <View style={{ height: 0.5, backgroundColor: alpha(colors.text, 0.1), marginVertical: 4, marginHorizontal: 6 }} />
+        <Text style={{ fontSize: 12, fontWeight: "500", color: colors.faint, paddingHorizontal: 10, paddingTop: 4, paddingBottom: 4 }}>{L("Sort by", "排序")}</Text>
+        <Each of={HISTORY_SORT()}>
+          {(o) => (
+            <MenuItem
+              testID={`task-sort-${o()[0] || "updated"}`}
+              role="menuitemradio"
+              checked={o()[0] === props.sort}
+              onSelect={() => o()[0] !== props.sort && props.onSort(o()[0])}
+              hoverStyle={menuRowHover()}
+              activeStyle={menuRowHover()}
+              style={{ flexDirection: "row", alignItems: "center", gap: 10, height: 32, paddingHorizontal: 10, borderRadius: 6 }}
+            >
+              <View style={{ width: 14, alignItems: "center" }}><Icon name={o()[0] ? "plus" : "pencil"} size={13} tint={colors.muted} /></View>
+              <Text style={{ flex: 1, fontSize: 14, color: colors.text }}>{o()[1]}</Text>
+              <View style={{ width: 14 }}><If when={o()[0] === props.sort}><Icon name="check" size={13} tint={colors.text} /></If></View>
+            </MenuItem>
+          )}
+        </Each>
+      </MenuPanel>
+    </Menu>
+  );
+}
+
 /** 全部任务: every task the team has, newest first, a page at a time. */
 function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => void }) {
   const tasks = signal<TaskInfo[]>([]);
@@ -2222,6 +2333,8 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
   const query = signal("");
   const searched = signal(""); // the query the shown results are for
   const searching = signal(false); // a first page is on its way (the field's spinner), not a "Load more"
+  const state = signal(""); // the status filter: "" for every task, else a HISTORY_FILTER id
+  const sort = signal(""); // the order: "" newest change first, "created" newest task first
   let asked = 0; // the newest request; an older answer that lands late is dropped
   async function load(reset: boolean) {
     const mine = ++asked;
@@ -2229,7 +2342,7 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
     const offset = reset ? 0 : untracked(tasks).length;
     const q = reset ? untracked(query).trim() : untracked(searched);
     if (reset) { searched.set(q); searching.set(true); }
-    const r = await props.hub.api("GET", `/api/tasks?limit=${HISTORY_PAGE}&offset=${offset}&q=${encodeURIComponent(q)}`);
+    const r = await props.hub.api("GET", `/api/tasks?limit=${HISTORY_PAGE}&offset=${offset}&q=${encodeURIComponent(q)}&state=${untracked(state)}&sort=${untracked(sort)}`);
     if (mine !== asked) return;
     loading.set(false);
     searching.set(false);
@@ -2244,7 +2357,9 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
     <Scroll testID="task-history" style={{ flex: 1 }}>
       <View style={{ width: "100%", maxWidth: size.column, alignSelf: "center", gap: 12, paddingHorizontal: props.wide ? 32 : 16, paddingVertical: 20 }}>
         {/* searched on Return, not on every keystroke: each search reads every task on the server */}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <SearchField
+          style={{ flex: 1 }}
           testID="task-search"
           value={query()}
           onChange={query.set}
@@ -2255,7 +2370,17 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
           loading={searching()}
           hint={query().trim() !== searched()}
         />
+          <StatusFilter value={state()} onPick={(v) => { state.set(v); void load(true); }} sort={sort()} onSort={(v) => { sort.set(v); void load(true); }} />
+        </View>
         <If when={error()}><Text style={{ fontSize: 14, color: colors.danger }}>{error()}</Text></If>
+        <If when={state() && !searched() && total() !== null && !error()}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text testID="task-filter-count" style={{ fontSize: 13, color: colors.faint }}>
+              {total() === 0 ? L(`No ${historyFilterLabel(state()).toLowerCase()} tasks`, `没有${historyFilterLabel(state())}的任务`) : L(`${total()} ${historyFilterLabel(state()).toLowerCase()}`, `${total()} 个${historyFilterLabel(state())}`)}
+            </Text>
+            <Text role="button" testID="task-filter-clear" onPress={() => { state.set(""); void load(true); }} hoverStyle={{ color: colors.text }} style={{ fontSize: 13, color: colors.muted, cursor: "pointer" }}>{L("Show all", "显示全部")}</Text>
+          </View>
+        </If>
         <If when={searched() && total() !== null && !error()}>
           <Text style={{ fontSize: 13, color: colors.faint }}>
             {total() === 0
@@ -2272,15 +2397,25 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
             {(t) => (
               <View
                 role="button"
+                testID="task-row"
                 accessibilityLabel={`${t().id} ${t().title}`}
                 onPress={() => props.onTask(t().id)}
                 hoverStyle={hovered()}
-                style={{ minHeight: size.row, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, marginHorizontal: -10, borderRadius: 7 }}
+                style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: 10, paddingVertical: 10, marginHorizontal: -10, borderRadius: 10 }}
               >
-                <Indicator status={TONE[t().state ?? ""] ?? "idle"} />
-                <Text style={{ fontFamily: MONO, fontSize: 12.5, color: colors.faint }}>{t().id}</Text>
-                <Text style={{ flex: 1, fontSize: 14.5, color: colors.text, numberOfLines: 1 }}>{t().title}</Text>
-                <Text style={{ fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{`${STATE_OF()[t().state ?? ""]?.[0] ?? ""} · ${clock(t().updated ?? "")}`}</Text>
+                {/* the dot sits on the title's line, the way a list marker does */}
+                <View style={{ height: 21, justifyContent: "center" }}><TaskMark state={t().state} /></View>
+                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                  <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
+                    <Text style={{ flex: 1, minWidth: 0, fontSize: 15, lineHeight: 21, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{t().title}</Text>
+                    <Text style={{ flexShrink: 0, fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{clock(t().updated ?? "")}</Text>
+                  </View>
+                  <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
+                    <Text style={{ flexShrink: 0, fontSize: 13, lineHeight: 18, color: STATE_OF()[t().state ?? ""]?.[1] ?? colors.muted }}>{STATE_OF()[t().state ?? ""]?.[0] ?? ""}</Text>
+                    <Text style={{ flexShrink: 0, fontFamily: MONO, fontSize: 12, color: colors.faint }}>{t().id}</Text>
+                    <If when={t().summary}><Text style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: colors.muted, numberOfLines: 1 }}>{t().summary}</Text></If>
+                  </View>
+                </View>
               </View>
             )}
           </Each>
@@ -2418,6 +2553,30 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
     const refs = new Set([props.id, ...(older()?.decisions ?? []), ...(t()?.decision ? [t()!.decision!] : [])]);
     return merge(merge(older()?.events ?? [], props.hub.events()), saying()).filter((e) => !!e.ref && refs.has(e.ref) && (e.thread || !(isHub(e.from) && e.kind === "system")));
   });
+  /** What the task produced: the reports and files the team attached to it, newest first, each name once: a rewritten report is uploaded anew and only its newest copy lists (images stay in
+   *  the conversation). The head lists them so a finished task's result is one press away, not a scroll down. */
+  const outputs = computed(() => {
+    const seen = new Set<string>(), out: string[] = [];
+    for (const e of [...talk()].reverse()) {
+      if (e.from === "owner") continue;
+      for (const p of [...(e.attachments ?? [])].reverse()) if (!isImage(p) && !isVideo(p) && !seen.has(attachmentName(p))) { seen.add(attachmentName(p)); out.push(p); }
+    }
+    return out;
+  });
+  /** The questions this task put to the owner, oldest first, each with its answer (or that it still waits), and the last run's
+   *  result: the head sums up what was decided and where it ended, so the owner need not read the whole conversation. */
+  const decisions = computed(() => {
+    const seen = new Set<string>(), all = talk(), out: { ref: string; ts: string; question: string; answer: string | null; ignored: boolean }[] = [];
+    for (const e of all) {
+      if (!isAsk(e) || seen.has(e.ref!)) continue;
+      seen.add(e.ref!);
+      const a = answerOf(merge(props.hub.events(), all), e.ref!);
+      const opt = a && a !== IGNORE ? optionText(e, a.split(/[\s,，]/)[0]) : "";
+      out.push({ ref: e.ref!, ts: e.ts, question: askLine(e.text) || e.ref!, answer: a === null ? null : a === IGNORE ? L("Ignored", "忽略") : opt && opt !== choiceLabel(a) ? opt : answerText(`${e.ref} ${a}`), ignored: a === IGNORE });
+    }
+    return out;
+  });
+  const lastRun = computed(() => { const r = older()?.runs ?? t()?.runs ?? []; const x = r[r.length - 1]; return x && t()?.state !== "active" && x.summary ? x : null; });
   const conversation = computed(() => taskConversation({ ...older(), ...t(), id: props.id, title: t()?.title ?? "", agent: t()?.agent ?? "", request: older()?.request ?? t()?.request, runs: older()?.runs ?? t()?.runs }, talk()));
   const timeline = computed(() => rows(conversation()));
   const settled = computed(() => answeredIds(merge(props.hub.events(), talk())));
@@ -2476,7 +2635,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   const stateTint = () => (t()!.state === "failed" ? colors.danger : t()!.state === "blocked" ? colors.warn : colors.muted);
   // Like the main chat: one list aligned to its bottom, so a short conversation sits on the composer and the page
   // opens on the latest message; the head and the activity log are its first and last rows.
-  const list = computed((): TaskRow[] => (t() ? [{ key: "head", head: true }, ...timeline(), ...(t()!.steps?.length ? [{ key: "activity", activity: true as const }] : [])] : []));
+  const list = computed((): TaskRow[] => (t() ? [{ key: "head", head: true }, ...(timeline().length ? [{ key: "talk", section: true as const }] : []), ...timeline(), ...(t()!.steps?.length ? [{ key: "activity", activity: true as const }] : [])] : []));
   const rowCount = computed(() => list().length);
   effect(() => { rowCount(); if (untracked(atEnd)) setTimeout(() => page?.scrollToEnd({ animated: false }), 40); });
   const taskRow = (row: TaskRow): JSX.Element => {
@@ -2513,6 +2672,15 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
             <Text testID="task-activity" style={{ marginTop: 10, fontSize: 13.5, lineHeight: 19, color: a().quiet ? colors.warn : colors.muted }}>{a().text}</Text>
           )}
         </If>
+        <If when={t()!.state === "active" && t()!.activity?.plan?.length ? t()!.activity!.plan! : null}>
+          {(plan) => <PlanList items={plan()} />}
+        </If>
+        <If when={decisions().length ? decisions() : null}>
+          {(items) => <TaskDecisions items={items()} result={lastRun()} pending={(ref) => !settled().has(ref)} />}
+        </If>
+        <If when={outputs().length ? outputs() : null}>
+          {(paths) => <TaskOutputs hub={props.hub} paths={paths()} />}
+        </If>
         <If when={t()!.state === "nohost"}>
           <View testID="task-nohost" style={{ marginTop: 16, paddingHorizontal: 14, paddingVertical: 11, borderRadius: radius.inset, backgroundColor: tints.warn }}>
             <Text style={{ fontSize: 14, lineHeight: 21, color: colors.text }}>
@@ -2523,11 +2691,21 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
       </View>
     );
     if ("activity" in row) return (
-      <View style={{ marginTop: 24, gap: 6 }}>
-        <Button label={L("Activity", "运行记录")} variant="ghost" onPress={() => showActivity.set(!showActivity())} />
-        <If when={showActivity()}><Each of={t()!.steps ?? []}>{(st) => <Text style={{ fontSize: 13, lineHeight: 20, color: colors.muted }}>{`${st().day ?? ""} ${st().time ?? ""}  ${st().text}`}</Text>}</Each></If>
+      <View style={{ marginTop: 28, gap: 8 }}>
+        <SectionHead testID="task-activity-toggle" label={L("Activity", "运行记录")} count={t()!.steps?.length ?? 0} open={showActivity()} onPress={() => { const open = !showActivity(); showActivity.set(open); if (open) setTimeout(() => page?.scrollToEnd({ animated: !reduceMotion() }), 40); }} />
+        <If when={showActivity()}>
+          <View style={{ gap: 2, paddingLeft: 2 }}>
+            <Each of={t()!.steps ?? []}>{(st) => (
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                <Text style={{ flexShrink: 0, width: 92, fontSize: 12.5, lineHeight: 20, color: colors.faint, fontVariant: ["tabular-nums"] }}>{`${st().day ?? ""} ${st().time ?? ""}`.trim()}</Text>
+                <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13, lineHeight: 20, color: colors.muted }}>{st().text}</Text>
+              </View>
+            )}</Each>
+          </View>
+        </If>
       </View>
     );
+    if ("section" in row) return <View style={{ marginTop: 18 }}><SectionHead testID="task-talk-head" label={L("Conversation", "对话")} /></View>;
     if ("day" in row) return <Text style={{ alignSelf: "center", fontSize: 13, color: colors.faint, marginTop: 22, marginBottom: 8 }}>{dayLabel(row.day)}</Text>;
     const e = row.event;
     if (e.from === "owner") return <OwnerBubble hub={props.hub} event={e} />;
@@ -2790,7 +2968,7 @@ function MachineDetail(props: { hub: Hub; host: string; wide: boolean; onTask: (
             <View>
               <Each of={h()!.recent ?? []} key={(t) => t.id}>
                 {(t) => row(t().id, t().title, t().finished ? ago(t().finished) : "",
-                  <Text style={{ width: 14, fontSize: 13, color: STATE_OF()[t().state ?? ""]?.[1] ?? colors.faint }}>{STATE_OF()[t().state ?? ""]?.[2] ?? "·"}</Text>)}
+                  <TaskMark state={t().state} />)}
               </Each>
             </View>
           </If>
@@ -3006,7 +3184,7 @@ function Sidebar(props: {
             <Each of={queuedOpen() ? (s()?.recent ?? []).filter((t) => !(s()?.active ?? []).some((a) => a.id === t.id) && isQueued(t.state)) : []} key={(a) => a.id}>
               {(a) => (
                                 <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${STATE_OF()[a().state ?? ""]?.[0] ?? ""}`} menu={taskItems(a().id)}>
-                  <Indicator status={TONE[a().state ?? ""] ?? "idle"} />
+                  <TaskMark state={a().state} />
                   <Text style={{ ...rowText(), color: colors.muted }}>{a().title}</Text>
                   <Text style={{ maxWidth: "50%", minWidth: 0, flexShrink: 1, numberOfLines: 1, fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{a().state === "waiting" ? L("Waiting on subtasks", "等子任务") : a().state === "parked" ? L("Waiting", "等待") : a().state === "nohost" ? L(`Waiting for ${needsLabel((a() as { needs?: string }).needs)}`, `等 ${needsLabel((a() as { needs?: string }).needs)}`) : L("Queued", "排队中")}</Text>
                 </SidebarRow>
@@ -3018,7 +3196,7 @@ function Sidebar(props: {
             <Each of={!recentOpen() ? [] : (s()?.recent ?? []).filter((t) => !(s()?.active ?? []).some((a) => a.id === t.id) && !isQueued(t.state)).slice(0, 6)} key={(a) => a.id}>
               {(a) => (
                 <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${STATE_OF()[a().state ?? ""]?.[0] ?? ""}`}>
-                  <Indicator status={TONE[a().state ?? ""] ?? "idle"} />
+                  <TaskMark state={a().state} />
                   <Text style={{ ...rowText(), color: colors.muted }}>{a().title}</Text>
                   <Text style={{ fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{since(a().updated)}</Text>
                 </SidebarRow>
@@ -3246,7 +3424,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
   return (
     <Menu
       // The trigger sits at the foot of the sidebar: the menu always opens above it.
-      side="top"
+      placement="top"
       align="start"
       // Opening the account menu (settings, theme, language) on a phone hides the keyboard first.
       onOpenChange={(open) => { if (open) Keyboard.dismiss(); }}
@@ -7356,6 +7534,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                           onAnswer={answer}
                           onReply={reply}
                           selection={proposalSelection}
+                          taskRef
                           unread={() => reads.loaded() && !isRead(row.event, reads.state())}
                           onToggleRead={() => reads.toggle(row.event)}
                         />
@@ -8439,3 +8618,109 @@ function App() {
 }
 
 mount(App);
+
+/** A small section label on the task page: a quiet uppercase-weight title, an optional count or detail, and, when it
+ * folds a section, a chevron that turns with it. The whole row is the hit target. */
+function SectionHead(props: { label: string; detail?: string; count?: number; open?: boolean; onPress?: () => void; testID?: string }) {
+  const foldable = () => props.onPress !== undefined;
+  return (
+    <View testID={props.testID} role={foldable() ? "button" : undefined} accessibilityState={foldable() ? { expanded: !!props.open } : undefined}
+      onPress={props.onPress} hoverStyle={foldable() ? { opacity: 0.8 } : undefined}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", paddingVertical: 2, cursor: foldable() ? "pointer" : undefined }}>
+      <Text style={{ fontSize: 12, fontWeight: "600", letterSpacing: 0.3, color: colors.muted }}>{props.label}</Text>
+      <If when={props.count}><Text style={{ fontSize: 12, color: colors.faint, fontVariant: ["tabular-nums"] }}>{String(props.count)}</Text></If>
+      <If when={props.detail}><Text style={{ fontSize: 12, color: colors.faint }}>{"· " + props.detail}</Text></If>
+      <If when={foldable()}>
+        <View style={{ transform: [{ rotate: props.open ? "0deg" : "-90deg" }] }}><Icon name="chevron-down" size={11} tint={colors.faint} /></View>
+      </If>
+    </View>
+  );
+}
+
+/** A task's reports and files under a small head, hung off a thin rail on the left like a task's own outputs; a report
+ * opens in the reader, a file opens itself. Three at most, the rest behind "Show all". */
+/** The head's "Decisions & updates": each question the task asked, a time, and what the owner chose (or that it waits),
+ *  then where the last run ended. A small mark tells answered, waiting and ignored apart by shape, not only by color. */
+function TaskDecisions(props: { items: { ref: string; ts: string; question: string; answer: string | null; ignored: boolean }[]; result: { ts: string; status: string; summary: string } | null; pending: (ref: string) => boolean }) {
+  const row = (mark: JSX.Element, time: string, title: string, detail: string, tint: string, testID: string) => (
+    <View testID={testID} style={{ flexDirection: "row", alignItems: "flex-start", gap: 9 }}>
+      <View style={{ width: 16, height: 20, alignItems: "center", justifyContent: "center" }}>{mark}</View>
+      <View style={{ flexShrink: 1, minWidth: 0, flexGrow: 1, gap: 1 }}>
+        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+          <Text style={{ flexShrink: 1, minWidth: 0, flexGrow: 1, fontSize: 13.5, lineHeight: 20, color: colors.text }}>{title}</Text>
+          <Text style={{ flexShrink: 0, fontSize: 12, color: colors.faint, fontVariant: ["tabular-nums"] }}>{time}</Text>
+        </View>
+        <Text style={{ fontSize: 13, lineHeight: 19, color: tint }}>{detail}</Text>
+      </View>
+    </View>
+  );
+  const ring = (c: string) => <View style={{ width: 13, height: 13, borderRadius: 7, borderWidth: 1.5, borderColor: c }} />;
+  const check = (c: string) => <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: c, alignItems: "center", justifyContent: "center" }}><Icon name="check" size={9} tint="#ffffff" weight={3} /></View>;
+  const failed = () => props.result && /fail|error/i.test(props.result.status);
+  return (
+    <View testID="task-decisions" style={{ marginTop: 18, gap: 8 }}>
+      <SectionHead label={L("Decisions & updates", "决定与更新")} count={props.items.length} />
+      <View style={{ gap: 10 }}>
+        <Each of={props.items}>
+          {(d) => d().answer === null
+            ? row(ring(colors.warn), clock(d().ts), d().question, props.pending(d().ref) ? L(`${d().ref} · Needs your decision`, `${d().ref} · 等你决定`) : d().ref, colors.warn, "task-decision")
+            : row(d().ignored ? ring(colors.faint) : check(colors.up), clock(d().ts), d().question, `${d().ref} · ${d().answer}`, colors.muted, "task-decision")}
+        </Each>
+        <If when={props.result}>
+          {(r) => row(failed() ? <Icon name="close" size={12} tint={colors.danger} weight={2.5} /> : check(colors.muted), clock(r().ts), L("Result", "结果"), firstLine(r().summary), failed() ? colors.danger : colors.muted, "task-result")}
+        </If>
+      </View>
+    </View>
+  );
+}
+
+function TaskOutputs(props: { hub: Hub; paths: string[] }) {
+  const all = signal(false);
+  const shown = () => (all() ? props.paths : props.paths.slice(0, 3));
+  return (
+    <View testID="task-outputs" style={{ marginTop: 18, gap: 8 }}>
+      <SectionHead label={L("Outputs", "产物")} count={props.paths.length} />
+      <View style={{ gap: 6, paddingLeft: 12, borderLeftWidth: 1.5, borderLeftColor: alpha(colors.text, 0.1), marginLeft: 4 }}>
+        <Each of={shown()}>
+          {(p) => {
+            const src = mediaUrl(props.hub.cfg.url, props.hub.cfg.token, p());
+            return isDoc(p()) ? <DocAttachment testID="task-output" src={src} name={attachmentName(p())} /> : <FileAttachment testID="task-output" src={src} name={attachmentName(p())} />;
+          }}
+        </Each>
+        <If when={props.paths.length > 3 && !all()}>
+          <View testID="task-outputs-more" role="button" onPress={() => all.set(true)} hoverStyle={{ opacity: 0.8 }} style={{ alignSelf: "flex-start", paddingVertical: 2, cursor: "pointer" }}>
+            <Text style={{ fontSize: 12.5, color: colors.muted }}>{L(`Show all ${props.paths.length}`, `显示全部 ${props.paths.length} 个`)}</Text>
+          </View>
+        </If>
+      </View>
+    </View>
+  );
+}
+
+/** The running agent's plan as a checklist: a filled check when done, a spinner on the step in progress, an empty ring
+ * for what is still ahead. A count above it says how far along the run is. */
+function PlanList(props: { items: { text: string; state: "done" | "active" | "todo" }[] }) {
+  const done = () => props.items.filter((i) => i.state === "done").length;
+  return (
+    <View testID="task-plan" style={{ marginTop: 14, paddingHorizontal: 14, paddingVertical: 12, gap: 8, borderRadius: radius.inset, backgroundColor: colors.inset }}>
+      <SectionHead label={L("Plan", "计划")} detail={L(`${done()} of ${props.items.length} done`, `已完成 ${done()}/${props.items.length}`)} />
+      <Each of={props.items}>
+        {(it) => (
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 9 }}>
+            <View style={{ width: 16, height: 20, alignItems: "center", justifyContent: "center" }}>
+              <If when={it().state === "active"} else={
+                <If when={it().state === "done"} else={<View style={{ width: 13, height: 13, borderRadius: 7, borderWidth: 1.5, borderColor: colors.faint }} />}>
+                  <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: colors.up, alignItems: "center", justifyContent: "center" }}><Icon name="check" size={9} tint="#ffffff" weight={3} /></View>
+                </If>
+              }>
+                <Spinner size={13} tint={colors.accent} />
+              </If>
+            </View>
+            <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 13.5, lineHeight: 20,
+              color: it().state === "active" ? colors.text : colors.muted, fontWeight: it().state === "active" ? "500" : "400" }}>{it().text}</Text>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}

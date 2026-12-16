@@ -533,6 +533,117 @@ describe("channel", () => {
     if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-short.png`);
   });
 
+  test("a running task shows its agent's plan as a checklist", async () => {
+    const plan = [
+      { text: "Read the reference screenshots", state: "done" },
+      { text: "Merge the task list PR", state: "done" },
+      { text: "Building the plan checklist", state: "active" },
+      { text: "Screenshot it in light and dark", state: "todo" },
+      { text: "Open the PR", state: "todo" },
+    ];
+    const app = await open("./App.tsx", { storage: STORAGE, network: {
+      ...hub([], []),
+      [`GET ${URL}/api/status`]: { body: { ...status, active: [{ ...status.active[0], state: "active", started: ts(1),
+        activity: { at: new Date().toISOString(), step: "Bash · bun test", steps: 12, plan } }] } },
+      [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0007", title: "截图检查 gallery", agent: "dev", state: "active", created: ts(1), started: ts(1), request: "做计划清单", runs: [] } },
+    }, width: 1200, height: 800, platform: "macos" });
+    await app.press("text:截图检查 gallery");
+    await app.waitFor("id:task-plan");
+    expect(app.shows("text:Plan")).toBe(true);
+    expect(app.shows("text:· 2 of 5 done")).toBe(true);
+    expect(app.shows("text:Building the plan checklist")).toBe(true);
+    expect(app.shows("text:Open the PR")).toBe(true);
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-plan.png`).catch(() => {});
+  });
+
+  test("a task page labels its conversation and folds the activity log behind a counted section head", async () => {
+    const said = [{ id: "s1", ts: ts(5), from: "dev@linux-box", kind: "notice", ref: "T-0007", text: "Started on the gallery screenshots" }];
+    const app = await open("./App.tsx", { storage: STORAGE, network: {
+      ...hub([], said),
+      [`GET ${URL}/api/status`]: { body: { ...status, active: [{ ...status.active[0], state: "active", started: ts(1),
+        steps: [{ day: "12-12", time: "15:01", text: "Read the screenshots" }, { day: "12-12", time: "15:04", text: "Opened the PR" }] }] } },
+    }, width: 1200, height: 800, platform: "macos" });
+    await app.press("text:截图检查 gallery >> nth=0");
+    await app.waitFor("id:task-activity-toggle");
+    expect(app.shows("id:task-talk-head")).toBe(true);
+    expect(app.shows("text:Opened the PR")).toBe(false);
+    await app.screenshot("/tmp/noop-frame.png").catch(() => {}); // a frame must land before the press registers
+    await app.press("id:task-activity-toggle");
+    await app.waitFor("text:Opened the PR");
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-sections.png`).catch(() => {});
+  });
+
+  test("a task page lists its reports and files under Outputs, newest first, and opens a report in the reader", async () => {
+    const said = [
+      { id: "o1", ts: ts(5), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: "First pass", attachments: ["/media/1762650000000-first-pass.md", "/media/1762650000001-shot.png"] },
+      { id: "o2", ts: ts(6), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: "Logs", attachments: ["/media/1762650000002-build.log"] },
+      { id: "o3", ts: ts(7), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: "Final", attachments: ["/media/1762650000003-final-review.md", "/media/1762650000009-first-pass.md"] },
+      { id: "o4", ts: ts(8), from: "owner", kind: "owner", ref: "T-0005", text: "mine", attachments: ["/media/1762650000004-owner-notes.md"] },
+    ];
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+      ...hub([], said),
+      [`GET ${URL}/media/*`]: { body: "# Final review\n\nAll checks pass." },
+      [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "done", created: ts(1), runs: [] } },
+    } });
+    await app.waitFor("text:T-0005 >> nth=0");
+    await app.press("text:T-0005 >> nth=0");
+    await app.waitFor("id:task-outputs");
+    expect(app.shows("text:Outputs")).toBe(true);
+    // the image stays in the conversation, the owner's own file is not an output
+    expect(app.count("id:task-output")).toBe(3);
+    const at = (name: string) => app.layout(`text:${name} >> nth=0`)!.y;
+    // a report sent again (uploaded anew) lists once, at its newest place
+    expect(at("first-pass")).toBeLessThan(at("final-review"));
+    expect(at("final-review")).toBeLessThan(at("build.log"));
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-outputs.png`).catch(() => {});
+    await app.screenshot("/tmp/noop-frame.png").catch(() => {}); // a frame must land before the press registers
+    await app.press("id:task-output >> nth=0");
+    await app.waitUntil(() => app.shows("text:All checks pass."));
+  });
+
+  test("a main-chat message about a task names the task and its state on a light line that opens it", async () => {
+    const said = [{ id: "r1", ts: ts(5), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: "Opened PR #42 and asked about the release." }];
+    for (const scheme of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+        ...hub([], said),
+        [`GET ${URL}/api/status`]: { body: { ...status, recent: [{ ...status.recent[0], state: "blocked" }] } },
+        [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "blocked", created: ts(1), runs: [] } },
+      } });
+      app.setColorScheme(scheme);
+      await app.waitFor("id:task-ref-T-0005");
+      expect(app.shows("text:· Needs your decision")).toBe(true);
+      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-ref-${scheme}.png`).catch(() => {});
+      await app.screenshot("/tmp/noop-frame.png").catch(() => {}); // a frame must land before the press registers
+      await app.press("id:task-ref-T-0005");
+      await app.waitFor("id:task-head");
+    }
+  });
+
+  test("a task page sums up its decisions, their answers and the last result under Decisions & updates", async () => {
+    const said = [
+      { id: "d1", ts: ts(5), from: "dev@linux-box", kind: "decision", ref: "D-0101", text: "Merge NSH #5771 now?\n\nDetails", options: ["A: Merge now — ships today", "B: Wait — keeps it open"] },
+      { id: "d2", ts: ts(6), from: "owner", kind: "owner", text: "D-0101 A" },
+      { id: "d3", ts: ts(7), from: "dev@linux-box", kind: "decision", ref: "D-0102", text: "Release it this week?", options: ["A: Yes", "B: No"] },
+    ];
+    for (const scheme of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: {
+        ...hub([], said),
+        [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "blocked", created: ts(1), decisions: ["D-0101", "D-0102"],
+          runs: [{ ts: ts(8), host: "linux-box", cli: "claude", status: "needs_decision", summary: "Opened PR #5771; waiting on the release question." }] } },
+      } });
+      app.setColorScheme(scheme);
+      await app.waitFor("text:T-0005 >> nth=0");
+      await app.press("text:T-0005 >> nth=0");
+      await app.waitFor("id:task-decisions");
+      expect(app.shows("text:Decisions & updates")).toBe(true);
+      expect(app.count("id:task-decision")).toBe(2);
+      await app.waitFor("text:/D-0101 · A: Merge now/");
+      await app.waitFor("text:/D-0102 · Needs your decision/");
+      await app.waitFor("id:task-result");
+      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-decisions-${scheme}.png`).catch(() => {});
+    }
+  });
+
   test("a task page's box takes a pasted image and sends it with the words, landing on the end", async () => {
     const posts: { text: string; attachments?: string[] }[] = [];
     const said = Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, ts: ts(10 + i), from: "dev@linux-box", kind: "notice", ref: "T-0005", text: `Task line ${i}\n${"Longer progress text. ".repeat(6)}` }));
@@ -949,6 +1060,72 @@ describe("channel", () => {
     await app.press("id:task-search-clear");
     await app.waitFor("旧任务 0");
     expect(app.shows("task matches")).toBe(false);
+  });
+
+  test("all tasks: each row reads the state and the latest result under its title", async () => {
+    const tasks = [
+      { id: "T-2001", title: "Release NsVim v0.2.7", agent: "release-manager", state: "active", updated: ts(1) },
+      { id: "T-2002", title: "Review NSH #5767 input method prefix", agent: "reviewer", state: "blocked", updated: ts(8), summary: "Asked the author to keep start internal; the fix stays, the public API does not change." },
+      { id: "T-2003", title: "Fix ScrollView blank space after a taller window", agent: "rust-maintainer", state: "done", updated: ts(30), summary: "Opened PR #5771: the offset is clamped again whenever the viewport grows." },
+      { id: "T-2004", title: "Windows Input shows boxes for Chinese typed via WM_CHAR", agent: "rust-maintainer", state: "failed", updated: ts(90), summary: "RichEdit kept the Latin font for WM_CHAR input; needs the paste path instead." },
+      { id: "T-2005", title: "Triage new NSH issues", agent: "dispatcher", state: "inbox", updated: ts(120) },
+      { id: "T-2006", title: "Retry the gui-bench run", agent: "planner", state: "cancelled", updated: ts(200) },
+    ];
+    for (const scheme of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", {
+        storage: STORAGE, width: 1100, height: 640, platform: "macos",
+        network: { ...hub([]), [`GET ${URL}/api/tasks?*`]: { body: { tasks, total: tasks.length } } },
+      });
+      app.setColorScheme(scheme);
+      await app.waitFor("Channel");
+      await app.press("label:All tasks");
+      await app.waitFor("Fix ScrollView blank space after a taller window");
+      await app.waitFor("text:/Opened PR #5771/");
+      await app.waitFor("Needs your decision");
+      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-history-${scheme}.png`);
+    }
+  });
+
+  test("all tasks: the filter menu narrows the list to one status and Show all clears it", async () => {
+    const tasks = [
+      { id: "T-2101", title: "Release NsVim v0.2.7", agent: "release-manager", state: "active", updated: ts(1) },
+      { id: "T-2102", title: "Fix ScrollView blank space after a taller window", agent: "rust-maintainer", state: "done", updated: ts(30), summary: "Opened PR #5771." },
+      { id: "T-2103", title: "Measure Spotish sidebar frames", agent: "rust-maintainer", state: "done", updated: ts(60), summary: "Worst frame 7.9 ms." },
+    ];
+    const asked: string[] = [];
+    for (const scheme of ["light", "dark"] as const) {
+      const app = await open("./App.tsx", {
+        storage: STORAGE, width: 1100, height: 640, platform: "macos",
+        network: { ...hub([]), [`GET ${URL}/api/tasks?*`]: (req: { url: string }) => {
+          asked.push(req.url);
+          const shown = req.url.includes("state=done") ? tasks.filter((t) => t.state === "done") : tasks;
+          return { body: { tasks: shown, total: shown.length } };
+        } },
+      });
+      app.setColorScheme(scheme);
+      await app.waitFor("Channel");
+      await app.press("label:All tasks");
+      await app.waitFor("Release NsVim v0.2.7");
+      // a frame has to land before the trigger takes a press in the headless window; a capture waits for one
+      // without --target there is no platform to draw, and no frame to wait for either
+      await app.screenshot(`${process.env.NOOP_SHOT ?? "/tmp"}/task-filter-closed-${scheme}.png`).catch(() => {});
+      await app.press("id:task-filter");
+      await app.waitFor("id:task-filter-done");
+      await app.press("id:task-filter-done");
+      await app.waitFor("id:task-filter-count");
+      expect(app.shows("Release NsVim v0.2.7")).toBe(false);
+      expect(app.shows("Measure Spotish sidebar frames")).toBe(true);
+      if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/task-filter-done-${scheme}.png`);
+      await app.press("id:task-filter-clear");
+      await app.waitFor("Release NsVim v0.2.7");
+      // the same menu orders the list: newest created first
+      await app.press("id:task-filter");
+      await app.waitFor("id:task-sort-created");
+      await app.press("id:task-sort-created");
+      await app.waitFor("Release NsVim v0.2.7");
+    }
+    expect(asked.some((u) => u.includes("state=done"))).toBe(true);
+    expect(asked.some((u) => u.includes("sort=created"))).toBe(true);
   });
 
   test("channels: the sidebar lists them with unread counts; a channel shows its goal, items, edit and archive", async () => {
@@ -1489,8 +1666,9 @@ describe("images", () => {
     await app.press("id:doc-attachment");
     await app.waitFor("id:doc-side");
     await app.waitUntil(() => app.shows("text:Task findings"));
-    // back on the channel, the task's report is not shown in the channel's reader
-    await app.press("label:Back to Channel");
+    // back on the channel, the task's report is not shown in the channel's reader. The open reader covers the chat
+    // region, header included (a press there closes it), so go back from the sidebar beside it.
+    await app.press("label:Channel");
     await app.waitUntil(() => app.shows("text:开始处理 T-0007，很快完成"));
     expect(app.shows("id:doc-reader")).toBe(false);
   });
@@ -1671,7 +1849,8 @@ describe("images", () => {
     await app.waitFor("id:attachment");
     await app.type("id:composer", "see this");
     await app.submit("id:composer");
-    await app.waitFor("id:send-status");
+    // the hold for Undo is not shown; the status appears once the hub has the message
+    await app.waitFor("id:send-status >> text:Sent", { timeout: 8000 });
     expect(app.shows("text:/Channel line 59/")).toBe(false);
     await app.waitUntil(() => posts.length === 1, { timeout: 8000 });
     expect(posts[0]).toMatchObject({ text: "see this", channel: "nsh-i18n", attachments: ["/media/shot-1.png"] });

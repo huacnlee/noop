@@ -47,7 +47,9 @@ export type HostInfo = {
 };
 
 /** A running agent's latest sign of life, and (Claude) the step it took. */
-export type Activity = { at: string; step?: string; steps?: number; model?: string };
+export type Activity = { at: string; step?: string; steps?: number; model?: string;
+  /** Claude's plan for the run (its latest TodoWrite), in order. */
+  plan?: { text: string; state: "done" | "active" | "todo" }[] };
 
 /** "最近：Bash · gh pr checks 814 · 2 分钟前"; quiet for 10+ minutes reads as such (the fleet stops it at 20 and runs it again). */
 export function activityLine(a: Activity | undefined, now = Date.now()): { text: string; quiet: boolean } | null {
@@ -64,6 +66,8 @@ export type TaskInfo = {
   needs?: string;
   started?: string; created?: string; finished?: string; updated?: string; attempt?: string; decision?: string; cli?: string; model?: string;
   request?: string;
+  /** history rows: the latest run's summary, one line. */
+  summary?: string;
   /** state "active": its agent's latest sign of life. */
   activity?: Activity;
   runs?: { ts: string; host: string; cli: string; status: string; summary: string }[];

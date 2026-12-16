@@ -8,20 +8,20 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync, mkdirSync } from "
 import { parseArgs } from "node:util";
 import {
   type Cfg, type HostBeat, P, ROOT, _commitPush, _pull, agentName, asText, chooseCli, claim, commitPush, guardMemory, heartbeat, hostCaps, hostName, journal,
-  list, loadConfig, locked, newTask, now, onlineHosts, pickTask, exclusiveRunning, pull, readDoc, remember, writeDoc,
+  list, loadConfig, locked, newTask, now, onlineHosts, optText, pickTask, exclusiveRunning, pull, readDoc, remember, writeDoc,
 } from "./core";
 import { amendDecision, closeDecision, IGNORE, ignoreDecision, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
 import { type Brief, briefFor } from "./briefing";
 import { RUN_LIMIT, STALLED, type Result, agentProcs, ask, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
 import { maybeCompactMemory, writeRules } from "./rules";
-import { backoffMinutes, CHECKED_FALLBACK_MIN, HOLD_MAX_HOURS, holdForVerification, isNoChangeRoutine, MAX_WAKES, sameWaitAgain, tooManyWakes, waitMeta } from "./waits";
+import { backoffMinutes, CHECKED_FALLBACK_MIN, HOLD_MAX_HOURS, holdForVerification, isNoChangeRoutine, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
 import { allowedParallel, budget, canRunHeavy, ensureDisk, pressureOf, sample } from "./resources";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { init, install, selfUpdate, serviceState, startService, stopService } from "./setup";
 import { bridgeRestart, stayAwake } from "./awake";
-import { computeMetrics } from "./metrics";
+import { computeMetrics, evolutionMetrics } from "./metrics";
 import { writeUsageReport } from "./usage-report";
 import { checkUnrunnable, supervise } from "./supervisor";
 import { collect, LEARN_PROMPT } from "./sessions";
@@ -40,7 +40,7 @@ import { CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState,
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, resolveChannels, taskChannels, updateChannel } from "./channels";
 import { shellBash } from "./shell";
-import { replyCmd, superviseSlack, threadCmd } from "./slack";
+import { replyCmd, sendCmd, superviseSlack, threadCmd } from "./slack";
 import { strayWorkspaces, taskWorkspace, workspaceRoot } from "./workspaces";
 
 // ------------------------------------------------------------------ routines (scheduled task generators)
@@ -191,7 +191,6 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
       continue;
     }
     if (r.signal && !signalChanged(r, state)) { state[r.name] = new Date().toISOString(); continue; } // nothing new → no AI run
-    if (r.agent === "architect") computeMetrics(r.name === "evolve-deep" ? 30 : 7);
     const prompt = r.readonly ? `${r.prompt}\n\nRead-only routine: observe and report only. Do not change code, PRs, issues or settings; propose any change as a follow-up.` : r.prompt;
     const id = newTask(`${r.name}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
       agent: r.agent, cli: r.cli, requires: r.requires, prefer: r.prefer, weight: r.weight, repo: r.repo, priority: r.priority, source: `routine:${r.name}`,
@@ -227,11 +226,14 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   }
   // the recovery note (meta.requeue_note) reaches the agent, but never becomes part of the owner's request text
   let acct: NonNullable<typeof first> = first;
-  const promptBody = meta.requeue_note ? `${body}\n\n> ${meta.requeue_note}\n` : body;
   let cli = acct.cli, out = "", res!: ReturnType<typeof parseResult>;
   // a repo task works in its own worktree under ~/.noop/work, never in the owner's checkout
   const cwd = await taskWorkspace(meta, cfg, P(), (line) => journal(host, `⚠️ ${meta.id} ${line}`));
   const promptMeta = { ...meta, workspace: cwd };
+  const recoveryNote = meta.requeue_note ? `\n\n> ${meta.requeue_note}\n` : "";
+  const metrics = agent === "architect" ? await locked(async () => evolutionMetrics(meta.source)) : undefined;
+  const metricsNote = metrics ? `\n\nFleet metrics for this run, computed at task start. Use this snapshot for the current analysis:\n\`\`\`json\n${JSON.stringify(metrics, null, 2)}\n\`\`\`` : "";
+  const promptBody = `${body}${recoveryNote}${metricsNote}`;
   // the owner may rename it while it runs: every write of this file below takes the title the file has now
   const keepTitle = () => { const t = existsSync(path) ? readDoc(path).meta.title : ""; if (t) meta.title = t; };
   for (let hop = 0; ; hop++) { // quota / login trouble: switch account or CLI on this host instead of waiting it out
@@ -363,7 +365,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   // a rerun of the same task (woken from waiting, requeued) re-emits the followup it already spawned: reuse the open one
   const openKids = openFollowups(meta.id);
   for (const f of followupsOf(res, depth > maxDepth ? 0 : 8)) {
-    const twin = sameFollowup(openKids, f.agent ?? agent, asText(f.requires));
+    const twin = sameFollowup(openKids, { ...f, agent: f.agent ?? agent });
     if (twin) {
       writeFileSync(twin.path, readFileSync(twin.path, "utf8") + `\n\n## Re-requested by ${meta.id} (${now()})\n${f.title}\n${f.body ?? ""}\n`);
       children.push(twin.id);
@@ -460,21 +462,43 @@ export function recordRunLimit(meta: Record<string, string>): number {
 }
 
 /** Followups of `parent` that are still open (spawned by an earlier run of the same task). */
-export function openFollowups(parent: string): { id: string; path: string; agent: string; requires: string }[] {
+export function openFollowups(parent: string) {
   return ["proposed", "inbox", "active", "waiting", "blocked"].flatMap((d) => list(P("tasks", d))).flatMap((path) => {
-    const m = readDoc(path).meta;
-    return m.source === `followup:${parent}` ? [{ id: m.id ?? basename(path, ".md"), path, agent: m.agent ?? "", requires: m.requires ?? "" }] : [];
+    const { meta: m, body } = readDoc(path);
+    if (m.source !== `followup:${parent}`) return [];
+    return [{
+      id: m.id ?? basename(path, ".md"), path, agent: m.agent ?? "", requires: m.requires ?? "",
+      host: m.host ?? "", title: m.title ?? "", repo: m.repo ?? "", body,
+    }];
   });
 }
 
-/** An open followup for the same agent and the same machine requirement is the same job asked again
- * (T-13646: T-H0135/T-H0139 were one iOS check spawned by two runs of T-13564 under different titles). */
-export const sameFollowup = <T extends { agent: string; requires: string }>(open: T[], agent: string, requires: string): T | undefined => {
-  // compare the machine part as newTask stores it: aliases normalised, the repo's cli:* tags it appends ignored
-  const norm = (r: string) => normalizeRequires(r).split(",").map((c) => c.trim()).filter((c) => c && !c.startsWith("cli:")).sort().join(",");
-  // only device/host checks: two different code followups for the same agent with no requirement are not the same job
-  if (!norm(requires)) return undefined;
-  return open.find((o) => o.agent === agent && norm(o.requires) === norm(requires));
+type FollowupScope = { agent: string; title: string; requires?: string; host?: string; repo?: string; body?: string };
+
+/** Reuse an open device check when a rerun asks the same agent to verify on the same device. */
+export const sameFollowup = <T extends FollowupScope>(open: T[], requested: FollowupScope): T | undefined => {
+  // Compare aliases as stored by newTask, ignoring the cli:* tags it appends for a repo.
+  const norm = (requires?: string) => normalizeRequires(optText(requires)).split(",")
+    .filter((cap) => cap && !cap.startsWith("cli:")).sort().join(",");
+  const field = (value?: string) => (optText(value) ?? "").replace(/\n/g, " ").trim();
+  const requirement = norm(requested.requires);
+  const host = field(requested.host) || "any";
+  if (!requirement && host === "any") return undefined;
+  const caps = requirement.split(/[,|]/);
+  const hostPinned = host !== "any" || caps.some((cap) => cap.startsWith("host:"));
+  // A host pin can route unrelated engineering work to one machine. Device checks keep their existing identity.
+  const matchScope = hostPinned && !caps.some((cap) => VERIFY_CAP.test(cap));
+  const title = field(requested.title);
+  const repo = field(requested.repo);
+  const body = (asText(requested.body) || requested.title).trimEnd();
+  return open.find((child) => {
+    if (child.agent !== requested.agent || norm(child.requires) !== requirement || (field(child.host) || "any") !== host)
+      return false;
+    if (!matchScope) return true;
+    // An open task can already have run notes or re-requests appended to its original body.
+    const originalBody = (child.body ?? "").split(/\n\n## (?:Run \d{4}-\d{2}-\d{2}T|Decision D-|Re-requested by T-|Owner follow-up)/, 1)[0]!.trimEnd();
+    return child.title === title && child.repo === repo && originalBody === body;
+  });
 };
 
 /** The followups this run may spawn: the array the result spec asks for, minus entries with no usable title.
@@ -1001,9 +1025,10 @@ export async function tick(cfg: Cfg, background = false) {
   const jobs: Promise<void>[] = [];
   const tried = new Set<string>();
   const queued = queuedNow;
+  const workerDisabled = (cfg.host?.max_parallel ?? 1) <= 0;
   let stall = ""; // why this tick started nothing, for the journal below
   for (;;) {
-    if (draining) break; // stopping: finish what runs, start nothing new
+    if (draining || workerDisabled) break; // stopping or coordinator-only host: start nothing new
     const s = sample(cfg);
     const max = allowedParallel(s, cfg, running);
     if (running >= max) { stall = `${L("resources", "资源")}: ${running} running, ${max} allowed (mem free ${s.memFreePct}%, disk ${s.diskFreeGB}GB, load ${s.load1}/${s.cores})`; break; }
@@ -1664,12 +1689,19 @@ async function main() {
       return void (await cloudDeploy(cfg));
     }
     case "slack": { // noop slack thread --channel C --thread T | noop slack reply --channel C --thread T --text … (--kind fact|precedent --evidence … | --decision D-…)
-      const { values: v } = parseArgs({ args: rest.slice(1), options: { channel: { type: "string" }, thread: { type: "string" }, text: { type: "string" }, kind: { type: "string" }, evidence: { type: "string" }, decision: { type: "string" } } });
+      const { values: v, positionals: words } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { channel: { type: "string" }, thread: { type: "string" }, text: { type: "string" }, kind: { type: "string" }, evidence: { type: "string" }, decision: { type: "string" }, to: { type: "string" } } });
+      const text = rest[0] === "send" && !v.text ? words.join(" ") : v.text;
+      // words outside --text only make up a send's message; anywhere else they are a quoting mistake, not text to drop
+      if (words.length && (rest[0] !== "send" || v.text)) { console.error(`unexpected words: ${words.join(" ")} (quote the message as one --text)`); process.exitCode = 2; return; }
+      if (rest[0] === "send" && v.to && text) { // noop slack send --to <contact> --text …: only to [slack] contacts
+        try { console.log(await sendCmd(cfg, { to: v.to, text }, hostName(cfg))); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
+        return;
+      }
       if (rest[0] === "thread" && v.channel && v.thread) {
         try { console.log(await threadCmd(cfg, v.channel, v.thread)); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
         return;
       }
-      if (rest[0] !== "reply" || !v.channel || !v.thread || !v.text) { console.error("usage: noop slack thread --channel <c> --thread <ts>\n       noop slack reply --channel <c> --thread <ts> --text <reply> (--kind fact|precedent --evidence <link> | --decision <D-id>)"); process.exitCode = 2; return; }
+      if (rest[0] !== "reply" || !v.channel || !v.thread || !v.text) { console.error("usage: noop slack thread --channel <c> --thread <ts>\n       noop slack reply --channel <c> --thread <ts> --text <reply> (--kind fact|precedent --evidence <link> | --decision <D-id>)\n       noop slack send --to <contact name or user ID> --text <message>"); process.exitCode = 2; return; }
       try { console.log(await replyCmd(cfg, v as any, hostName(cfg))); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
       return;
     }
