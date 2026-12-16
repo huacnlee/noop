@@ -91,8 +91,8 @@ test("planning and soft-pin recovery use eligible workers even while the coordin
     env: { ...process.env, HUB_HOST: "", PATH: `${bin}${delimiter}${process.env.PATH}` },
     stdout: "pipe",
     stderr: "pipe",
-    timeout: 20_000,
+    timeout: 90_000,
   });
   if (proc.exitCode !== 0) throw new Error(proc.stderr.toString() || proc.stdout.toString());
   expect(proc.exitCode).toBe(0);
-}, 30_000);
+}, 120_000); // The child imports the whole CLI; under self-update load that alone has taken over 20 s.

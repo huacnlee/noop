@@ -21,10 +21,13 @@ test("a clock 8 hours behind still writes a fresh heartbeat", () => {
   sync.noteServerDate(new Date(t + eight).toUTCString(), t, t);
   expect(Math.abs(sync.clockSkewMs() - eight)).toBeLessThan(2000);
   mkdirSync(core.P("fleet", "hosts"), { recursive: true });
+  const before = Date.now();
   core.heartbeat({ host: { name: "pc" } } as any, 0);
   const beat = JSON.parse(readFileSync(core.P("fleet", "hosts", "pc.json"), "utf8"));
-  // the other machines compare `seen` with their own (correct) clock
-  expect(Math.abs(Date.parse(beat.seen) - (Date.now() + eight))).toBeLessThan(5000);
+  // the other machines compare `seen` with their own (correct) clock; it is stamped at some point during the call,
+  // which runs git and can take half a minute on a loaded host
+  expect(Date.parse(beat.seen)).toBeGreaterThan(before + eight - 5000);
+  expect(Date.parse(beat.seen)).toBeLessThan(Date.now() + eight + 5000);
   sync.noteServerDate(null, 0, 0); // a missing header keeps the last value
   expect(sync.clockSkewMs()).not.toBe(0);
 });
