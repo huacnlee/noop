@@ -123,7 +123,10 @@ describe("login", () => {
     await app.type("id:code", "00000000");
     await app.waitFor("bad code");
     expect(app.value("id:code")).toBe("00000000");
-    await app.clear("id:code");
+    // OtpInput keeps the caret at the end (Select All collapses to it), so a
+    // user empties it one Backspace per cell, as here.
+    for (let i = 0; i < 8; i++) await app.keyboard.press("backspace");
+    expect(app.value("id:code")).toBe("");
     await app.type("id:code", "AB12CD34");
     expect(app.value("id:totp")).toBe("");
     await app.type("id:totp", "654321");
