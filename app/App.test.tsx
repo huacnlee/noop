@@ -1578,7 +1578,7 @@ describe("images", () => {
     await app.waitUntil(() => !app.shows("id:image-viewer"));
   });
 
-  test("a report in the reader pane zooms, closes and reopens; entering the chat leaves it closed", async () => {
+  test("a report in the reader dialog zooms, closes and reopens; entering the chat leaves it closed", async () => {
     const report = { id: "r1", ts: ts(8), from: "lead@mac", kind: "notice", text: "推送通知梳理完成", attachments: ["/media/1762650000000-push-notifications.md"] };
     const app = await open("./App.tsx", {
       ...desk,
@@ -1602,6 +1602,11 @@ describe("images", () => {
     await app.waitUntil(() => app.shows("text:88%"));
     await app.press("id:doc-expand");
     await app.press("id:doc-close");
+    await app.waitUntil(() => !app.shows("id:doc-reader"));
+    // Escape closes it as quickly
+    await app.press("id:doc-attachment");
+    await app.waitFor("id:doc-reader");
+    await app.keyboard.press("Escape");
     await app.waitUntil(() => !app.shows("id:doc-reader"));
     // closing doesn't bring it back; the header button and the card reopen it
     await app.press("id:doc-reopen");
@@ -1627,27 +1632,43 @@ describe("images", () => {
     await app.waitUntil(() => app.shows("text:Alpha body"));
     await app.press("id:doc-newer");
     await app.waitUntil(() => app.shows("text:Beta body"));
-    expect(app.count("id:doc-list-item")).toBe(2);
+    // the dialog keeps the text wide: no list beside it, the title switches between the week's reports
+    expect(app.shows("id:doc-list")).toBe(false);
+    await app.press("id:doc-switch");
+    expect(app.count("id:doc-switch-item")).toBe(2);
     expect(app.shows("text:stale.md")).toBe(false);
-    // the list names each report by its title, not its file name
-    await app.waitFor("label:Alpha body");
-    expect(app.shows("text:alpha.md")).toBe(false);
-    await app.press("id:doc-list-item >> nth=1");
+    await app.press("id:doc-switch-item >> nth=1");
     await app.waitUntil(() => app.shows("text:Alpha body"));
-    // the list folds away for a wider text, and the title switches reports meanwhile
-    await app.press("id:doc-list-toggle");
-    await app.waitUntil(() => !app.shows("id:doc-list"));
-    await app.waitFor("id:doc-switch");
-    await app.press("id:doc-list-toggle");
-    await app.waitFor("id:doc-list");
     await app.keyboard.press("Shift+Escape");
     await app.waitFor("label:Restore reader");
     await app.keyboard.press("Shift+Escape");
     await app.waitFor("label:Maximize reader");
-    // narrowed to its minimum, the reader drops the list so the text keeps its width; the title switches instead
-    for (let i = 0; i < 12; i++) await app.keyboard.press("Control+Alt+ArrowRight");
+  });
+
+  test("the Reports page under the channel lists every report beside the open one", async () => {
+    const old = { id: "r0", ts: new Date(Date.now() - 8 * 86_400_000).toISOString(), from: "lead@mac", kind: "notice", text: "旧报告", attachments: ["/media/1762000000000-stale.md"] };
+    const first = { id: "r1", ts: ts(6), from: "lead@mac", kind: "notice", text: "第一份", attachments: ["/media/1762650000000-alpha.md"] };
+    const second = { id: "r2", ts: ts(8), from: "lead@mac", kind: "notice", text: "第二份", attachments: ["/media/1762650000001-beta.md"] };
+    const app = await open("./App.tsx", {
+      ...desk,
+      network: { ...hub([], [old, first, second]), [`GET ${URL}/media/*`]: (req: { url: string }) => ({ body: req.url.includes("alpha") ? "# Alpha body" : req.url.includes("stale") ? "# Stale body" : "# Beta body" }) },
+    });
+    await app.waitFor("id:doc-attachment");
+    await app.press("id:side-reports");
+    await app.waitFor("id:reports-page");
+    // the newest opens at once, and older ones stay listed (a page keeps them all, not just the last week)
+    await app.waitUntil(() => app.shows("text:Beta body"));
+    expect(app.count("id:doc-list-item")).toBe(3);
+    await app.waitFor("label:Stale body");
+    await app.press("id:doc-list-item >> nth=1");
+    await app.waitUntil(() => app.shows("text:Alpha body"));
+    // a page, not an overlay: nothing to close, and no dialog over it
+    expect(app.shows("id:doc-close")).toBe(false);
+    expect(app.shows("id:doc-dialog")).toBe(false);
+    await app.press("id:doc-list-toggle");
     await app.waitUntil(() => !app.shows("id:doc-list"));
-    await app.waitFor("id:doc-switch");
+    await app.press("id:doc-list-toggle");
+    await app.waitFor("id:doc-list");
   });
 
   test("a report on a task page opens in that page's reader and stays there", async () => {
@@ -1666,8 +1687,9 @@ describe("images", () => {
     await app.press("id:doc-attachment");
     await app.waitFor("id:doc-side");
     await app.waitUntil(() => app.shows("text:Task findings"));
-    // back on the channel, the task's report is not shown in the channel's reader. The open reader covers the chat
-    // region, header included (a press there closes it), so go back from the sidebar beside it.
+    // back on the channel, the task's report is not shown in the channel's reader
+    await app.keyboard.press("Escape");
+    await app.waitUntil(() => !app.shows("id:doc-reader"));
     await app.press("label:Channel");
     await app.waitUntil(() => app.shows("text:开始处理 T-0007，很快完成"));
     expect(app.shows("id:doc-reader")).toBe(false);
@@ -1688,7 +1710,7 @@ describe("images", () => {
     expect(calls).toBe(2);
   });
 
-  test("on a wide desktop a report that arrives while the chat is open opens beside it", async () => {
+  test("a report that arrives while the chat is open waits for the user instead of opening over the chat", async () => {
     const later: unknown[] = [];
     const app = await open("./App.tsx", {
       ...desk,
@@ -1696,7 +1718,10 @@ describe("images", () => {
     });
     await app.waitFor("id:composer");
     later.push({ id: "r2", ts: new Date().toISOString(), from: "lead@mac", kind: "notice", text: "新报告", attachments: ["/media/1762650000001-fresh.md"] });
-    await app.waitFor("id:doc-side", { timeout: 10000 });
+    await app.waitFor("id:doc-attachment", { timeout: 10000 });
+    await app.wait(300);
+    expect(app.shows("id:doc-reader")).toBe(false);
+    await app.press("id:doc-attachment");
     await app.waitUntil(() => app.shows("text:Fresh report"));
   });
 

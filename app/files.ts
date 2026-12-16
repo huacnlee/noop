@@ -21,8 +21,8 @@ export const RECENT_DOC_DAYS = 7;
  * the reader switches between. A file uploaded again (a report rewritten after its first post) gets a new storage
  * timestamp, so files are told apart by their display name and only the newest upload is listed.
  */
-export function recentDocs(events: { ts: string; attachments?: string[] }[], now = Date.now()): { path: string; name: string; ts: string }[] {
-  const since = new Date(now - RECENT_DOC_DAYS * 86_400_000).toISOString();
+export function recentDocs(events: { ts: string; attachments?: string[] }[], now = Date.now(), days = RECENT_DOC_DAYS): { path: string; name: string; ts: string }[] {
+  const since = Number.isFinite(days) ? new Date(now - days * 86_400_000).toISOString() : "";
   const seen = new Set<string>();
   const out: { path: string; name: string; ts: string }[] = [];
   for (let i = events.length - 1; i >= 0; i--) {
