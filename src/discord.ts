@@ -163,7 +163,7 @@ export function flush(host: string): string | null {
   const events = lines.slice(s.acked).filter((e) => !e.bot);
   if (!events.length) { if (s.acked !== lines.length) { s.acked = lines.length; writeState(s); } return null; }
   let id: string;
-  if (!dir) id = newTask(title(events.length), batchBody(events), { agent: "lead", source: DISCORD_SOURCE, priority: "normal" });
+  if (!dir) id = newTask(title(events.length), batchBody(events), { agent: "lead", source: DISCORD_SOURCE, priority: "normal", host }) // the spool is local to this (primary) machine;
   else {
     id = s.task!;
     const f = P("tasks", dir, `${id}.md`);
@@ -199,7 +199,7 @@ export function digest(mark: boolean): string {
 }
 
 // ------------------------------------------------------------------ the code gate for replies
-const ROADMAP_RE = /roadmap|\beta\b|release date|when will|路线图|计划|什么时候发布|发布时间|价格|收费|pricing/i;
+const ROADMAP_RE = /roadmap|\beta\b|release date|when will|路线图|路线图规划|发布计划|什么时候发布|发布时间|价格|收费|pricing/i;
 export type ReplyReq = { channel: string; message: string; text: string; evidence?: string };
 
 /** Why a reply may not be sent, or null when it may. Pure, so the rules are tested directly. */
@@ -261,14 +261,21 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string, fetcher: typ
   if (why) { journal(host, `🚫 Discord reply refused in ${r.channel}/${r.message}: ${why}`); throw new Error(`refused: ${why}`); }
   const t = botToken(cfg);
   if (!t) throw new Error("Discord is not connected: add the bot token in Settings → Discord");
+  // reserve the message and the day's slot before posting, so two runs (or a retry) never both pass the gate
+  const res = readState();
+  const again = checkReply(r, res, cfg, today);
+  if (again) throw new Error(`refused: ${again}`);
+  res.seen[r.message] = { ...res.seen[r.message]!, replied: "sending" };
+  res.sent[today] = (res.sent[today] ?? 0) + 1;
+  writeState(res);
+  const undo = () => { const u = readState(); if (u.seen[r.message]?.replied === "sending") delete u.seen[r.message]!.replied; u.sent[today] = Math.max(0, (u.sent[today] ?? 1) - 1); writeState(u); };
   const sent = await discordApi(t, "POST", `/channels/${r.channel}/messages`, {
     content: replyContent(r.text, signature(cfg, process.env.NOOP_MODEL)),
     message_reference: { message_id: r.message, fail_if_not_exists: false },
     allowed_mentions: { parse: [], replied_user: true }, // never ping @everyone or roles
-  }, fetcher);
+  }, fetcher).catch((e) => { undo(); throw e; });
   const s2 = readState();
   s2.seen[r.message] = { ...s2.seen[r.message]!, replied: String(sent.id) };
-  s2.sent[today] = (s2.sent[today] ?? 0) + 1;
   writeState(s2);
   journal(host, `💬 Discord reply sent in ${r.channel} to ${r.message}`);
   return String(sent.id);
@@ -349,8 +356,8 @@ function connectLoop(host: string, token: string, onSpool: () => void, WS: typeo
       })().catch((e) => String((e as Error)?.message ?? e));
       // 4004 bad token, 4013/4014 intents not allowed (enable Message Content Intent in the Developer Portal)
       const code = Number(why.match(/closed (\d+)/)?.[1] ?? 0);
-      if (code === 4004 || /401/.test(why)) { fatal = true; live = { state: "error", error: "token_rejected" }; }
-      else if (code === 4013 || code === 4014) { fatal = true; live = { state: "error", error: "intents" }; }
+      if (code === 4004 || /: 401\b/.test(why)) { fatal = true; live = { state: "error", error: "token_rejected" }; }
+      else if ([4010, 4011, 4012, 4013, 4014].includes(code)) { fatal = true; live = { state: "error", error: "intents" }; }
       else if (!why.startsWith("closed")) live = { state: "error", error: why.slice(0, 200) };
       if ([4007, 4009].includes(code)) { session = undefined; seq = null; }
       if (stopped) break;

@@ -154,7 +154,8 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
       continue;
     }
     // scheduler "each": every machine runs its own copy, pinned to it (e.g. the weekly security check of this computer)
-    const pin = owner === "each" ? host : undefined;
+    // the Discord digest reads the primary's local spool (src/discord.ts): it must run there
+    const pin = owner === "each" || r.only_if === "discord" ? host : undefined;
     let queued = routineQueued(r.name, pin); // a copy queued or running → this run is redundant
     // a copy whose own requirements no host meets would hold every later run back forever, config edits included
     const gone = queued && retireUnrunnableCopy(queued, (reqs) => unrunnableReason(reqs, [hostCaps(cfg), ...knownHostCaps()]));
