@@ -53,6 +53,9 @@
     "fs": {
       "read": [
         "${homeDir}"
+      ],
+      "write": [
+        "${homeDir}"
       ]
     },
     "openUrl": {

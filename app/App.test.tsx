@@ -1452,6 +1452,18 @@ describe("images", () => {
     await app.waitFor("text:1 / 2");
   });
 
+  test("an image's context menu copies it, saves it and opens the full-size viewer", async () => {
+    const shot = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png"] };
+    const app = await open("./App.tsx", { ...desk, network: { ...hub([], [shot]) } });
+    await app.waitFor("label:View full size");
+    await app.rightClick("label:View full size");
+    await app.waitFor("id:zoom-image");
+    expect(app.shows("id:copy-image")).toBe(true);
+    expect(app.shows("id:save-image")).toBe(true);
+    await app.press("id:zoom-image");
+    await app.waitFor("id:image-viewer");
+  });
+
   test("on a phone the zoomed images page by swipe, without side arrows", async () => {
     const shots = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: "截图", attachments: ["/media/1-a.png", "/media/2-b.png"] };
     const app = await open("./App.tsx", { storage: STORAGE, width: 390, height: 844, platform: "ios", network: { ...hub([], [shots]) } });

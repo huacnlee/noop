@@ -48,6 +48,8 @@ import { AlertDialog, Popover, Carousel, CarouselContent, CarouselItem, Carousel
 import * as nshBase from "nsh/base";
 import * as nshMobile from "nsh/mobile";
 import { isAvailable as hasWindow, titleBar, currentWindow } from "nsh/desktop";
+// pickSavePath through the namespace: runtimes older than it lack the export, and a missing named import would fail to link
+import * as nshDesktop from "nsh/desktop";
 import { checkForPackage, checkForUpdate, downloadPackage, downloadUpdate, installAndRestart, restartToPackage, runningPackage } from "nsh/updater";
 // shellInfo through the namespace: runtimes older than it lack the export, and a missing named import would fail to link
 import * as nshUpdater from "nsh/updater";
@@ -795,6 +797,25 @@ async function copyImage(src: string): Promise<void> {
   }
 }
 
+/**
+ * Saves an image (by URL) where the user picks in the system's save dialog. Runtimes without `pickSavePath` (and the
+ * web) open the image's link instead, which the browser or the default app downloads.
+ */
+async function saveImage(src: string, name: string): Promise<void> {
+  const pick = (nshDesktop as { pickSavePath?: (o: { fileName?: string }) => Promise<string | null> }).pickSavePath;
+  try {
+    if (!pick) return void (await openUrl(src));
+    const path = await pick({ fileName: name });
+    if (!path) return;
+    const r = await fetch(src);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    await fs.writeFile(path, new Uint8Array(await r.arrayBuffer()));
+  } catch {
+    // the dialog failed or the file could not be written: hand the link to the system, which downloads it
+    await openUrl(src).catch(() => {});
+  }
+}
+
 function Media(props: { hub: Hub; path: string; /** Every attachment of its message, to page through when zoomed. */ siblings?: string[] }) {
   const src = mediaUrl(props.hub.cfg.url, props.hub.cfg.token, props.path);
   const ratio = signal(16 / 10);
@@ -855,7 +876,7 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
         </View>
       }
     >
-      {/* right-click (long press on touch) copies the image itself */}
+      {/* right-click (long press on touch): copy the image itself, save it (desktops), or open the full-size viewer */}
       <ContextMenu
         margin={8}
         popupStyle={menuBox()} popupStartingStyle={menuEnter()}
@@ -870,7 +891,13 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
           </View>
         }
       >
-        <MenuPanel><MenuRow testID="copy-image" icon="copy" label={L("Copy image", "复制图片")} onSelect={() => void copyImage(src)} /></MenuPanel>
+        <MenuPanel>
+          <MenuRow testID="copy-image" icon="copy" label={L("Copy", "复制")} onSelect={() => void copyImage(src)} />
+          <If when={desktopChrome}>
+            <MenuRow testID="save-image" icon="download" label={L("Save as…", "另存为…")} onSelect={() => void saveImage(src, attachmentName(props.path))} />
+          </If>
+          <MenuRow testID="zoom-image" icon="zoom-in" label={L("Zoom", "查看大图")} onSelect={() => zoomed.set(true)} />
+        </MenuPanel>
       </ContextMenu>
       {viewer}
     </If>
