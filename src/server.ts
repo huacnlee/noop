@@ -29,6 +29,7 @@ import { type Brief, briefFeedback } from "./briefing";
 import { ensureWebClient } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
 import { checkSlack, OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
+import { DISCORD_PERMISSIONS, discordRules, discordStatus } from "./discord";
 import { type McpServer, mcpProblem, mcpServers } from "../app/mcp-servers";
 
 export type Event = {
@@ -263,7 +264,7 @@ export function status() {
 }
 
 // ---------------------------------------------------------------- settings (UI-adjustable, shared via data repo)
-const SETTABLE = ["clis", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack", "claude_accounts"]; // claude_accounts: { <account>: { label, priority, enabled } }; whitelisted (fleet: only host_priority and host_tags; slack: only its rules, never a token) top-level keys
+const SETTABLE = ["clis", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack", "discord", "claude_accounts"]; // claude_accounts: { <account>: { label, priority, enabled } }; whitelisted (fleet: only host_priority and host_tags; slack: only its rules, never a token) top-level keys
 
 /** What an agent is for, from its profile's first line: "# Name (中文名) — what it does". */
 /** Chinese titles and one-liners for the built-in roles (a profile's own Chinese "(标题)" and text still win where present). */
@@ -345,6 +346,7 @@ export function settingsView() {
       max_parallel: cfg.host?.max_parallel ?? null,
       media_days: mediaDays(cfg),
       slack: { ...slackStatus(), rules: slackRules(cfg.slack ?? {}, true), manifest: SLACK_MANIFEST },
+      discord: { ...discordStatus(), rules: discordRules(cfg.discord ?? {}, true), permissions: DISCORD_PERMISSIONS },
       hosts: knownHosts().map((host) => ({ host, priority: hostPriority(cfg, host), primary: host === primaryHost(cfg), tags: ownerTags(cfg, host), caps: beatCaps(host) })),
       tag_glossary: TAG_GLOSSARY,
     },
@@ -397,6 +399,7 @@ export async function saveSettings(patch: Record<string, unknown>) {
     if (Object.keys(fleet).length) clean.fleet = fleet; else delete clean.fleet;
   }
   if ("slack" in clean) clean.slack = slackRules(clean.slack);
+  if ("discord" in clean) clean.discord = discordRules(clean.discord); // rules only; the bot token is a shared key
   if ("claude_accounts" in clean) clean.claude_accounts = accountPrefsPatch(clean.claude_accounts);
   if ("mcp_servers" in clean) {
     // the whole list replaces the saved one. The app checks each entry first; here an entry that still fails

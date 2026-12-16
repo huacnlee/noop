@@ -41,6 +41,7 @@ import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, 
 import { channelPrompt, channels, resolveChannels, taskChannels, updateChannel } from "./channels";
 import { shellBash } from "./shell";
 import { replyCmd, sendCmd, superviseSlack, threadCmd } from "./slack";
+import * as discord from "./discord";
 import { strayWorkspaces, taskWorkspace, workspaceRoot } from "./workspaces";
 
 // ------------------------------------------------------------------ routines (scheduled task generators)
@@ -190,6 +191,7 @@ function runRoutines(cfg: Cfg, host: string, primary: boolean) {
       }
       continue;
     }
+    if (r.only_if === "discord" && cfg.discord?.enabled !== true) { state[r.name] = new Date().toISOString(); continue; } // Settings → Discord off
     if (r.signal && !signalChanged(r, state)) { state[r.name] = new Date().toISOString(); continue; } // nothing new → no AI run
     const prompt = r.readonly ? `${r.prompt}\n\nRead-only routine: observe and report only. Do not change code, PRs, issues or settings; propose any change as a follow-up.` : r.prompt;
     const id = newTask(`${r.name}${pin ? ` · ${pin}` : ""} · ${new Date().toLocaleString("sv-SE").slice(0, 16)}`, prompt, {
@@ -1182,6 +1184,8 @@ async function daemon(cfg: Cfg) {
   if (isPrimary(cfg, host)) startCloudBridge(cfg);
   // optional Slack watch (Settings → Slack): one Socket Mode connection, no AI until a message concerns the owner (src/slack.ts)
   if (isPrimary(cfg, host)) superviseSlack(host, (fn) => locked(async () => { await _pull(); if (fn() !== null) await _commitPush(`[${host}] slack batch`); }));
+  // optional Discord community watch (Settings → Discord): one Gateway connection, no AI until a watched channel speaks (src/discord.ts)
+  if (isPrimary(cfg, host)) discord.superviseDiscord(host, (fn) => locked(async () => { await _pull(); if (fn() !== null) await _commitPush(`[${host}] discord batch`); }));
   const appendFollowUp = (tid: string, text: string) => locked(async () => {
     await _pull();
     for (const dir of ["inbox", "active", "waiting", "blocked", "done", "failed"]) {
@@ -1704,6 +1708,17 @@ async function main() {
       if (rest[0] !== "reply" || !v.channel || !v.thread || !v.text) { console.error("usage: noop slack thread --channel <c> --thread <ts>\n       noop slack reply --channel <c> --thread <ts> --text <reply> (--kind fact|precedent --evidence <link> | --decision <D-id>)\n       noop slack send --to <contact name or user ID> --text <message>"); process.exitCode = 2; return; }
       try { console.log(await replyCmd(cfg, v as any, hostName(cfg))); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
       return;
+    }
+    case "discord": { // noop discord digest [--mark] | size | thread <channel> | reply <channel> <message-id> --evidence <src> --text …
+      const { values: v, positionals: words } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { text: { type: "string" }, evidence: { type: "string" }, mark: { type: "boolean" } } });
+      const usage = "usage: noop discord digest [--mark]\n       noop discord thread <channel>\n       noop discord reply <channel> <message-id> --evidence <link> --text <reply>";
+      try {
+        if (rest[0] === "size") return void console.log(cfg.discord?.enabled === true ? String(discord.spoolLines().length) : "off");
+        if (rest[0] === "digest") return void console.log(discord.digest(!!v.mark));
+        if (rest[0] === "thread" && words[0]) return void console.log(await discord.threadCmd(cfg, words[0]));
+        if (rest[0] === "reply" && words.length === 2 && v.text) return void console.log(await discord.replyCmd(cfg, { channel: words[0]!, message: words[1]!, text: v.text, evidence: v.evidence }, hostName(cfg)));
+      } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; return; }
+      console.error(usage); process.exitCode = 2; return;
     }
     case "pr": { // noop pr merge <url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]
       const { values: v, positionals } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { repo: { type: "string", short: "R" }, method: { type: "string" }, "dry-run": { type: "boolean" } } });

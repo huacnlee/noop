@@ -15,6 +15,7 @@ import { writeHubToml } from "./sync";
 import { build as telemetryBuild, telemetryEnabled } from "./telemetry";
 import { ensureWebClient } from "./webclient";
 import { checkSlack, slackStatus } from "./slack";
+import { discordStatus } from "./discord";
 import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettings, setMirror, settingsView, status, cancelTask, setHostAuth, updateFleet } from "./server";
 
 const base = (cfg: Cfg) => String(cfg.cloud?.url ?? "").replace(/\/$/, "");
@@ -98,7 +99,7 @@ export function startCloudBridge(cfg: Cfg) {
     try {
       await flush();
       // the Slack connection's state is in the settings view: push it when it changes (connect/disconnect, a batch)
-      const sk = JSON.stringify(slackStatus());
+      const sk = JSON.stringify([slackStatus(), discordStatus()]);
       await pushStatus(n++ % 300 === 0 || sk !== lastSlack); // a forced re-push every ~15 min; the Worker skips unchanged writes
       lastSlack = sk;
       if (!live && Date.now() - lastDrain > 60_000) void drain(); // no socket: poll the inbox once a minute

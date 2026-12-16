@@ -3266,6 +3266,69 @@ describe("commands", () => {
     expect(puts[4]).toEqual({ slack: { signature: "Sent by my assistant" } });
   });
 
+  test("settings connects Discord: turn it on, paste the bot token, invite it, and pick the channels to watch", async () => {
+    const puts: any[] = [], sent: any[] = [];
+    let keys: { name: string; updated: string }[] = [];
+    const G = "1100000000000000001", HELP = "2200000000000000001", FORUM = "2200000000000000002";
+    let discord: any = { state: "off", received: 0, replied: 0, waiting: 0, permissions: "274877991936", rules: { enabled: false, guilds: [], daily_limit: 20, signature: "" } };
+    const view = () => ({ current: {}, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2, discord }, options: { clis: [], autonomy: [] } });
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 900, platform: "macos", network: {
+      ...hub([]),
+      [`GET ${URL}/api/settings`]: () => ({ body: view() }),
+      [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => {
+        const p = JSON.parse(r.body!); puts.push(p);
+        discord = { ...discord, rules: { ...discord.rules, ...p.discord }, state: p.discord?.enabled ? "setup" : discord.state };
+        return { body: view() };
+      },
+      [`GET ${URL}/api/secrets`]: () => ({ body: { secrets: keys } }),
+      [`PUT ${URL}/api/secrets`]: (r: { body?: string | null }) => {
+        const b = JSON.parse(r.body!); sent.push(b);
+        keys = keys.filter((k) => k.name !== b.name);
+        if (b.value) keys.push({ name: b.name, updated: "2026-12-16T00:00:00Z" });
+        return { body: { secrets: keys } };
+      },
+    } });
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.press("id:settings-tab-discord");
+    await app.waitFor("id:discord-status");
+    await app.press("id:discord-enabled");
+    await app.waitUntil(() => puts.length === 1);
+    expect(puts[0]).toEqual({ discord: { enabled: true } });
+    await app.waitFor("text:Waiting for the bot token");
+    await app.waitFor("id:discord-step-intent");
+    await app.waitFor("id:discord-no-servers");
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/discord-setup.png`);
+    await app.press("id:discord-key-set");
+    await app.waitFor("id:secret-editor");
+    await app.type("id:secret-value", "MTIz.bot.token");
+    await app.press("id:secret-save");
+    await app.waitUntil(() => sent.length === 1);
+    expect(sent[0]).toEqual({ name: "DISCORD_BOT_TOKEN", value: "MTIz.bot.token" });
+    expect(app.shows("text:MTIz.bot.token")).toBe(false);
+    // the primary connects: the bot's servers and channels appear (the next settings answer carries them)
+    discord = { ...discord, state: "connected", bot: "noop-bot", app: "123", received: 4, replied: 1,
+      guilds: [{ id: G, name: "NSH Community", channels: [{ id: HELP, name: "help" }, { id: FORUM, name: "questions", forum: true }, { id: "2200000000000000003", name: "general" }] }] };
+    await app.press("id:discord-limit-menu");
+    await app.press("id:discord-limit-0");
+    await app.waitUntil(() => puts.length === 2);
+    expect(puts[1]).toEqual({ discord: { daily_limit: 0 } });
+    await app.waitFor("text:@noop-bot · 1 server");
+    await app.press(`id:discord-add-${G}`);
+    await app.press(`id:discord-add-${HELP}`);
+    await app.waitUntil(() => puts.length === 3);
+    expect(puts[2]).toEqual({ discord: { guilds: [{ id: G, name: "NSH Community", channels: [HELP] }] } });
+    await app.press(`id:discord-add-${G}`);
+    await app.press(`id:discord-add-${FORUM}`);
+    await app.waitUntil(() => puts.length === 4);
+    expect(puts[3].discord.guilds[0].channels).toEqual([HELP, FORUM]);
+    await app.waitFor(`id:discord-channel-${FORUM}`);
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/discord-connected.png`);
+    await app.press(`id:discord-channel-remove-${HELP}`);
+    await app.waitUntil(() => puts.length === 5);
+    expect(puts[4].discord.guilds[0].channels).toEqual([FORUM]);
+  });
+
   test("settings keeps a saved switch on when the cloud answers with the old effective settings", async () => {
     // through the cloud a save updates only `current`; `effective` stays as the primary last reported it
     const puts: any[] = [];

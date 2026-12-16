@@ -355,6 +355,8 @@ export type SettingsView = {
     hosts?: { host: string; priority: number; primary?: boolean; tags?: string[]; caps?: string[] }[];
     /** The primary's Slack connection and rules (src/slack.ts); absent on an older primary. */
     slack?: SlackView;
+    /** The primary's Discord community watch (src/discord.ts); absent on an older primary. */
+    discord?: DiscordView;
   };
   options: { clis: string[][]; autonomy: string[] };
 };
@@ -402,8 +404,12 @@ export function settingsShown(v: SettingsView): SettingsView {
     media_days?: number;
     fleet?: { host_priority?: Record<string, number>; host_tags?: Record<string, string[]> };
     slack?: Partial<SlackRules>;
+    discord?: Partial<DiscordRules>;
   };
   const e = v.effective;
+  const dsaved = current.discord ?? {};
+  const drules = e.discord && Object.fromEntries(Object.entries(dsaved).filter(([k, x]) => k in e.discord!.rules && x !== undefined && x !== null));
+  const dstate = e.discord && typeof dsaved.enabled === "boolean" && dsaved.enabled !== e.discord.rules.enabled ? (dsaved.enabled ? "connecting" : "off") : e.discord?.state;
   const saved = current.slack ?? {};
   const rules = e.slack && Object.fromEntries(Object.entries(saved).filter(([k, x]) => k in e.slack!.rules && x !== undefined && x !== null));
   // turned on or off but the primary hasn't answered yet: say so instead of the old state
@@ -417,6 +423,7 @@ export function settingsShown(v: SettingsView): SettingsView {
     // the cloud answers a save with the saved `current` but the previous `effective` until the primary pushes again
     hosts: e.hosts?.map((h) => ({ ...h, priority: current.fleet?.host_priority?.[h.host] ?? h.priority, tags: current.fleet?.host_tags?.[h.host] ?? h.tags })),
     slack: e.slack && { ...e.slack, state: state!, rules: { ...e.slack.rules, ...rules } },
+    discord: e.discord && { ...e.discord, state: dstate!, rules: { ...e.discord.rules, ...drules } },
   } };
 }
 
@@ -450,7 +457,32 @@ export const slackChannels = (text: string): string[] => [...new Set((text.toUpp
 /** How Noop's default signature reads in Slack (src/slack.ts `signature`), for the settings preview. */
 export const slackSignature = (user?: string) => `🤖 Noop (lead) · Opus 5.5 acting for @${user || "you"}`;
 
+export type DiscordGuildRule = { id: string; name?: string; channels: string[] };
+export type DiscordRules = { enabled: boolean; guilds: DiscordGuildRule[]; daily_limit: number; signature: string };
+export type DiscordView = {
+  state: "off" | "setup" | "connecting" | "connected" | "error";
+  bot?: string; app?: string; error?: string;
+  /** servers the bot is in, with their text and forum channels (for the channel picker) */
+  guilds?: { id: string; name: string; channels: { id: string; name: string; forum?: boolean }[] }[];
+  received: number; replied: number; waiting: number;
+  rules: DiscordRules;
+  permissions: string;
+};
+/** The page that adds the bot to a server with the minimum permissions (src/discord.ts `inviteUrl`). */
+export const discordInviteUrl = (app: string, permissions: string) => `https://discord.com/oauth2/authorize?client_id=${encodeURIComponent(app)}&scope=bot&permissions=${permissions}`;
+/** Adds or removes one watched channel in the guild list the settings keep. */
+export function toggleDiscordChannel(guilds: DiscordGuildRule[], guild: { id: string; name?: string }, channel: string, on: boolean): DiscordGuildRule[] {
+  const list = guilds.map((g) => ({ ...g, channels: [...g.channels] }));
+  let g = list.find((x) => x.id === guild.id);
+  if (!g && on) list.push(g = { id: guild.id, ...(guild.name ? { name: guild.name } : {}), channels: [] });
+  if (!g) return list;
+  g.channels = on ? [...new Set([...g.channels, channel])] : g.channels.filter((c) => c !== channel);
+  return list.filter((x) => x.channels.length);
+}
+export const discordSignature = () => "🤖 Noop · Opus 5.5 acting for the maintainers";
+
 export const patches = {
+  discord: (rules: Partial<DiscordRules>) => ({ discord: rules }),
   slack: (rules: Partial<SlackRules>) => ({ slack: rules }),
   clis: (agent: string, clis: string[]) => ({ clis: { agents: { [agent]: clis } } }),
   autonomy: (agent: string, level: string) => ({ autonomy: { agents: { [agent]: level } } }),
