@@ -2119,127 +2119,6 @@ function ChannelHeader(props: { channels: Channels; slug: string }) {
   );
 }
 
-type InsightTask = { id: string; title: string; days: number };
-type InsightData = {
-  generated: string;
-  verify: { key: string; ids: string[]; oldestDays: number; oldest?: InsightTask[]; tasks?: InsightTask[] }[];
-  experiments: { name: string; link: string; metric: string; kill: string; state: string; current?: string; daysLeft: number | null }[];
-};
-const VERIFY_KEYS = ["macos", "ios", "android", "windows", "screenshot", "mobile"]; // "mobile": a main machine on the old version
-
-/** 看板: only what the owner can act on. Unchecked deliveries by the machine that can check them, each group one
- *  "verify" message away, and experiments whose keep-or-kill call is due within a week. Team trends (rework rate, time
- *  to decide, review rounds) live in the weekly report; per-task status is the Sidebar's job (#536 was cut for that). */
-function InsightsPane(props: { hub: Hub; wide: boolean; onTask: (id: string) => void }) {
-  const data = signal<InsightData | null>(null);
-  const error = signal("");
-  const sent = signal<Record<string, boolean>>({});
-  const open = signal<Record<string, boolean>>({}); // groups showing every task, not just the 3 newest
-  const gone = signal<Record<string, boolean>>({}); // ignored here, before the main machine's next push
-  // a task the owner ignored leaves its group (and the group leaves when it empties), so "Verify" never sends it
-  const groups = () => (data()?.verify ?? []).map((g) => ({ ...g, ids: g.ids.filter((id) => !gone()[id]),
-    oldest: g.oldest?.filter((t) => !gone()[t.id]), tasks: g.tasks?.filter((t) => !gone()[t.id]) })).filter((g) => g.ids.length);
-  const ignore = async (id: string) => {
-    gone.update((m) => ({ ...m, [id]: true }));
-    const r = await props.hub.api("POST", "/api/insights/dismiss", { ids: [id] });
-    if (!r.ok) { gone.update((m) => ({ ...m, [id]: false })); error.set(L("Couldn’t ignore it", "忽略失败")); }
-  };
-  void props.hub.api("GET", "/api/insights").then((r) => {
-    const d = r.data as Partial<InsightData> | undefined;
-    if (!r.ok) error.set(r.status ? L(`Couldn’t load (${r.status})`, `读取失败（${r.status}）`) : L("Can’t reach the server", "连不上服务器"));
-    else if (!d || !Array.isArray(d.verify)) error.set(L("No numbers yet: the main machine sends them every 15 minutes", "还没有数据：主机每 15 分钟上传一次"));
-    // a main machine still on the old version sends "other" groups, no oldest tasks and every experiment: keep what this page shows
-    else data.set({ generated: d.generated ?? "", verify: d.verify.filter((g) => VERIFY_KEYS.includes(g.key)),
-      experiments: (d.experiments ?? []).filter((e) => e.daysLeft !== null && e.daysLeft <= 7 && /^running/.test(e.state)) });
-  });
-  const NAME = (key: string) => ({ macos: "macOS", ios: "iOS", android: "Android", windows: "Windows", screenshot: L("Screenshots", "截图录屏"), mobile: "iOS / Android" } as Record<string, string>)[key] ?? key;
-  const days = (n: number) => L(n === 1 ? "1 day" : `${n} days`, `${n} 天`);
-  const left = (n: number) => (n < 0 ? L(`${-n}d overdue`, `过期 ${-n} 天`) : n === 0 ? L("Due today", "今天到期") : L(`${n}d left`, `剩 ${n} 天`));
-  const dispatch = async (key: string, ids: string[]) => {
-    const text = L(`Verify these delivered-but-unchecked tasks (${NAME(key)}), on a machine that can: ${ids.join(", ")}. Close each with the evidence, or reopen what fails.`,
-      `请把这些交付了但没验证的任务（${NAME(key)}）派给能做的主机补验收：${ids.join("、")}。每个附上证据，验证不过的重开。`);
-    const r = await props.hub.api("POST", "/api/messages", { text });
-    if (r.ok) sent.update((m) => ({ ...m, [key]: true }));
-    else error.set(L("Send failed", "发送失败"));
-  };
-  const heading = (title: string, hint: string) => (
-    <View style={{ gap: 4, paddingHorizontal: 4 }}>
-      <Text style={{ fontSize: 17, fontWeight: "600", color: colors.text }}>{title}</Text>
-      <Text style={{ fontSize: 13, lineHeight: 18, color: colors.muted }}>{hint}</Text>
-    </View>
-  );
-  const quiet = { fontSize: 12.5, color: colors.muted, fontVariant: ["tabular-nums" as const] };
-  return (
-    <Scroll testID="insights" style={{ flex: 1 }}>
-      <View style={{ width: "100%", maxWidth: size.column, alignSelf: "center", gap: 32, paddingHorizontal: props.wide ? 32 : 16, paddingTop: 20, paddingBottom: 40 }}>
-        <If when={error()}><Text testID="insights-error" style={{ paddingHorizontal: 4, fontSize: 13, color: colors.muted }}>{error()}</Text></If>
-        <If when={data() && !groups().length && !data()!.experiments.length}>
-          {heading(L("Nothing needs you", "没有要你处理的事"), L("No delivery is waiting for a check, and no experiment is due this week.", "没有等待验收的交付，本周也没有到期要定去留的实验。"))}
-        </If>
-        <If when={groups().length}>
-          <View style={{ gap: 20 }}>
-            {heading(L("To verify", "待验收"), L("Delivered in the last 14 days but not checked yet, by the machine the check needs. Ignore the ones you know are finished.", "近 14 天交付了、但还没验收的任务，按验收需要的机器分组。确定已经完成的点「忽略」，不再派去验收。"))}
-            <Each of={groups()} key={(g) => g.key}>
-              {(g) => {
-                // newest first, also when a main machine on an older version sends them oldest first
-                const all = () => [...(g().tasks ?? g().oldest ?? [])].sort((a, b) => a.days - b.days);
-                const rows = () => (open()[g().key] ? all() : all().slice(0, 3));
-                const more = () => g().ids.length - rows().length;
-                return (
-                  <SettingsGroup testID={`insight-verify-${g().key}`} title={NAME(g().key)}
-                    aside={
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                        <Text testID={`insight-verify-${g().key}-count`} style={quiet}>{L(`${g().ids.length} · oldest ${days(g().oldestDays)}`, `${g().ids.length} 条 · 最久 ${days(g().oldestDays)}`)}</Text>
-                        <Button testID={`insight-verify-${g().key}-send`} variant="ghost" size="sm" disabled={!!sent()[g().key]} onPress={() => void dispatch(g().key, g().ids)}
-                          label={sent()[g().key] ? L("Sent", "已派出") : L("Verify", "派去验收")}
-                          accessibilityLabel={L(`Send all ${g().ids.length} ${NAME(g().key)} tasks to verify`, `把 ${g().ids.length} 条${NAME(g().key)}任务派去验收`)} />
-                      </View>
-                    }>
-                    <Each of={rows()} key={(x) => x.id}>
-                      {(x, i) => (
-                        <SettingsItem first={i() === 0} testID={`insight-task-${x().id}`} onPress={() => props.onTask(x().id)} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                          <Text style={{ flex: 1, fontSize: 14, color: colors.text, numberOfLines: 1 }}>{x().title || x().id}</Text>
-                          <Text style={{ ...quiet, color: colors.faint }}>{days(x().days)}</Text>
-                          <Button testID={`insight-task-${x().id}-ignore`} variant="ghost" size="sm" onPress={() => void ignore(x().id)}
-                            label={L("Ignore", "忽略")} accessibilityLabel={L(`Finished, no check needed: ${x().title || x().id}`, `已完成、不用验收：${x().title || x().id}`)} />
-                        </SettingsItem>
-                      )}
-                    </Each>
-                    <If when={more() > 0 || (open()[g().key] && all().length > 3)}>
-                      <SettingsItem testID={`insight-verify-${g().key}-more`} onPress={() => open.update((m) => ({ ...m, [g().key]: !m[g().key] }))}>
-                        <Text style={{ fontSize: 13, color: colors.muted }}>{open()[g().key] ? L("Show fewer", "收起") : L(`Show all ${g().ids.length}`, `显示全部 ${g().ids.length} 条`)}</Text>
-                      </SettingsItem>
-                    </If>
-                  </SettingsGroup>
-                );
-              }}
-            </Each>
-          </View>
-        </If>
-        <If when={data()?.experiments.length}>
-          <View style={{ gap: 20 }}>
-            {heading(L("Experiments to decide", "待定去留的实验"), L("Due within 7 days: keep the ones that met their metric, remove the rest.", "7 天内到期：达到保留指标的留下，没达到的删掉。"))}
-            <SettingsGroup title="">
-              <Each of={data()!.experiments} key={(e) => e.name}>
-                {(e, i) => (
-                  <SettingsItem first={i() === 0} testID="insight-experiment" style={{ gap: 4 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                      <Text style={{ flex: 1, fontSize: 14, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{e().name}</Text>
-                      <Badge label={left(e().daysLeft!)} variant={e().daysLeft! <= 2 ? "danger" : "warn"} />
-                    </View>
-                    <Text style={{ fontSize: 12.5, lineHeight: 18, color: colors.muted }}>{`${L("Keep if", "保留指标")}：${e().metric}`}</Text>
-                    <Text style={{ fontSize: 12.5, lineHeight: 18, color: e().current ? colors.text : colors.faint }}>{`${L("Now", "当前")}：${e().current || L("not measured yet", "还没记录")}`}</Text>
-                  </SettingsItem>
-                )}
-              </Each>
-            </SettingsGroup>
-          </View>
-        </If>
-      </View>
-    </Scroll>
-  );
-}
-
 /** The history's status filter: id, label and the dot it shows (cloud/src/tools.ts HISTORY_FILTERS holds the states). */
 const HISTORY_FILTER = (): [string, string, IndicatorStatus][] => [
   ["", L("All tasks", "全部任务"), "idle"],
@@ -3048,8 +2927,6 @@ function Sidebar(props: {
   onRules: () => void;
   tasks: () => boolean;
   onTasks: () => void;
-  insights: () => boolean;
-  onInsights: () => void;
   channels: Channels;
   channel: () => string | null;
   onChannel: (slug: string) => void;
@@ -3138,10 +3015,6 @@ function Sidebar(props: {
               <If when={props.unread()}>
                 <Count testID="channel-unread" accessibilityLabel={L(`${props.unread()} unread`, `${props.unread()} 条未读`)} value={props.unread()} />
               </If>
-            </SidebarRow>
-            <SidebarRow onPress={props.onInsights} selected={props.insights()} title={L("Insights", "看板")}>
-              <Icon name="chart" size={17} tint={colors.muted} />
-              <Text style={{ ...rowText(), color: colors.muted }}>{L("Insights", "看板")}</Text>
             </SidebarRow>
             <SidebarRow onPress={props.onTasks} selected={props.tasks()} title={L("All tasks", "全部任务")}>
               <Icon name="layers" size={17} tint={colors.muted} />
@@ -6485,7 +6358,6 @@ type Route =
   | { name: "routine"; routine: string }
   | { name: "rules" }
   | { name: "tasks" }
-  | { name: "insights" }
   | { name: "doc"; path: string };
 const CHANNEL: Route = { name: "channel" };
 
@@ -6580,7 +6452,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   /** A task: from a machine's page it goes on top (back returns to the machine), else in place. */
   const openTask = (id: string) => {
     const t = untracked(top);
-    if (t.name === "host" || t.name === "tasks" || t.name === "insights" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
+    if (t.name === "host" || t.name === "tasks" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
     else show({ name: "task", id });
   };
   taskLink = openTask;
@@ -7382,8 +7254,6 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       onRules={() => openRules()}
       tasks={() => top().name === "tasks"}
       onTasks={() => show({ name: "tasks" })}
-      insights={() => top().name === "insights"}
-      onInsights={() => show({ name: "insights" })}
       channels={channels}
       channel={() => (onChannel() ? scope() : null)}
       onChannel={(slug) => openScope(slug)}
@@ -7839,7 +7709,6 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "team": return wide() ? L("Team settings", "团队设置") : L("Settings", "设置");
       case "task": return L(`Task ${r.id}`, `任务 ${r.id}`);
       case "tasks": return L("All tasks", "全部任务");
-      case "insights": return L("Insights", "看板");
       case "host": return L(`Machine ${r.host}`, `机器 ${r.host}`);
       case "notify": return L("Notifications", "通知");
       case "settings": return phoneSectionTitle(r.section);
@@ -7850,7 +7719,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     }
   };
   /** The back button's label, the page below's short name. */
-  const backTitle = (r: Route | undefined) => (!r ? "" : r.name === "channel" ? L("Channel", "主会话") : r.name === "team" ? L("Settings", "设置") : r.name === "host" ? L("Machines", "机器") : r.name === "rules" ? L("Memory", "记忆") : r.name === "tasks" ? L("All tasks", "全部任务") : r.name === "insights" ? L("Insights", "看板") : titleOf(r));
+  const backTitle = (r: Route | undefined) => (!r ? "" : r.name === "channel" ? L("Channel", "主会话") : r.name === "team" ? L("Settings", "设置") : r.name === "host" ? L("Machines", "机器") : r.name === "rules" ? L("Memory", "记忆") : r.name === "tasks" ? L("All tasks", "全部任务") : titleOf(r));
   const below = (r: Route) => { const rs = nav.routes(); const i = rs.indexOf(r); return i > 0 ? rs[i - 1] : undefined; };
   /** A folded page's compact title in its bar: pressing it scrolls back to the head. Centered in two lines in a phone's system header. */
   const FoldedTitle = (p: { folded: Folded; stacked?: boolean }) => (
@@ -7937,7 +7806,6 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "channel": return channelPage();
       case "task": return <TaskDetail hub={hub} id={r.id} wide={wide()} onFold={(f) => taskFolds.update((m) => ({ ...m, [r.id]: f }))} onActions={(a) => taskActs.update((m) => ({ ...m, [r.id]: a }))} />;
       case "tasks": return <TaskHistory hub={hub} wide={wide()} onTask={openTask} />;
-      case "insights": return <InsightsPane hub={hub} wide={wide()} onTask={openTask} />;
       case "host": return <MachineDetail hub={hub} host={r.host} wide={wide()} onTask={openTask} />;
       case "team":
         return (

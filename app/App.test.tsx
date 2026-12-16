@@ -978,64 +978,6 @@ describe("channel", () => {
     await app.waitFor("早就做完了");
   });
 
-  test("insights: unchecked work by machine, newest first, ignore what is finished, one verify message per group, due experiments only", async () => {
-    const posts: { text: string }[] = [];
-    const dismissed: string[][] = [];
-    const app = await open("./App.tsx", {
-      storage: STORAGE, width: 1200, height: 800, platform: "macos",
-      network: {
-        ...hub(posts),
-        [`GET ${URL}/api/insights`]: { body: {
-          generated: ts(1),
-          verify: [
-            { key: "macos", ids: ["T-2002", "T-2003", "T-2004", "T-2005"], oldestDays: 9, oldest: [
-              { id: "T-2002", title: "修复登录页", days: 9 }, { id: "T-2003", title: "调整侧栏", days: 4 }, { id: "T-2004", title: "改按钮", days: 2 }], tasks: [
-              { id: "T-2002", title: "修复登录页", days: 9 }, { id: "T-2003", title: "调整侧栏", days: 4 }, { id: "T-2004", title: "改按钮", days: 2 }, { id: "T-2005", title: "换图标", days: 1 }] },
-            { key: "other", ids: ["T-2009"], oldestDays: 3 }, // from a main machine on the old version: not shown
-          ],
-          experiments: [
-            { name: "Nightly sweep", link: "", metric: "5 issues a week", kill: "2026-12-07", state: "running", current: "3 this week", daysLeft: 2 },
-            { name: "Later one", link: "", metric: "x", kill: "2026-12-30", state: "running", daysLeft: 20 },
-          ],
-        } },
-        [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-2002", title: "修复登录页", agent: "lead", state: "done", created: ts(1), runs: [] } },
-        [`POST ${URL}/api/insights/dismiss`]: (r: { body?: string | null }) => { dismissed.push(JSON.parse(r.body!).ids); return { body: { ok: true } }; },
-      },
-    });
-    await app.waitFor("Channel");
-    await app.press("label:Insights");
-    // newest first, even from a main machine that still sends them oldest first
-    await app.waitFor("换图标");
-    expect(app.shows("4 · oldest 9 days")).toBe(true);
-    expect(app.shows("修复登录页")).toBe(false);
-    await app.press("id:insight-verify-macos-more");
-    await app.waitFor("修复登录页");
-    await app.press("id:insight-task-T-2005-ignore");
-    await app.waitFor("3 · oldest 9 days");
-    expect(dismissed).toEqual([["T-2005"]]);
-    expect(app.shows("换图标")).toBe(false);
-    expect(app.shows("Other")).toBe(false);
-    expect(app.shows("2d left")).toBe(true);
-    expect(app.shows("Now：3 this week")).toBe(true);
-    expect(app.shows("Later one")).toBe(false);
-    await app.press("id:insight-verify-macos-send");
-    await app.waitFor("Sent");
-    expect(posts.at(-1)!.text).toContain("T-2002, T-2003, T-2004");
-    expect(posts.at(-1)!.text).not.toContain("T-2005");
-    await app.press("id:insight-task-T-2002");
-    await app.waitFor("Task T-2002");
-  });
-
-  test("insights: nothing to act on reads as one left-aligned line", async () => {
-    const app = await open("./App.tsx", {
-      storage: STORAGE, width: 1200, height: 800, platform: "macos",
-      network: { ...hub([]), [`GET ${URL}/api/insights`]: { body: { generated: ts(1), verify: [], experiments: [] } } },
-    });
-    await app.waitFor("Channel");
-    await app.press("label:Insights");
-    await app.waitFor("Nothing needs you");
-  });
-
   test("all tasks: Return searches, the result line names the query, and clearing brings every task back", async () => {
     const row = (i: number) => ({ id: `T-${1000 + i}`, title: `旧任务 ${i}`, agent: "lead", state: "done", updated: ts(1) });
     const app = await open("./App.tsx", {
