@@ -3642,7 +3642,7 @@ describe("resilience", () => {
       height: 800,
       platform: "macos",
       network: {
-        ...hub([{ id: "e1", ts: ts(-1), from: "lead@mac", kind: "notice", text: "Finished T-0007", ref: "T-0007" }]),
+        ...hub([], [{ id: "e1", ts: ts(-1), from: "lead@mac", kind: "notice", text: "Finished T-0007", ref: "T-0007" }]),
         [`GET ${URL}/api/status`]: () => ({
           body: { tasks: { proposed: 0, inbox: 0, active: 0, blocked: 0, failed: 0, done: 1 }, decisions: [], recent: [], hosts: [] },
         }),
