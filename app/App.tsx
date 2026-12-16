@@ -67,6 +67,8 @@ import { createSettingsToast, SettingsToast } from "./settings-toast";
 import { agentDisplayName, avatarOf } from "./avatars";
 import { badgeCount } from "./badge";
 import { attachmentName, docTitle, isDoc, isImage, recentDocs } from "./files";
+import logoDark from "./logo-dark.png";
+import logoLight from "./logo-light.png";
 import { parseHubMarkdown } from "./markdown";
 import { messageTags, taskTagId } from "./message-tags";
 import { type Channel, channelDigest, sortChannels } from "./channels";
@@ -80,6 +82,7 @@ import {
   alpha,
   colors,
   focusRing,
+  fieldFocus,
   hovered,
   Icon,
   type IconName,
@@ -93,6 +96,8 @@ import {
   Button,
   composerGlass,
   corner,
+  controlFont,
+  edge,
   fill,
   menuGlass,
   iosGlass,
@@ -111,6 +116,8 @@ import {
   Switch,
   touch,
   MenuRow,
+  MenuLabel,
+  menuRow,
   MenuSep,
   MenuPanel,
   PopIn,
@@ -532,8 +539,20 @@ const themeTitle = (pref: ThemePref) => pref === "system" ? L("Auto", "自动") 
 
 // ---------------------------------------------------------------- small pieces (the gallery's idioms)
 
+/**
+ * Masks for a scroll's edge where no hairline parts it from what is beside it: its content fades out over that edge
+ * rather than being cut off at it. A view takes one mask; a scroll that fades at both ends takes the top one on a view
+ * around it.
+ */
+/** One fade length everywhere, kept short so a screen has few blurred bands. */
+const EDGE_FADE = 12;
+const fadeTop = () => `linear-gradient(transparent, black ${EDGE_FADE}px)`;
+const fadeBottom = () => `linear-gradient(to top, transparent, black ${EDGE_FADE}px)`;
 /** Shared edge for controls and grouped settings surfaces. */
 const surfaceEdge = () => colors.line;
+/** The desktops whose window has a system material behind it (`nsh.json` `window.backdrop`): macOS's sidebar material,
+ * Windows 11's Acrylic. */
+const windowMaterial = hasWindow && (platform.os === "macos" || platform.os === "windows");
 /**
  * The chat as a floating pane on the window's glass (macOS, wide): inset from the window's top, right and bottom
  * edges (and its left with the sidebar folded) as far as the sidebar's header is from the top, with corners nested in the window's. Its fill is
@@ -549,9 +568,14 @@ const paneGlass = (): ViewStyle => {
     marginTop: sidebarInset, marginRight: sidebarInset, marginBottom: sidebarInset,
     borderRadius: 12, borderTopLeftRadius: 12, borderBottomLeftRadius: 12, borderTopRightRadius: 12, borderBottomRightRadius: 12,
     borderWidth: 1, borderLeftWidth: 1, borderColor: rim, borderLeftColor: rim,
-    // Windows and Linux draw no glass: the card is the app's background on the window's sidebar color
-    ...(glass ? { backgroundColor: "transparent", glassEffect: "clear" } : { backgroundColor: colors.background }),
-    boxShadow: glass ? undefined : isDark()
+    // Windows draws no glass: the card lies on the window's tint (over its Acrylic), so it adds only a thin layer of the
+    // app's background, enough to set it apart while the pane reads as see-through as the sidebar.
+    // Linux has no material: the card is the app's background on the window's sidebar color.
+    ...(glass ? { backgroundColor: "transparent", glassEffect: "clear" }
+      : windowMaterial ? { backgroundColor: alpha(colors.background, isDark() ? 0.25 : 0.3) }
+      : { backgroundColor: colors.background }),
+    // No shadow under a see-through card: it would show through the card as a smudge.
+    boxShadow: glass || windowMaterial ? undefined : isDark()
       ? "0 1px 3px rgba(0, 0, 0, 0.2)"
       : "0 1px 3px rgba(0, 0, 0, 0.05)",
   };
@@ -1092,7 +1116,7 @@ function ImagePager(props: { urls: string[]; start: () => number; /** The viewer
           role="button"
           accessibilityLabel={L("Close", "关闭")}
           onPress={props.onClose}
-          style={{ position: "absolute", top: 8, right: 8, width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.45), cursor: "pointer" }}
+          style={{ position: "absolute", top: 8, right: 8, width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.45), backdropFilter: "blur(12px)", cursor: "pointer" }}
         >
           <Icon name="close" size={16} tint="#ffffff" />
         </View>
@@ -1114,7 +1138,7 @@ function ImagePager(props: { urls: string[]; start: () => number; /** The viewer
         </View>
       </If>
       <If when={many}>
-        <View style={{ position: "absolute", bottom: 8, alignSelf: "center", paddingHorizontal: 10, height: 24, borderRadius: 12, justifyContent: "center", backgroundColor: alpha("#000000", 0.45) }}>
+        <View style={{ position: "absolute", bottom: 8, alignSelf: "center", paddingHorizontal: 10, height: 24, borderRadius: 12, justifyContent: "center", backgroundColor: alpha("#000000", 0.45), backdropFilter: "blur(12px)" }}>
           <Text style={{ fontSize: 12, color: "#ffffff", fontVariant: ["tabular-nums"] }}>{`${index() + 1} / ${props.urls.length}`}</Text>
         </View>
       </If>
@@ -2220,7 +2244,7 @@ function StatusFilter(props: { value: string; onPick: (id: string) => void; sort
           testID="task-filter"
           accessibilityLabel={on() ? L(`Filter: ${historyFilterLabel(props.value)}`, `筛选：${historyFilterLabel(props.value)}`) : L("Filter by status", "按状态筛选")}
           hoverStyle={hovered()}
-          style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: 36, minWidth: 36, paddingHorizontal: on() ? 10 : 0, borderRadius: radius.control, borderCurve: "continuous", borderWidth: 0.5,
+          style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: size.control, minWidth: size.control, paddingHorizontal: on() ? 10 : 0, borderRadius: radius.control, borderCurve: "continuous", borderWidth: 0.5,
             borderColor: on() ? alpha(colors.accent, 0.4) : alpha(colors.text, 0.14), backgroundColor: on() ? alpha(colors.accent, 0.1) : "transparent" }}
         >
           <Icon name="filter" size={15} tint={on() ? colors.accent : colors.muted} />
@@ -2229,43 +2253,21 @@ function StatusFilter(props: { value: string; onPick: (id: string) => void; sort
       }
     >
       <MenuPanel style={{ minWidth: 200 }}>
-        <Text style={{ fontSize: 12, fontWeight: "500", color: colors.faint, paddingHorizontal: 10, paddingTop: 4, paddingBottom: 4 }}>{L("Status", "状态")}</Text>
+        <MenuLabel label={L("Status", "状态")} />
         <Each of={HISTORY_FILTER()}>
           {(f) => (
-            <MenuItem
-              testID={`task-filter-${f()[0] || "all"}`}
-              role="menuitemradio"
-              checked={f()[0] === props.value}
-              onSelect={() => f()[0] !== props.value && props.onPick(f()[0])}
-              hoverStyle={menuRowHover()}
-              activeStyle={menuRowHover()}
-              style={{ flexDirection: "row", alignItems: "center", gap: 10, height: 32, paddingHorizontal: 10, borderRadius: 6 }}
-            >
-              <View style={{ width: 14, alignItems: "center" }}>
-                <If when={f()[0]} else={<Icon name="layers" size={13} tint={colors.muted} />}><TaskMark state={f()[0]} /></If>
-              </View>
-              <Text style={{ flex: 1, fontSize: 14, color: colors.text }}>{f()[1]}</Text>
-              <View style={{ width: 14 }}><If when={f()[0] === props.value}><Icon name="check" size={13} tint={colors.text} /></If></View>
-            </MenuItem>
+            <MenuRow testID={`task-filter-${f()[0] || "all"}`} label={f()[1]} checked={f()[0] === props.value}
+              lead={f()[0] ? <TaskMark state={f()[0]} /> : <Icon name="layers" size={menuRow.icon} tint={colors.muted} />}
+              onSelect={() => f()[0] !== props.value && props.onPick(f()[0])} />
           )}
         </Each>
-        <View style={{ height: 0.5, backgroundColor: alpha(colors.text, 0.1), marginVertical: 4, marginHorizontal: 6 }} />
-        <Text style={{ fontSize: 12, fontWeight: "500", color: colors.faint, paddingHorizontal: 10, paddingTop: 4, paddingBottom: 4 }}>{L("Sort by", "排序")}</Text>
+        <MenuSep />
+        <MenuLabel label={L("Sort by", "排序")} />
         <Each of={HISTORY_SORT()}>
           {(o) => (
-            <MenuItem
-              testID={`task-sort-${o()[0] || "updated"}`}
-              role="menuitemradio"
-              checked={o()[0] === props.sort}
-              onSelect={() => o()[0] !== props.sort && props.onSort(o()[0])}
-              hoverStyle={menuRowHover()}
-              activeStyle={menuRowHover()}
-              style={{ flexDirection: "row", alignItems: "center", gap: 10, height: 32, paddingHorizontal: 10, borderRadius: 6 }}
-            >
-              <View style={{ width: 14, alignItems: "center" }}><Icon name={o()[0] ? "plus" : "pencil"} size={13} tint={colors.muted} /></View>
-              <Text style={{ flex: 1, fontSize: 14, color: colors.text }}>{o()[1]}</Text>
-              <View style={{ width: 14 }}><If when={o()[0] === props.sort}><Icon name="check" size={13} tint={colors.text} /></If></View>
-            </MenuItem>
+            <MenuRow testID={`task-sort-${o()[0] || "updated"}`} label={o()[1]} checked={o()[0] === props.sort}
+              icon={o()[0] ? "plus" : "pencil"}
+              onSelect={() => o()[0] !== props.sort && props.onSort(o()[0])} />
           )}
         </Each>
       </MenuPanel>
@@ -3064,6 +3066,9 @@ function Sidebar(props: {
         // the floating panel starts below the window's top: its row stays centered on the title bar, level with the window controls
         style={{ height: props.chrome ? size.bar - sidebarInset : size.bar, paddingBottom: props.chrome ? sidebarInset : 0, flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: (props.chrome && hasWindow ? Math.max(0, titleBar().left - sidebarInset) : 0) + 18, paddingRight: 10 }}
       >
+        {/* The app icon's shaded ribbon 8 without its dark tile: cream over a dark appearance, ink over a light one. It sits
+            in the rows' icon column, and the name starts where their labels do. */}
+        <Image src={isDark() ? logoDark : logoLight} accessibilityLabel="" style={{ width: 18, height: 18, marginLeft: 2, marginRight: -2 }} />
         <Text style={{ flex: 1, fontSize: props.chrome && desktopChrome ? 14 : 16, fontWeight: "600", color: colors.text }}>Noop</Text>
         <If when={props.onClose}>
           <IconButton icon="close" label={L("Close menu", "收起菜单")} onPress={() => props.onClose?.()} />
@@ -3072,10 +3077,14 @@ function Sidebar(props: {
           <IconButton icon="sidebar" size={props.chrome && desktopChrome ? "sm" : undefined} label={L("Hide sidebar", "隐藏侧栏")} tooltip={false} onPress={() => props.onCollapse?.()} />
         </If>
       </View>
-      <Scroll testID="sidebar-scroll" style={{ flex: 1, minWidth: 0 }}>
+      {/* The list fades out under the header and above the account row (`EDGE_FADE`), neither parted from it by a
+          hairline, rather than being cut off at its edges; its ends clear the fades, so its first and last rows read in
+          full at rest. The top fade is on a view around the scroll: a view takes one mask. */}
+      <View style={{ flex: 1, minWidth: 0, maskImage: fadeTop() }}>
+      <Scroll testID="sidebar-scroll" style={{ flex: 1, minWidth: 0, maskImage: fadeBottom() }}>
         {/* Keep intrinsic text widths from expanding the scrollable content. */}
         <View style={{ width: "100%", minWidth: 0, overflow: "hidden", paddingBottom: 16 }}>
-          <View style={{ paddingTop: 8 }}>
+          <View style={{ paddingTop: EDGE_FADE }}>
             <SidebarRow onPress={props.onHome} selected={props.home()} title={L("Channel", "主会话")} menu={<>
               <MenuRow testID="read-all" disabled={!props.unread()} label={L("Mark all as read", "全部标为已读")} onSelect={props.onReadAll} />
             </>}>
@@ -3228,15 +3237,17 @@ function Sidebar(props: {
           </If>
         </View>
       </Scroll>
+      </View>
       <UpdateRow onRestart={props.onRestart} />
+      {/* The account row follows the list's fade with no gap above it: the list fades straight into it. */}
       <View
         style={{
-          minHeight: 56,
+          minHeight: touch ? 56 : undefined,
           flexDirection: "row",
           alignItems: "center",
           gap: 4,
           paddingHorizontal: 10,
-          paddingBottom: touch ? safeArea().bottom : 0,
+          paddingBottom: touch ? safeArea().bottom : 8,
         }}
       >
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -3259,13 +3270,15 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
   const ios = platform.os === "ios";
   const m = touch
     ? { row: 52, padX: 16, gap: 12, icon: 20, label: 16, value: 14, avatar: 44, name: 20, mail: 14, seg: 44, segH: 44, sepX: 12 }
-    : { row: 30, padX: 8, gap: 10, icon: 15, label: 13.5, value: 13, avatar: 30, name: 13.5, mail: 12, seg: 28, segH: 22, sepX: 8 };
+    // desktops: the shared menu row's measures (`menuRow`)
+    : { row: menuRow.height, padX: menuRow.padX, gap: menuRow.gap, icon: menuRow.icon, label: menuRow.label.fontSize, value: font.xs, avatar: 30, name: font.sm, mail: font.xs, seg: 28, segH: 22, sepX: menuRow.padX };
   const sheet = (): ViewStyle => ({ left: 12, right: 12, bottom: Math.max(12, safeArea().bottom), padding: 12 });
   const surface = (): ViewStyle => touch
     // Android: opaque, as the sheet sits over the sidebar's own rows.
     ? { backgroundColor: colors.raised, borderRadius: corner.sheet, borderCurve: "continuous", boxShadow: "0 10px 40px rgba(0,0,0,0.18)", ...sheet() }
     // No minWidth here: the language submenu takes this same style and should fit its rows; the menu gets its width from its header.
-    : { ...glass(colors.surface, 12), padding: 5 };
+    // Windows: a popup's layer does not see the window under it, so its blur has nothing to blur; it stays all but opaque.
+    : { ...glass(colors.surface, 12), ...(platform.os === "windows" ? { backgroundColor: alpha(colors.surface, 0.96) } : {}), padding: 5 };
   const row = (): ViewStyle => ({ flexDirection: "row", alignItems: "center", gap: m.gap, ...(touch ? { minHeight: m.row, paddingVertical: 12 } : { height: m.row }), paddingHorizontal: m.padX, borderRadius: touch ? 12 : 7, borderCurve: "continuous" });
   const label = (text: string) => <Text style={{ flex: 1, minWidth: 0, fontSize: m.label, color: colors.text, ...(touch ? {} : { numberOfLines: 1 }) }}>{text}</Text>;
   const lead = (name: IconName) => <Icon name={name} size={m.icon} tint={colors.muted} />;
@@ -3275,15 +3288,16 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
   /** The current appearance's segment: a raised field (iOS shows the system menu's checks instead). */
   const selectedSegment = (): ViewStyle => ({ backgroundColor: colors.field, boxShadow: "0 1px 2px rgba(0,0,0,0.14)" });
   /** One of the two appearances, as a segment whose raised thumb marks the current one. */
-  const appearance = (dark: boolean, title: string, icon: IconName) => (
-    <MenuItem testID={dark ? "theme-dark" : "theme-light"} accessibilityLabel={title}
-      role="menuitemradio" checked={isDark() === dark} closeOnSelect={false}
-      onSelect={() => { if (isDark() !== dark) toggleTheme(); }}
+  /** One appearance of the account menu's segments: Auto (the system's, as it switches), Light or Dark. */
+  const appearance = (pref: ThemePref, icon: IconName) => (
+    <MenuItem testID={`theme-${pref}`} accessibilityLabel={themeTitle(pref)}
+      role="menuitemradio" checked={themePref() === pref} closeOnSelect={false}
+      onSelect={() => { if (themePref() !== pref) setTheme(pref); }}
       activeStyle={hovered()}
       style={{ ...(touch ? { flex: 1, minHeight: m.segH, flexDirection: "row", gap: 8, padding: 8 } : { width: m.seg, height: m.segH }), alignItems: "center", justifyContent: "center", borderRadius: touch ? 8 : 6, borderCurve: "continuous",
-        ...(isDark() === dark ? selectedSegment() : {}) }}>
-      <Icon name={icon} size={touch ? 20 : 14} tint={isDark() === dark ? colors.text : colors.muted} />
-      <If when={touch}><Text style={{ fontSize: 16, color: isDark() === dark ? colors.text : colors.muted }}>{title}</Text></If>
+        ...(themePref() === pref ? selectedSegment() : {}) }}>
+      <Icon name={icon} size={touch ? 20 : 14} tint={themePref() === pref ? colors.text : colors.muted} />
+      <If when={touch}><Text style={{ fontSize: 16, color: themePref() === pref ? colors.text : colors.muted }}>{themeTitle(pref)}</Text></If>
     </MenuItem>
   );
   const radio = (text: string, on: () => boolean, pick: () => void, testID: string) => (
@@ -3297,7 +3311,9 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
     </MenuItem>
   );
   const menuLabel = () => L("Account menu", "用户菜单");
-  const triggerStyle = (): ViewStyle => ({ width: "100%", flexDirection: "row", alignItems: "center", gap: 8, minHeight: touch ? 44 : 36, paddingLeft: 10, paddingRight: 10, borderRadius: radius.control, borderCurve: "continuous" });
+  /** The menu is open: its trigger keeps its hover fill meanwhile, so the bar reads as the one the menu belongs to. */
+  const menuShown = signal(false);
+  const triggerStyle = (): ViewStyle => ({ ...(menuShown() ? hovered() : {}), width: "100%", flexDirection: "row", alignItems: "center", gap: 8, minHeight: touch ? 44 : 36, paddingLeft: 10, paddingRight: 10, borderRadius: radius.control, borderCurve: "continuous" });
   const triggerContent = () => <>
     <Text testID="user-account" style={{ flex: 1, fontSize: 13, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{account() || L("Account", "账户")}</Text>
     <Icon name="chevron-up" size={12} tint={colors.faint} />
@@ -3376,7 +3392,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
       placement="top"
       align="start"
       // Opening the account menu (settings, theme, language) on a phone hides the keyboard first.
-      onOpenChange={(open) => { if (open) Keyboard.dismiss(); }}
+      onOpenChange={(e) => { menuShown.set(e.open); if (e.open) Keyboard.dismiss(); }}
       offset={6}
       margin={8}
       // On a desktop the popup box carries the glass and its shadow, which a surface inside it would have clipped.
@@ -3428,8 +3444,9 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
         <If when={!touch}>{lead(isDark() ? "moon" : "sun")}</If>
         <Text style={{ ...(touch ? { paddingHorizontal: 12 } : { flex: 1 }), fontSize: touch ? 14 : m.label, color: touch ? colors.muted : colors.text }}>{L("Appearance", "外观")}</Text>
         <View style={{ flexDirection: "row", gap: touch ? 4 : 2, padding: touch ? 4 : 2, borderRadius: touch ? 12 : 8, borderCurve: "continuous", backgroundColor: alpha(colors.text, 0.07) }}>
-          {appearance(false, L("Light", "浅色"), "sun")}
-          {appearance(true, L("Dark", "深色"), "moon")}
+          {appearance("system", "sun-moon")}
+          {appearance("light", "sun")}
+          {appearance("dark", "moon")}
         </View>
       </View>
       </View>
@@ -3633,8 +3650,8 @@ function HostTagRows(props: { hosts: HostRow[]; save: (patch: Record<string, unk
               placeholder={L("e.g. android, bench, windows-vm", "例如：android, bench, windows-vm")}
               class="placeholder:text-faint"
               hoverStyle={fieldHover()}
-              focusStyle={focusRing()}
-              style={{ ...fieldLook(), height: 32, fontSize: touch ? 16 : 13.5 }}
+              focusStyle={fieldFocus()}
+              style={{ ...fieldLook(), height: size.field, fontSize: controlFont }}
             />
           </View>
         )}
@@ -3699,38 +3716,21 @@ function Dropdown(props: { label: string; value: string; options: DropdownOption
           role="button"
           testID={props.testID}
           accessibilityLabel={`${props.label}${L(": ", "：")}${props.value}`}
-          hoverStyle={hovered()}
-          style={{ flexDirection: "row", alignItems: "center", gap: 6, height: size.controlSm + 4, paddingLeft: 10, paddingRight: 8, borderRadius: radius.control, borderCurve: "continuous", borderWidth: 0.5, borderColor: alpha(colors.text, 0.14), backgroundColor: alpha(colors.text, fill.rest / 2) }}
+          // The look of a secondary `Button`: the field's fill, a hairline edge and a soft drop, at a control's height
+          hoverStyle={{ backgroundColor: colors.field, borderColor: alpha(colors.text, edge.hover) }}
+          style={{ flexDirection: "row", alignItems: "center", gap: 6, height: size.control, paddingLeft: 12, paddingRight: 10, borderRadius: corner.control, borderCurve: "continuous", borderWidth: 1, borderColor: alpha(colors.text, edge.rest), backgroundColor: colors.field, boxShadow: "0 1px 2px rgba(0,0,0,0.06)", cursor: "default" }}
         >
-          <Text style={{ fontSize: 12, color: colors.faint }}>{props.label}</Text>
-          <Text style={{ fontSize: 13, fontWeight: "500", color: colors.text }}>{props.value}</Text>
-          <Icon name="chevron-down" size={11} tint={colors.muted} />
+          <Text style={{ fontSize: font.xs, color: colors.muted }}>{props.label}</Text>
+          <Text style={{ fontSize: font.sm, fontWeight: "500", color: colors.text }}>{props.value}</Text>
+          <Icon name="chevron-down" size={12} tint={colors.muted} />
         </View>
       }
     >
       <MenuPanel style={{ minWidth: 260, maxWidth: 340 }}>
       <Each of={props.options}>
         {(o) => (
-          <MenuItem
-            testID={o().testID}
-            role="menuitemradio"
-            checked={o().id === props.selected}
-            onSelect={() => o().id !== props.selected && props.onPick(o().id)}
-            hoverStyle={menuRowHover()}
-            style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingVertical: 7, paddingHorizontal: 10, borderRadius: 6 }}
-          >
-            <View style={{ width: 14, paddingTop: 3 }}>
-              <If when={o().id === props.selected}>
-                <Icon name="check" size={13} tint={colors.text} />
-              </If>
-            </View>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ fontSize: 14, fontWeight: "500", color: colors.text }}>{o().label}</Text>
-              <If when={o().detail}>
-                <Text style={{ fontSize: 12.5, lineHeight: 17, color: colors.muted }}>{o().detail}</Text>
-              </If>
-            </View>
-          </MenuItem>
+          <MenuRow testID={o().testID} label={o().label} detail={o().detail} checked={o().id === props.selected}
+            onSelect={() => o().id !== props.selected && props.onPick(o().id)} />
         )}
       </Each>
       </MenuPanel>
@@ -4147,8 +4147,9 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
           placeholder={L("Search settings", "搜索设置")}
           clearLabel={L("Clear search", "清除搜索")}
         />
-        <Scroll style={{ flex: 1 }}>
-          <View style={{ gap: 14 }}>
+        {/* Under the search field, with no hairline between them: the tabs fade out under it. */}
+        <Scroll style={{ flex: 1, maskImage: fadeTop() }}>
+          <View style={{ gap: 14, paddingTop: EDGE_FADE }}>
             <If when={found().has("account")}>
               <View
                 role="tab"
@@ -4579,8 +4580,8 @@ function CommandEditor(props: { settings: Settings }) {
           placeholder={L("e.g. Summarize today’s progress on each project as a daily report,\none section per project, conclusion first.", "例如：把今天各项目的进展整理成日报发给我，\n按项目分段，每段先说结论。")}
           class="placeholder:text-faint"
           hoverStyle={fieldHover()}
-          focusStyle={focusRing()}
-          style={{ ...fieldLook(), height: 140, paddingVertical: 9, fontSize: touch ? 16 : 14.5, lineHeight: 22 }}
+          focusStyle={fieldFocus()}
+          style={{ ...fieldLook(), height: 140, paddingVertical: 9, fontSize: controlFont, lineHeight: 22 }}
         />
       </View>
       <If when={note()}>
@@ -5175,7 +5176,7 @@ function PairsField(props: { label: string; value: string; onChange: (v: string)
         placeholder={props.placeholder}
         class="placeholder:text-faint"
         hoverStyle={fieldHover()}
-        focusStyle={focusRing()}
+        focusStyle={fieldFocus()}
         style={{ ...fieldLook(), height: 88, paddingVertical: 9, fontFamily: MONO, fontSize: 13, lineHeight: 20 }}
       />
       <FieldHint text={props.hint} />
@@ -7891,8 +7892,14 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                     height: compactComposer() ? (touch ? 44 : 36) : inputHeight(),
                     marginLeft: compactComposer() ? (touch ? 44 : 36) - 2 : 0,
                     marginRight: compactComposer() && canDictate() ? (touch ? 44 : 36) + 8 : 0,
-                    minWidth: 0, fontSize: size.text, lineHeight: 24, color: colors.text,
-                    paddingVertical: compactComposer() ? (touch ? 10 : 6) : 2,
+                    // desktops: a size under the messages', so the field reads as a field, not as another message
+                    // (its line 22 pt, padded to the same 36 pt pill, so the text stays centred on the round buttons)
+                    minWidth: 0, fontSize: touch ? size.text : 15, lineHeight: touch ? 24 : 22, color: colors.text,
+                    // Windows, compact: the line sits 1.5 pt above the pill's middle, where its font's ink centres on the
+                    // round buttons' (measured); other desktops keep an even inset
+                    ...(compactComposer() && !touch
+                      ? (platform.os === "windows" ? { paddingTop: 5.5, paddingBottom: 8.5 } : { paddingVertical: 7 })
+                      : { paddingVertical: compactComposer() ? 10 : 2 }),
                   }}
                 />
                 {/* Keep the toolbar and its buttons in one place in the tree as the field expands. */}
@@ -7990,6 +7997,11 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       </If>
     </View>
   );
+  /**
+   * The pages the floating pane shows the window's material through: the channel, and on Windows the team settings
+   * too (over Acrylic). Other pages keep their fill: one opened from a page slides in over the page below it.
+   */
+  const seeThrough = (route: Route) => floating() && (route === CHANNEL || (platform.os === "windows" && route.name === "team"));
   /** The page header on desktops and the web; phones use the system header. */
   const Bar = (p: { route: Route }) => (
     <View
@@ -8012,7 +8024,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         borderBottomWidth: 0.5,
         // In the floating pane a see-through hairline, as the pane's rim, so the glass shows through it too.
         borderBottomColor: floating() ? alpha(colors.text, isDark() ? 0.1 : 0.06) : surfaceEdge(),
-        backgroundColor: floating() && p.route === CHANNEL ? "transparent" : colors.background,
+        backgroundColor: seeThrough(p.route) ? "transparent" : colors.background,
       }}
     >
       <If when={!wide() && p.route === CHANNEL}>
@@ -8086,8 +8098,9 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         if (!onChannel()) nav.popToRoot();
         void attachUris(uris);
       }}
-      // macOS: a tint over the window's sidebar material, which shows through around the floating pane
-      style={{ flex: 1, flexDirection: "row", backgroundColor: platform.os === "macos" && hasWindow ? alpha(colors.sidebar, 0.6) : colors.sidebar, overflow: "hidden" }}
+      // macOS and Windows: a tint over the window's material (the sidebar material, Acrylic), which shows through
+      // around the floating pane
+      style={{ flex: 1, flexDirection: "row", backgroundColor: windowMaterial ? alpha(colors.sidebar, platform.os === "macos" ? 0.6 : 0.93) : colors.sidebar, overflow: "hidden" }}
     >
       <If when={platform.os === "macos" && hasWindow}>
         {/* Liquid Glass over the window's material, behind the sidebar and around the floating pane; tinted enough to read
@@ -8125,7 +8138,9 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             }
             headerRight={systemHeader && route === CHANNEL ? <View style={{ flexDirection: "row", alignItems: "center" }}><IconButton icon="sliders" label={L("Settings", "设置")} onPress={openTeam} testID="settings-top" /></View>
               : systemHeader && actsOf(route) ? <TaskActButtons acts={actsOf(route)!} /> : undefined}
-            style={{ backgroundColor: floating() && route === CHANNEL ? "transparent" : colors.background }}
+            // Windows: the page's own opaque fill (the window's color) would hide the Acrylic under the floating pane.
+            contentBackground={!(platform.os === "windows" && seeThrough(route))}
+            style={{ backgroundColor: seeThrough(route) ? "transparent" : colors.background }}
           >
             {content(route)}
           </NavPage>
@@ -8321,7 +8336,10 @@ function FormDialog(props: {
           <IconButton icon="close" size="sm" label={L("Close", "关闭")} shortcut="Esc" onPress={props.onClose} />
         </View>
         <If when={props.scroll} else={body}>
-          <Scroll style={{ flexShrink: 1 }}>{body}</Scroll>
+          {/* The body fades out under the title and over the actions, which no hairline parts from it. */}
+          <View style={{ flexShrink: 1, minHeight: 0, maskImage: fadeTop() }}>
+            <Scroll style={{ flexShrink: 1, maskImage: fadeBottom() }}><View style={{ paddingBottom: EDGE_FADE }}>{body}</View></Scroll>
+          </View>
         </If>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 24, paddingTop: 22, paddingBottom: 20 }}>{props.footer}</View>
       </View>
@@ -8341,7 +8359,7 @@ function FieldHint(props: { text: string }) {
 
 /**
  * The look every text field of a form shares (`Field`, a multi-line field): the field fill and hairline, a firmer edge
- * under the pointer, and on focus Noop's ring (`focusRing`) rather than a solid accent outline.
+ * under the pointer, and on focus a stronger edge (`fieldFocus`) with no ring around it.
  */
 const fieldLook = (): InputStyle => ({
   paddingHorizontal: 12,
@@ -8390,11 +8408,11 @@ function Field(props: {
         onSubmit={() => props.onSubmit?.()}
         onChange={({ value }) => props.onChange(value)}
         hoverStyle={fieldHover()}
-        focusStyle={focusRing()}
+        focusStyle={fieldFocus()}
         style={{
           ...fieldLook(),
           height: props.big ? 56 : touch ? 44 : 36,
-          fontSize: touch ? 16 : 14.5,
+          fontSize: controlFont,
           ...(props.big ? { fontSize: 26, letterSpacing: 10, textAlign: "center", fontVariant: ["tabular-nums"] } : {}),
         }}
       />
@@ -8667,8 +8685,10 @@ function App() {
     // folded sidebar alike, so they also sit inside the chat card's corner when it is folded; centred on the header
     // row (26 pt down).
     currentWindow().set({ title: "Noop", titleBar: { style: "hidden", height: size.bar, ...(platform.os === "macos" ? { controlsOffset: { x: 20, y: 19 } } : {}) } });
-    // macOS: the window's background is the system's sidebar material, the desktop blurred through it (`floatingPane`).
-    if (platform.os === "macos") currentWindow().set({ backdrop: "sidebar" });
+    // The window's background is the system's material (`nsh.json` `window.backdrop`, which Windows needs when the
+    // window is made): macOS's sidebar material and Windows 11's Acrylic, what is behind the window blurred through it
+    // (Mica only tints the window with the wallpaper).
+    if (windowMaterial) currentWindow().set({ backdrop: platform.os === "windows" ? "popover" : "sidebar" });
     keepMainWindow();
   }
   Scrollbar.setTheme(scrollbarTheme);
@@ -8722,7 +8742,8 @@ function App() {
     config.set(null);
   }
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background, paddingTop: touch && !(systemHeader && config()) ? safeArea().top : 0 }}>
+    // Windows, signed in: the chat's own tint lies over the window's Acrylic, which an opaque fill here would hide.
+    <View style={{ flex: 1, backgroundColor: platform.os === "windows" && windowMaterial && config() ? "transparent" : colors.background, paddingTop: touch && !(systemHeader && config()) ? safeArea().top : 0 }}>
       <If when={ready()}>
         <If
           when={config()}

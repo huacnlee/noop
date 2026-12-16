@@ -256,6 +256,9 @@ describe("login", () => {
       expect(app.storage()["hub.theme"]).toBe("dark");
       await app.press("id:theme-light");
       expect(app.storage()["hub.theme"]).toBe("light");
+      // Auto follows the system again: no appearance of its own is kept.
+      await app.press("id:theme-system");
+      expect(app.storage()["hub.theme"]).toBeUndefined();
       await app.press("id:menu-language");
       await app.press("id:menu-language-back");
       await app.waitFor("id:settings");
