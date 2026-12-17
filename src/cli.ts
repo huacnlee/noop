@@ -8,7 +8,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync, mkdirSync } from "
 import { parseArgs } from "node:util";
 import {
   type Cfg, type HostBeat, P, ROOT, _commitPush, _pull, agentName, asText, chooseCli, claim, commitPush, guardMemory, heartbeat, hostCaps, hostName, journal,
-  list, loadConfig, locked, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, pull, readDoc, remember, workerDisabled, writeDoc,
+  list, loadConfig, locked, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, benchRunning, isBench, pull, readDoc, remember, workerDisabled, writeDoc,
 } from "./core";
 import { amendDecision, closeDecision, IGNORE, ignoreDecision, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
@@ -16,6 +16,7 @@ import { type Brief, briefFor } from "./briefing";
 import { RUN_LIMIT, STALLED, type Result, agentProcs, ask, atFollowupLimit, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
 import { maybeCompactMemory, writeRules } from "./rules";
 import { backoffMinutes, CHECKED_FALLBACK_MIN, HOLD_MAX_HOURS, holdForVerification, isNoChangeRoutine, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
+import { benchCmd, leaseHeld, recoverLease, resetAgents } from "./bench";
 import { allowedParallel, budget, canRunHeavy, ensureDisk, pressureOf, sample } from "./resources";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
@@ -254,6 +255,10 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     const gh = await githubStarved(cfg);
     const b = budget(sample(cfg), running, meta.weight === "heavy");
     b.note += gh.note ? `\n${gh.note}` : "";
+    if (isBench(meta)) b.note += "\nBenchmark task: other tasks may run on this host while you read code and build. Run every timed measurement "
+      + "(benchmarks, frame/CPU/memory sampling, before/after runs) as `noop bench -- <command>`: it pauses the other agents on this host "
+      + "for that command and resumes them after (at most 20 min per call, `--max <min>` to change). Build first (e.g. "
+      + "`cargo bench --no-run`, `cargo build --release`), then measure: never build or edit inside it.";
     const limits = runLimits(cfg);
     const workCfg = limits.checkpointMinutes
       ? { ...cfg, clis: { ...cfg.clis, timeout_minutes: limits.workMinutes } }
@@ -997,6 +1002,9 @@ function maybeSupervise(cfg: Cfg, host: string) {
 
 export async function tick(cfg: Cfg, background = false) {
   const host = hostName(cfg);
+  // first thing: a measurement whose process died (or overran) must not leave the other agents paused (src/bench.ts)
+  const resumed = recoverLease();
+  if (resumed.length) journal(host, L(`▶ resumed ${resumed.length} process(es) a dead benchmark left paused`, `▶ 已恢复已退出的基准测量暂停的 ${resumed.length} 个进程`));
   const primary = isPrimary(cfg, host);
   // Every host runs the checks of waits it parked (local files, Xcode); the primary also runs the rest.
   const ready = await checkWaits(Date.now(), undefined, host, primary).catch(() => new Set<string>());
@@ -1054,6 +1062,8 @@ export async function tick(cfg: Cfg, background = false) {
     if ((await githubStarved(cfg)).starved && list(P("tasks", "inbox"), /^T-.*\.md$/).every((p) => GH_HEAVY.has(readDoc(p).meta.agent))) { stall = L("GitHub quota too low for these agents", "GitHub 配额过低，跑不了这些 agent"); break; }
     const excl = running > 0 ? exclusiveRunning(host, runningIds) : null;
     if (excl) { stall = L(`exclusive task ${excl} running`, `独占任务 ${excl} 运行中`); break; }
+    const lease = leaseHeld();
+    if (lease) { stall = L(`a benchmark is measuring (pid ${lease.pid})`, `基准测量进行中（pid ${lease.pid}）`); break; }
     // the account check depends only on the task's CLIs and member policy: ask once per kind, not per queued task
     // (on macOS a parked subscription's check starts a `security` process)
     const startable = new Map<string, boolean>();
@@ -1062,7 +1072,8 @@ export async function tick(cfg: Cfg, background = false) {
       if (!startable.has(k)) startable.set(k, !!taskAccount(cfg, m));
       return startable.get(k)!;
     };
-    const t = pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running, canStart);
+    const benchBusy = running > 0 && !!benchRunning(host, runningIds);
+    const t = pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running, canStart, benchBusy);
     if (!t && running === 0 && pickTask(cfg, pressureOf(s), canRunHeavy(s, cfg, running), running)) { stall = L("no usable AI account for the queued tasks' CLIs", "排队任务允许的 CLI 在本机都没有可用账户"); break; }
     if (!t) { stall = running > 0 ? L("no queued task this host can run now (an exclusive task may be waiting for this host to drain)", "队列里没有本机现在能跑的任务（可能有独占任务在等本机空闲）") : L("no queued task this host can run now", "队列里没有本机现在能跑的任务"); break; }
     const active = await claim(t, host);
@@ -1195,6 +1206,7 @@ async function foreground(cfg: Cfg) {
 async function daemon(cfg: Cfg) {
   const host = hostName(cfg);
   const every = (cfg.host?.tick_seconds ?? 60) * 1000;
+  try { resetAgents(); } catch {} // the previous daemon's agents are gone; their pids may be anything now
   console.log(`hub daemon on ${host} caps=${hostCaps(cfg).join(",")} tick=${every / 1000}s parallel≤${cfg.host?.max_parallel ?? "cores/3"}`);
   onSettingsSaved((summary) => locked(async () => {
     await _pull();
@@ -1547,7 +1559,8 @@ const HELP = `Noop — your own AI team
   noop tasks                  the work queue, routines waiting for approval and open decisions
   noop tick                   one cycle: pull → routines → replies → judge → run tasks → push
   noop add "title" [-b body] [-a agent] [-r os:linux (hard)] [--prefer os:macos (soft)] [-w heavy|exclusive] [--host name] [--repo ~/work/x] [-p high] [--cli claude|codex|agy]
-  (-w exclusive: benchmarks; starts only on an idle host and nothing else starts there while it runs)
+  (-w exclusive: starts only on an idle host and nothing else starts there while it runs; -r bench: one per host, beside other tasks)
+  noop bench [--max 20] -- <cmd>  run one measurement with the other agents on this host paused (resumed after)
   noop decide D-0001 "A"      answer a decision from the terminal
   noop learn [--full] [--dry]  learn the CEO from local Claude/Codex sessions (digest stays local; principles go to memory)
   noop metrics [days]         per-agent success, judge vs owner decisions (feeds self-evolution)
@@ -1603,6 +1616,7 @@ async function main() {
     case "stop": if (!(await stopService())) process.exitCode = 1; return;
     case "tasks": return tasks(cfg);
     case "tick": return tick(cfg);
+    case "bench": { process.exitCode = await benchCmd(rest); return; } // noop bench [--max <min>] -- <cmd…>: one isolated measurement
     case "add": {
       const { values, positionals } = parseArgs({
         args: rest, allowPositionals: true, options: {

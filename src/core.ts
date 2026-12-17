@@ -536,14 +536,27 @@ function yieldHeavy(meta: Record<string, string>, cfg: Cfg, myLoad: number, heav
     && heartPressure(h.stats) + 0.2 < myLoad && h.busy === 0);
 }
 
-/** `weight: exclusive` is for benchmarks that must run undisturbed. It starts only on a host with 0 running tasks, and
- *  while it runs the host starts nothing else (see `exclusiveRunning`). Anti-starvation is kept simple and priority-based:
- *  when the best candidate this host could run is exclusive and the host is busy, the host starts nothing and drains;
- *  a lower-ranked exclusive task never holds the queue, it waits behind the others like any task.
- *  A task that requires the `bench` capability is a measurement and is exclusive too, whatever its weight says: agents'
- *  followups cannot set a weight, and parallel benchmark tasks on one host skewed each other's numbers (owner, T-13698). */
-export const isExclusive = (meta: Record<string, string>): boolean =>
-  meta.weight === "exclusive" || reqList(meta.requires).includes("bench");
+/** `weight: exclusive` starts only on a host with 0 running tasks, and while it runs the host starts nothing else (see
+ *  `exclusiveRunning`). Anti-starvation is kept simple and priority-based: when the best candidate this host could run is
+ *  exclusive and the host is busy, the host starts nothing and drains; a lower-ranked exclusive task never holds the
+ *  queue, it waits behind the others like any task.
+ *  A task that requires `bench` is NOT exclusive any more (T-15718): it held the host for its whole run while it mostly
+ *  read code and built, and every Linux/Windows-VM task queued behind it. Bench tasks run one at a time per host
+ *  (`benchRunning`, so measurements never overlap, T-13698) beside ordinary tasks, and isolate each measurement with
+ *  `noop bench -- <cmd>` (src/bench.ts), which pauses the other agents for that command only. */
+export const isExclusive = (meta: Record<string, string>): boolean => meta.weight === "exclusive";
+
+/** A measurement task: needs the quiet `bench` host and runs one at a time there. */
+export const isBench = (meta: Record<string, string>): boolean => reqList(meta.requires).includes("bench");
+
+/** The bench task currently running on this host, if any: no second one starts beside it. */
+export function benchRunning(host: string, ids?: Set<string>): string | null {
+  for (const p of list(P("tasks", "active"), /^T-.*\.md$/)) {
+    const m = readDoc(p).meta;
+    if (m.claimed_by === host && isBench(m) && (!ids || ids.has(m.id))) return m.id;
+  }
+  return null;
+}
 
 /** The exclusive task currently running on this host, if any (the tick loop starts nothing else while it runs). */
 export function exclusiveRunning(host: string, ids?: Set<string>): string | null {
@@ -557,13 +570,13 @@ export function exclusiveRunning(host: string, ids?: Set<string>): string | null
 /** `canStart` is asked last, for a task that passes every other gate: the daemon passes "this host has a usable account
  *  for it" (accounts.ts taskAccount), so a task no account here can run now stays in the inbox for another host instead
  *  of being claimed and put back — each such round trip is two commits to the Durable Object. */
-export function pickTask(cfg: Cfg, myLoad = 0, heavyOk = true, running = 0, canStart: (meta: Record<string, string>) => boolean = () => true): string | null {
+export function pickTask(cfg: Cfg, myLoad = 0, heavyOk = true, running = 0, canStart: (meta: Record<string, string>) => boolean = () => true, benchBusy = false): string | null {
   const caps = hostCaps(cfg);
   const rank: Record<string, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
   const cands = list(P("tasks", "inbox"), /^T-.*\.md$/)
     .map((p) => ({ p, m: readDoc(p).meta }))
     // the planner decides where a task runs first; unplanned tasks wait for it (at most plan_wait_minutes)
-    .filter(({ m }) => (m.planned || Date.now() - Date.parse(m.created ?? "") > (cfg.fleet?.plan_wait_minutes ?? 3) * 60_000) && matches(m, caps) && chooseCli(m, cfg) && !yieldToPreferred(m, caps, cfg) && !yieldToPriority(m, cfg) && !yieldHeavy(m, cfg, myLoad, heavyOk) && canStart(m))
+    .filter(({ m }) => (m.planned || Date.now() - Date.parse(m.created ?? "") > (cfg.fleet?.plan_wait_minutes ?? 3) * 60_000) && matches(m, caps) && chooseCli(m, cfg) && !yieldToPreferred(m, caps, cfg) && !yieldToPriority(m, cfg) && !yieldHeavy(m, cfg, myLoad, heavyOk) && !(benchBusy && isBench(m)) && canStart(m))
     .sort((a, b) => (rank[a.m.priority] ?? 2) - (rank[b.m.priority] ?? 2) || a.p.localeCompare(b.p));
   const top = cands[0];
   if (!top) return null;

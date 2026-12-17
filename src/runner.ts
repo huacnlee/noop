@@ -1,4 +1,5 @@
 // Builds the prompt for an agent, runs Claude Code / Codex headless, parses the structured result.
+import { leaseHeld, registerAgent, unregisterAgent } from "./bench";
 import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -322,6 +323,8 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const dir = cwd.replace(/^~/, homedir());
   // before the spawn: a throw after it would leave the agent running with no timeout, stall watch or drained pipes
   mkdirSync(P("logs", "runs"), { recursive: true });
+  // a measurement holds this host (src/bench.ts): a new agent would run unpaused through it, so start after it
+  while (leaseHeld()) await Bun.sleep(2000);
   const agyJson = cli === "agy" && cmd.includes("stream-json");
   const input = promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
   const proc = Bun.spawn(unshim(cmd), {
@@ -333,8 +336,11 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   input.done();
   if (mcp.file) void proc.exited.finally(() => { try { rmSync(mcp.file!, { force: true }); } catch {} });
   const tid = logFile.split("/").pop()!.match(/^([A-Z]-[\w]*?\d{4})-\d{10,}/)?.[1];
-  if (tid) agentProcs.set(tid, proc);
-  void proc.exited.then(() => { if (tid && agentProcs.get(tid) === proc) agentProcs.delete(tid); });
+  if (tid) { agentProcs.set(tid, proc); try { registerAgent(tid, proc.pid); } catch {} }
+  void proc.exited.then(() => {
+    if (tid && agentProcs.get(tid) === proc) agentProcs.delete(tid);
+    if (tid) try { unregisterAgent(tid, proc.pid); } catch {}
+  });
 
   // what the agent is doing: every chunk of output is a sign of life; Claude/Agy streams also name each step
   const codexJson = cli === "codex" && cmd.includes("--json");
@@ -449,12 +455,19 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
 
   let stalled = false, timedOut = false;
   // A work deadline is a checkpoint signal, not a quiet-process stall: the caller gets the reserved recovery window.
-  const timer = setTimeout(() => { timedOut = true; proc.kill(); }, timeoutMs);
+  // time spent paused by a measurement is not the agent's: the deadline moves out by it
+  let pausedMs = 0, timer: ReturnType<typeof setTimeout>;
+  const expire = () => {
+    if (pausedMs > 0 || leaseHeld()) { const extra = Math.max(pausedMs, 30_000); pausedMs = 0; timer = setTimeout(expire, extra); return; }
+    timedOut = true; proc.kill();
+  };
+  timer = setTimeout(expire, timeoutMs);
   // a run that has gone quiet: no output at all, and nothing slow in flight (a sub-agent may work quietly for long)
   const sleepState = { lastActivity: act.at, lastTick: Date.now() };
   const watch = setInterval(() => {
     const slow = [...inFlight.values()].some((n) => /^(Task|Agent)$/.test(n));
     if (act.at > sleepState.lastActivity) sleepState.lastActivity = act.at;
+    if (leaseHeld()) { sleepState.lastActivity = Date.now(); pausedMs += 30_000; } // paused by a measurement (src/bench.ts), not silent
     const quiet = stallCheck(sleepState, Date.now(), 30_000, stallMs);
     act.at = sleepState.lastActivity;
     if (!slow && quiet) { stalled = true; proc.kill(); }
