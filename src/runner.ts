@@ -458,7 +458,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   // time spent paused by a measurement is not the agent's: the deadline moves out by it
   let pausedMs = 0, timer: ReturnType<typeof setTimeout>;
   const expire = () => {
-    if (pausedMs > 0 || leaseHeld()) { const extra = Math.max(pausedMs, 30_000); pausedMs = 0; timer = setTimeout(expire, extra); return; }
+    if (pausedMs > 0 || leaseHeld()?.paused.includes(proc.pid)) { const extra = Math.max(pausedMs, 30_000); pausedMs = 0; timer = setTimeout(expire, extra); return; }
     timedOut = true; proc.kill();
   };
   timer = setTimeout(expire, timeoutMs);
@@ -467,7 +467,9 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   const watch = setInterval(() => {
     const slow = [...inFlight.values()].some((n) => /^(Task|Agent)$/.test(n));
     if (act.at > sleepState.lastActivity) sleepState.lastActivity = act.at;
-    if (leaseHeld()) { sleepState.lastActivity = Date.now(); pausedMs += 30_000; } // paused by a measurement (src/bench.ts), not silent
+    const lease = leaseHeld();
+    if (lease) sleepState.lastActivity = Date.now(); // a measurement holds the host (src/bench.ts): quiet is expected
+    if (lease?.paused.includes(proc.pid)) pausedMs += 30_000; // only time this agent was actually stopped moves its deadline
     const quiet = stallCheck(sleepState, Date.now(), 30_000, stallMs);
     act.at = sleepState.lastActivity;
     if (!slow && quiet) { stalled = true; proc.kill(); }

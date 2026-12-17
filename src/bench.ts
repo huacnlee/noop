@@ -6,7 +6,7 @@
 // measurements stay serial, T-13698), and wraps each measurement in `noop bench -- <cmd>`: for that command the other
 // agents' process trees on this host are paused (SIGSTOP) and the daemon starts nothing new; they resume (SIGCONT)
 // when it ends, at the lease deadline at the latest, or — if the measuring process dies — on the daemon's next tick.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { HOME_DIR } from "./core";
 
@@ -56,8 +56,15 @@ export const alive = (pid: number): boolean => {
 };
 
 export const readLease = (): Lease | null => (existsSync(LEASE_FILE()) ? readJson<Lease | null>(LEASE_FILE(), null) : null);
+/** Grace past `--max`: the holder's own timer resumes everyone first, so a waiter never takes over mid-resume. */
+const GRACE_MS = 15_000;
 const live = (l: Lease | null, now = Date.now()): boolean =>
   !!l && alive(l.pid) && !(Date.parse(l.until) <= now);
+/** A lease file that does not parse is someone's, unless it is older than any lease can be. */
+const unreadableButFresh = (): boolean => {
+  try { return Date.now() - statSync(LEASE_FILE()).mtimeMs < (MAX_LEASE_MIN + 1) * 60_000; } catch { return false; }
+};
+const same = (a: Lease | null, b: Lease | null) => !!a && !!b && a.pid === b.pid && a.since === b.since;
 
 /** A live lease: while it is held the daemon starts nothing, agents wait to spawn and quiet watchdogs wait. */
 export function leaseHeld(): Lease | null {
@@ -65,13 +72,23 @@ export function leaseHeld(): Lease | null {
   return live(l) ? (l as Lease) : null;
 }
 
-/** Every tick and before taking a lease: one left by a dead holder or past its deadline resumes what it paused. */
+/** Every tick and before taking a lease: one left by a dead holder or past its deadline resumes what it paused.
+ *  The file is first renamed to a name only this caller knows, so two reapers never act on (or delete) a newer lease. */
 export function recoverLease(): number[] {
+  if (!existsSync(LEASE_FILE())) return [];
   const l = readLease();
-  if (!existsSync(LEASE_FILE()) || live(l)) return [];
-  signalAll(l?.paused ?? [], "SIGCONT");
-  rmSync(LEASE_FILE(), { force: true });
-  return l?.paused ?? [];
+  if (live(l) || (!l && unreadableButFresh())) return [];
+  const mine = `${LEASE_FILE()}.${process.pid}.${Date.now()}.reap`;
+  try { renameSync(LEASE_FILE(), mine); } catch { return []; } // another reaper got it
+  const got = readJson<Lease | null>(mine, null);
+  if (got && (live(got) || !same(got, l))) { // a new lease was taken between the read and the rename: put it back
+    try { linkSync(mine, LEASE_FILE()); } catch {}
+    rmSync(mine, { force: true });
+    return [];
+  }
+  rmSync(mine, { force: true });
+  signalAll(got?.paused ?? [], "SIGCONT");
+  return got?.paused ?? [];
 }
 
 /** pid → parent pid for every process, from one `ps` call. */
@@ -110,13 +127,16 @@ function signalAll(pids: number[], sig: NodeJS.Signals): number {
   return refused;
 }
 
-/** Take the lease atomically (O_EXCL): two measurements never both believe they hold the host. */
+/** Take the lease atomically: the full file is written aside and hard-linked into place (fails if one exists), so no
+ *  reader ever sees a half-written lease and two measurements never both believe they hold the host. */
 function tryAcquire(lease: Lease): boolean {
   mkdirSync(RUN(), { recursive: true });
-  try { writeFileSync(LEASE_FILE(), JSON.stringify(lease), { flag: "wx" }); return true; } catch (e: any) {
+  const tmp = `${LEASE_FILE()}.${process.pid}.new`;
+  writeFileSync(tmp, JSON.stringify(lease));
+  try { linkSync(tmp, LEASE_FILE()); return true; } catch (e: any) {
     if (e?.code === "EEXIST") return false;
     throw e;
-  }
+  } finally { rmSync(tmp, { force: true }); }
 }
 
 /** `noop bench [--max <minutes>] -- <cmd…>`: run one measurement with the rest of this host paused. */
@@ -132,7 +152,7 @@ export async function benchCmd(args: string[]): Promise<number> {
 
   const since = new Date();
   const paused: number[] = [];
-  const lease = (): Lease => ({ pid: process.pid, since: since.toISOString(), until: new Date(since.getTime() + maxMin * 60_000).toISOString(), paused, cmd: cmd.join(" ") });
+  const lease = (): Lease => ({ pid: process.pid, since: since.toISOString(), until: new Date(since.getTime() + maxMin * 60_000 + GRACE_MS).toISOString(), paused, cmd: cmd.join(" ") });
   // one measurement at a time on a host; a second caller (another agent, or a parallel call of the same one) waits
   for (let waited = 0; ; waited++) {
     recoverLease();
@@ -142,12 +162,18 @@ export async function benchCmd(args: string[]): Promise<number> {
     await Bun.sleep(2000);
   }
   let resumed = false, child: ReturnType<typeof Bun.spawn> | null = null;
+  const ours = lease();
   const resume = () => {
     if (resumed) return;
     resumed = true;
     signalAll(paused, "SIGCONT");
-    rmSync(LEASE_FILE(), { force: true });
+    if (same(readLease(), ours)) rmSync(LEASE_FILE(), { force: true }); // never another measurement's lease
   };
+  // the cap starts with the lease (not after the pause passes), so it always fires before `until` + grace
+  const cap = setTimeout(() => {
+    console.error(`noop bench: ${maxMin} min passed, resuming the other agents; the rest of this measurement is not isolated`);
+    resume();
+  }, maxMin * 60_000);
   const onSignal = (sig: NodeJS.Signals) => { child?.kill(sig); resume(); process.exit(sig === "SIGINT" ? 130 : 143); };
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
@@ -164,14 +190,10 @@ export async function benchCmd(args: string[]): Promise<number> {
       paused.push(...fresh);
       writeJson(LEASE_FILE(), lease());
     }
-  } catch (e) { resume(); throw e; }
+  } catch (e) { clearTimeout(cap); resume(); throw e; }
   console.error(refused
     ? `noop bench: WARNING ${refused} process(es) could not be paused (sandboxed agent?); this measurement is NOT isolated`
     : `noop bench: paused ${paused.length} process(es) of ${agents} registered agent(s) (never this one) for at most ${maxMin} min`);
-  const cap = setTimeout(() => {
-    console.error(`noop bench: ${maxMin} min passed, resuming the other agents; the rest of this measurement is not isolated`);
-    resume();
-  }, maxMin * 60_000);
   try {
     child = Bun.spawn(cmd, { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     return await child.exited;
