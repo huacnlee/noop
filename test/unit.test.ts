@@ -1185,13 +1185,100 @@ test("pickTask: an exclusive task starts only on an idle host and, as the top ca
   } finally { rmSync(P("tasks", "active", "T-9043.md"), { force: true }); }
 });
 
-test("isExclusive: a task that requires the bench capability is exclusive whatever its weight", async () => {
-  const { isExclusive } = await import("../src/core");
-  expect(isExclusive({ weight: "normal", requires: "bench,gpu" })).toBe(true);
-  expect(isExclusive({ weight: "normal", requires: " gpu , bench" })).toBe(true);
+test("isExclusive/isBench: only weight exclusive holds a whole host; a bench task is a measurement task (T-15718)", async () => {
+  const { isExclusive, isBench } = await import("../src/core");
+  expect(isExclusive({ weight: "normal", requires: "bench,gpu" })).toBe(false);
   expect(isExclusive({ weight: "exclusive", requires: "" })).toBe(true);
-  expect(isExclusive({ weight: "normal", requires: "os:linux,benchmark" })).toBe(false);
   expect(isExclusive({ weight: "heavy" })).toBe(false);
+  expect(isBench({ requires: " gpu , bench" })).toBe(true);
+  expect(isBench({ requires: "os:linux,benchmark" })).toBe(false);
+});
+
+test("pickTask: a bench task runs beside other work, but never beside another bench task (T-15718)", async () => {
+  const { pickTask, benchRunning, writeDoc, P, hostName } = await import("../src/core");
+  const cfg = { clis: { default: ["claude", "codex"] }, host: { caps: ["bench"] } } as any;
+  const at = new Date(Date.now() - 3600_000).toISOString();
+  writeDoc(P("tasks", "inbox", "T-9051.md"), { id: "T-9051", title: "measure", agent: "lead", requires: "bench", priority: "urgent", planned: at, created: at }, "x");
+  writeDoc(P("tasks", "inbox", "T-9052.md"), { id: "T-9052", title: "other work", agent: "lead", priority: "normal", planned: at, created: at }, "y");
+  try {
+    if (!Bun.which("claude") && !Bun.which("codex")) return;
+    expect(pickTask(cfg, 0, true, 1)).toContain("T-9051"); // busy host: no drain, the bench task starts beside it
+    const next = pickTask(cfg, 0, true, 1, () => true, true); // a bench task already runs: others still start
+    expect(next).not.toBeNull();
+    expect(next).not.toContain("T-9051");
+  } finally {
+    rmSync(P("tasks", "inbox", "T-9051.md"), { force: true });
+    rmSync(P("tasks", "inbox", "T-9052.md"), { force: true });
+  }
+  const me = hostName(cfg);
+  writeDoc(P("tasks", "active", "T-9053.md"), { id: "T-9053", title: "measure", agent: "lead", requires: "bench", claimed_by: me }, "z");
+  try {
+    expect(benchRunning(me)).toBe("T-9053");
+    expect(benchRunning(me, new Set(["T-1"]))).toBeNull();
+    expect(benchRunning("another-host")).toBeNull();
+  } finally { rmSync(P("tasks", "active", "T-9053.md"), { force: true }); }
+});
+
+test("bench lease: pauses other agents' trees, never the measuring agent's ancestors (T-15718)", async () => {
+  const { pauseTargets } = await import("../src/bench");
+  // 1 daemon → 10 measuring agent → 11 bash → 12 noop bench (self); 1 → 20 other agent → 21 cargo → 22 rustc; 30 unrelated
+  const table = new Map([[1, 0], [10, 1], [11, 10], [12, 11], [20, 1], [21, 20], [22, 21], [30, 1]]);
+  expect(pauseTargets([10, 20], table, 12).sort()).toEqual([20, 21, 22]);
+  expect(pauseTargets([10, 99], table, 12)).toEqual([]); // the agent itself and a gone pid: nothing to pause
+});
+
+test("bench lease: a lease left by a dead holder resumes what it paused", async () => {
+  const { recoverLease, leaseHeld, LEASE_FILE } = await import("../src/bench");
+  const { mkdirSync, writeFileSync, existsSync } = await import("node:fs");
+  const { dirname } = await import("node:path");
+  const victim = Bun.spawn(["sleep", "30"]);
+  const dead = Bun.spawn(["true"]);
+  await dead.exited;
+  try {
+    process.kill(victim.pid, "SIGSTOP");
+    mkdirSync(dirname(LEASE_FILE()), { recursive: true });
+    writeFileSync(LEASE_FILE(), JSON.stringify({ pid: dead.pid, since: new Date().toISOString(), until: new Date(Date.now() + 60_000).toISOString(), paused: [victim.pid], cmd: "x" }));
+    expect(leaseHeld()).toBeNull();
+    expect(recoverLease()).toEqual([victim.pid]);
+    expect(existsSync(LEASE_FILE())).toBe(false);
+    const state = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(victim.pid)]).stdout.toString().trim();
+    expect(state.startsWith("T")).toBe(false); // running again, not stopped
+  } finally { victim.kill(); }
+});
+
+test("bench lease: a lease past its deadline is void even while its holder pid is alive (reused pid)", async () => {
+  const { recoverLease, leaseHeld, LEASE_FILE } = await import("../src/bench");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { dirname } = await import("node:path");
+  mkdirSync(dirname(LEASE_FILE()), { recursive: true });
+  const lease = (until: number) => JSON.stringify({ pid: process.pid, since: new Date().toISOString(), until: new Date(until).toISOString(), paused: [], cmd: "x" });
+  writeFileSync(LEASE_FILE(), lease(Date.now() + 60_000));
+  expect(leaseHeld()?.pid).toBe(process.pid);
+  expect(recoverLease()).toEqual([]); // live: left alone
+  writeFileSync(LEASE_FILE(), lease(Date.now() - 1000));
+  expect(leaseHeld()).toBeNull();
+  recoverLease();
+  expect(leaseHeld()).toBeNull();
+});
+
+test("bench lease: noop bench refuses a --max outside 1-120 minutes", async () => {
+  const { benchCmd } = await import("../src/bench");
+  expect(await benchCmd(["--max", "5000", "--", "true"])).toBe(2);
+  expect(await benchCmd(["--"])).toBe(2);
+});
+
+test("bench lease: noop bench pauses a registered agent only for the command", async () => {
+  const { benchCmd, registerAgent, unregisterAgent, LEASE_FILE } = await import("../src/bench");
+  const { existsSync } = await import("node:fs");
+  const other = Bun.spawn(["sleep", "30"]);
+  registerAgent("T-9060", other.pid);
+  const stat = () => Bun.spawnSync(["ps", "-o", "stat=", "-p", String(other.pid)]).stdout.toString().trim();
+  try {
+    const code = await benchCmd(["--", "sh", "-c", `ps -o stat= -p ${other.pid} | grep -q '^T'`]);
+    expect(code).toBe(0); // stopped while the command ran
+    expect(stat().startsWith("T")).toBe(false); // resumed afterwards
+    expect(existsSync(LEASE_FILE())).toBe(false);
+  } finally { unregisterAgent("T-9060", other.pid); other.kill(); }
 });
 
 test("pickTask: a higher-priority online machine with room takes the task first; a saturated one or a long wait does not hold it", async () => {

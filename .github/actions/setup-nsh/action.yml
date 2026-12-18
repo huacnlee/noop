@@ -7,7 +7,7 @@ description: >
 inputs:
   ref:
     description: >
-      A longbridge/nsh release tag (`nightly`, `v0.9.0`, ...) to use its prebuilt CLI and runtimes, or a commit to build
+      A longbridge/nsh release tag (`nightly`, `v0.10.0`, ...) to use its prebuilt CLI and runtimes, or a commit to build
     required: true
   target:
     description: linux, windows, macos, ios, android or web
@@ -56,7 +56,7 @@ runs:
       run: |
         if [ "$RUNNER_OS" = Linux ]; then . /etc/os-release; echo "key=-$ID$VERSION_ID" >> "$GITHUB_OUTPUT"; fi
 
-    # Use the prebuilt NSH release via native-shell/setup-nsh when `ref` is a release tag (`v0.9.0`, `nightly`).
+    # Use the prebuilt NSH release via native-shell/setup-nsh when `ref` is a release tag (`v0.10.0`, `nightly`).
     # The Linux runtime is built from source below (without WebKitGTK), and an iOS runtime linked with an SDK older
     # than 27 falls back to a source build.
     - id: setup-nsh
