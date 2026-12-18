@@ -3,6 +3,7 @@ import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Result } from "../src/runner";
 
 const W = mkdtempSync(join(tmpdir(), "hub-decisions-"));
 let judgeReply: any = null;
@@ -129,6 +130,26 @@ test("D: the judge never answers a merge card, even when allowed to decide", asy
   await dec.routeDecision(id, { judge: { enabled: true }, autonomy: { level: "trusted" } } as any, "h");
   expect(existsSync(core.P("decisions", "open", `${id}.md`))).toBe(true);
   expect(sent.at(-1)!.split("\n")[0]).toBe("https://github.com/huacnlee/omamail/pull/457 需要你点合并");
+});
+
+test.each(["decided", "sent_back"] as const)("an owner approval card stays open when the judge returns %s", async (verdict) => {
+  judgeReply = { verdict, answer: "A", reason: "precedent" };
+  const task = { id: "T-owner-approval-test", agent: "lead" };
+  const result: Result = { status: "needs_decision", summary: "The new build is ready for rollout.",
+    question: "Switch the running service to the new build?", recommendation: "A",
+    options: ["A: switch the build", "B: wait"], owner_approval_required: true };
+  const id = dec.openDecision(task, result, "h");
+  const refreshed = { ...result, owner_approval_required: undefined };
+  expect(dec.openDecision(task, refreshed, "h")).toBe(id);
+  await dec.routeDecision(id, { judge: { enabled: true }, autonomy: { level: "assisted" } } as any, "h");
+
+  const pending = core.P("decisions", "open", `${id}.md`);
+  expect(existsSync(pending)).toBe(true);
+  expect(core.readDoc(pending).meta.shadow_verdict).toBe(verdict);
+  expect(sent.at(-1)).toContain("Switch the running service to the new build?");
+  expect(existsSync(core.P("decisions", "closed", `${id}.md`))).toBe(false);
+  dec.closeDecision(id, "A", "owner(chat)");
+  expect(closed(id).answered_by).toBe("owner(chat)");
 });
 
 test("followups of an owner-answered idle menu count as the owner's pick; a skipped or judged menu does not", () => {
