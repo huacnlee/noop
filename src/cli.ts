@@ -31,7 +31,7 @@ import { githubStarved } from "./github";
 import { prMergeCmd, pushCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
-import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, onSettingsSaved, startServer, status as hubStatus } from "./server";
+import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, onSettingsSaved, startServer, status as hubStatus } from "./server";
 import { addFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, ClaudeModel, FallbackModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
 import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
@@ -1632,13 +1632,18 @@ async function main() {
     }
     case "decide": {
       const [id, ...ans] = rest;
+      // the apps mark a card answered from the owner's messages (app/hub.ts answeredIds): post the answer as a tap would
+      const echo = async () => {
+        const ev = { from: "owner", kind: "owner", text: `${id} ${ans.join(" ")}` } as const;
+        if (!(await forwardEvent(ev, cfg))) appendEvent(ev); // no hub URL: the primary's own feed is the timeline
+      };
       await pull();
-      if (id.startsWith("P-")) { if (!resolveProposals(id, ans.join(" "), `owner(cli@${host})`)) process.exit(1); journal(host, `${id} owner approved via cli: ${ans.join(" ")}`); await commitPush(`[${host}] approve ${id}`); return; }
+      if (id.startsWith("P-")) { if (!resolveProposals(id, ans.join(" "), `owner(cli@${host})`)) process.exit(1); journal(host, `${id} owner approved via cli: ${ans.join(" ")}`); await commitPush(`[${host}] approve ${id}`); return void (await echo()); }
       if (!closeDecision(id, ans.join(" "), `owner(cli@${host})`)) {
         if (!overrideJudge(id, ans.join(" "), `cli@${host}`, host)) { console.error("no such open decision"); process.exit(1); }
       } else journal(host, `✔ ${id} owner answered via cli: ${ans.join(" ")}`);
       await commitPush(`[${host}] decide ${id}`);
-      return;
+      return void (await echo());
     }
     case "status": return void (await status(cfg, rest.includes("--brief")));
     case "learn": {

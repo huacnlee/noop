@@ -6,7 +6,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realp
 import { codexMessage, codexTurnError } from "./codex-output";
 import { agyError, agyInitModel, agyResult, agySettingsJson, agyTextDelta, agyToolStep, agyUserMessage } from "./agy-output";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   type Cfg, type PlanItem, HOME_DIR, L, P, ROOT, agentActivity, agentName, precedents, readAll, MEMORY_KEEP, readIf, unshim, readTail, recentJournal, signature,
   promptStdin,
@@ -96,10 +96,12 @@ The machine then runs other work and wakes you later with your notes; check the 
 # Briefing
 The owner reads a short Briefing of conclusions in order. Tasks the owner started and decision cards enter it automatically; do not set "attention" for them. Set "attention" only when the owner must know this result even though nobody asked: "risk" (something is about to break, be lost or cost money), "milestone" (a goal the owner set is reached) or "blocker" (work is stuck on something only the owner can clear). Each agent gets ${FLAGS_PER_DAY} flags per 24 hours, routine tasks may only flag a blocker, and a flag over the allowance arrives as a normal message. The owner can mark a flag "not important", which takes one flag off your next day: flagging ordinary progress wastes the owner's attention and lowers the owner's trust in every flag you raise.`;
 
-export function buildPrompt(meta: Record<string, string>, body: string, cfg: Cfg, resourceNote = "", limits = runLimits(cfg)): string {
+/** `skills`: names Codex would load from a `$name` in this text (see `unmentionSkills`); the task itself keeps its `$`. */
+export function buildPrompt(meta: Record<string, string>, body: string, cfg: Cfg, resourceNote = "", limits = runLimits(cfg),
+  skills = codexSkillNames(meta.workspace || ROOT)): string {
   const agent = meta.agent || "lead";
   const host = meta.claimed_by || "?";
-  return `You are **${agentName(agent)}**, a permanent member of ${cfg.owner?.name ?? "the owner"}'s AI agent fleet, running headless on host \`${host}\`.
+  const shared = `You are **${agentName(agent)}**, a permanent member of ${cfg.owner?.name ?? "the owner"}'s AI agent fleet, running headless on host \`${host}\`.
 The fleet coordinates through the shared hub folder at ${ROOT} (tasks/, journal/, decisions/, agents/). Read it when you need context; you do not message other agents — you leave traces (commits in project repos, journal lines, follow-up tasks) that they pick up.
 The hub folder is not a git repository: files you write there (reports/, memory) are synced to the cloud by the daemon after your run. Never git add/commit them, and never report a task as failed because the hub has no git metadata.
 
@@ -138,7 +140,8 @@ ${deadlinePrompt(limits)}
 
 ${channelPrompt()}
 
-# Task ${meta.id}: ${meta.title}
+`;
+  return `${unmentionSkills(shared, skills)}# Task ${meta.id}: ${meta.title}
 Working directory: ${workspaceNote(meta, ROOT)}   Host capabilities: ${meta.host_caps ?? ""}
 Priority: ${meta.priority}   Source: ${meta.source}
 
@@ -217,6 +220,43 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
     return cmd;
   }
   throw new Error(`unknown cli ${cli}`);
+}
+
+/** Codex loads every installed skill a `$name` token names, anywhere in its prompt and backticks or not
+ *  (codex-rs/skills/src/mentions.rs). Hub text goes into every run, so one note quoting `$some-skill` would load that
+ *  skill into every Codex task: drop the `$` before installed skill names there. Other `$` tokens (shell variables) stay. */
+export function unmentionSkills(text: string, skills: Set<string>): string {
+  // again until stable: dropping one `$` can join two tokens into a new name ("$a:$b" → "$a:b")
+  for (let prev = ""; prev !== text;) [prev, text] = [text, text.replace(/\$+([A-Za-z0-9_:-]+)/g, (m, name) => (skills.has(name) ? name : m))];
+  return text;
+}
+
+/** The skill names Codex can load for a run in `cwd`: user, system, admin and repo skills (`.agents/skills` and
+ *  `.codex/skills` from the cwd up), and plugin skills, which are named `<plugin>:<skill>`.
+ *  shortcut: reads the daemon's CODEX_HOME, not a rotated account's; pass that home here if their skills ever differ. */
+export function codexSkillNames(cwd: string, codexHome = process.env.CODEX_HOME ?? join(homedir(), ".codex"), home = homedir()): Set<string> {
+  const names = new Set<string>();
+  const ls = (dir: string) => { try { return readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
+  const walk = (dir: string, depth: number, prefix = "") => {
+    for (const e of ls(dir)) {
+      const p = join(dir, e.name);
+      if (e.name === "SKILL.md") {
+        let md = ""; try { md = readFileSync(p, "utf8"); } catch {} // one unreadable skill must not stop every prompt
+        const front = md.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
+        names.add(prefix + (front.match(/^name:[ \t]*["']?([A-Za-z0-9_:-]+)["']?[ \t]*$/m)?.[1] ?? basename(dir)));
+      }
+      else if (depth > 0 && (e.isDirectory() || e.isSymbolicLink())) walk(p, depth - 1, prefix);
+    }
+  };
+  const roots = [join(codexHome, "skills"), join(home, ".agents", "skills"), "/etc/codex/skills"];
+  for (let d = resolve(cwd); ; d = dirname(d)) {
+    roots.push(join(d, ".agents", "skills"), join(d, ".codex", "skills"));
+    if (d === dirname(d)) break;
+  }
+  for (const r of roots) walk(r, 3);
+  const cache = join(codexHome, "plugins", "cache"); // <marketplace>/<plugin>/<version>/skills/…/SKILL.md
+  for (const m of ls(cache)) for (const p of ls(join(cache, m.name))) walk(join(cache, m.name, p.name), 5, `${p.name}:`);
+  return names;
 }
 
 /** The model a CLI is started with: an explicit `--model`/`-m`, else Codex's or Agy's own config default. */

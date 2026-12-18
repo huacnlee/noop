@@ -4,7 +4,7 @@ import {
   type Cfg, L, P, agentName, journal, list, newTask, nextId, now, precedents, readAll, MEMORY_KEEP, readDoc, readTail, today, writeDoc,
 } from "./core";
 import { notify } from "./notify";
-import { ask, type Result } from "./runner";
+import { ask, codexSkillNames, unmentionSkills, type Result } from "./runner";
 import { judgeMayDecide, retireParkedCopy } from "./autonomy";
 import { isMergeCard, mergeHeadline } from "./waits";
 
@@ -83,7 +83,7 @@ export async function judge(id: string, cfg: Cfg): Promise<Verdict | null> {
   if (cfg.judge?.enabled === false) return { verdict: "hold", reason: "judge disabled" };
   const { meta, body } = readDoc(P("decisions", "open", `${id}.md`));
   if (meta.kind === "menu") return { verdict: "hold", reason: "next-steps menu is always the owner's call" };
-  const prompt = `You are the owner's JUDGE. You apply the owner's recorded taste and past rulings to questions raised by their AI agent fleet.
+  const shared = `You are the owner's JUDGE. You apply the owner's recorded taste and past rulings to questions raised by their AI agent fleet.
 Decide one of:
 - "decided": the owner has clearly answered this kind of question before (precedent or principle). Give the answer and cite where.
 - "sent_back": the question is malformed, lacks info the agent could get itself, or is covered by policy the agent should just follow. Say what to do.
@@ -102,7 +102,8 @@ ${readTail(P("memory", "judge-feedback.md"), 6000) || "(none)"}
 # Past decisions
 ${precedents(60) || "(none)"}
 
-# Question ${id} from agent ${meta.agent} (task ${meta.task})
+`;
+  const prompt = `${unmentionSkills(shared, codexSkillNames(P()))}# Question ${id} from agent ${meta.agent} (task ${meta.task})
 ${meta.question}
 Recommendation: ${meta.recommendation}
 ${body}

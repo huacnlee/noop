@@ -18,3 +18,13 @@ test("shows a request's attached images as media, not host paths", () => {
   expect(e.text).toBe("Images do not show");
   expect(e.attachments).toEqual(["/media/1796-a-image.png", "/media/1797-b-image.png"]);
 });
+
+test("a waiting notice already carrying a run's summary is not shown twice", () => {
+  const task: TaskInfo = { id: "T-1005", title: "Parked", agent: "lead", created: "2026-11-08T01:00:00Z", runs: [
+    { ts: "2026-11-08T02:00:00Z", host: "linux", cli: "codex", status: "waiting", summary: "Still reviewing" },
+  ] };
+  // what notify() posts for a parked run: the summary, then the waiting line; non-chat tasks also get the title first
+  const events: HubEvent[] = [{ id: "notice", ts: "2026-11-08T02:00:01Z", from: "lead@linux", kind: "notice", ref: "T-1005", text: "Still reviewing\n等待: 下一轮评审" },
+    { id: "titled", ts: "2026-11-08T03:00:00Z", from: "lead@linux", kind: "notice", ref: "T-1005", text: "Parked\nStill reviewing\n等待: 下一轮评审" }];
+  expect(taskConversation(task, events).map((e) => e.id)).toEqual(["notice", "titled"]);
+});

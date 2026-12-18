@@ -32,3 +32,11 @@ test.skipIf(process.platform === "win32")("the pty plan gives the child a termin
   expect(out).toContain("TTY");
   expect(out).toContain("got:abc");
 });
+
+test("claude setup-token login is never given --settings (it rejects the flag and exits 1)", async () => {
+  const { loginArgv } = await import("../src/accounts");
+  for (const auth of ["oauth", "api", undefined] as const) {
+    expect(loginArgv({ cli: "claude", name: "default", dir: "", default: true, auth })).toEqual(["claude", "setup-token"]);
+  }
+  expect(loginArgv({ cli: "codex", name: "default", dir: "", default: true })).toEqual(["codex", "login", "--device-auth"]);
+});

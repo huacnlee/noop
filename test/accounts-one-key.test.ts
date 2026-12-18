@@ -1,6 +1,6 @@
 // One Claude API account holds one API key and one host (owner, T-13927, 2026-12-07); another key is another account.
 // Noop 1.2.11 (#587) could store extra keys as numbered siblings, and an account may be left with only those.
-import { beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,8 @@ const share = async (values: Record<string, string>) => {
 const named = (n: string) => accounts(cfg, "claude").filter((a) => a.name === n);
 
 beforeEach(() => { _resetSecretCache(); rmSync(join(HOME_DIR, "accounts", "state.json"), { force: true }); });
+// The cache is module state shared by every test file in the run; leave it empty for the next file.
+afterEach(() => _resetSecretCache());
 
 test("the plain name wins; else the lowest-numbered leftover stands in", () => {
   expect(sharedValue({ K: "a", K_2: "b" }, "K")).toBe("a");

@@ -94,6 +94,9 @@ export function requestAttachments(request: string): { text: string; attachments
 export function taskConversation(task: TaskInfo, events: HubEvent[]): HubEvent[] {
   const all = [...events];
   const same = (text: string) => all.some((e) => e.text.trim() === text.trim());
+  // The notice that reported a run repeats its summary, with the task title on the line before it and
+  // "Waiting on"/"等待: …" after it when the run parked; compare inside the event text too, or the result shows twice.
+  const shown = (text: string) => { const s = text.trim(); return !!s && (same(s) || all.some((e) => e.text.includes(s))); };
   if (task.request && !same(task.request)) {
     const { text, attachments } = requestAttachments(task.request);
     all.push({
@@ -102,7 +105,7 @@ export function taskConversation(task: TaskInfo, events: HubEvent[]): HubEvent[]
     });
   }
   for (const [i, run] of (task.runs ?? []).entries()) {
-    if (!run.summary || same(run.summary)) continue;
+    if (!run.summary || shown(run.summary)) continue;
     all.push({ id: `run:${task.id}:${i}:${run.ts}`, ts: run.ts, from: `${task.agent}@${run.host}`,
       kind: "notice", ref: task.id, text: run.summary });
   }

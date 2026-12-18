@@ -22,3 +22,21 @@ test("a quota notice for a reset on another day names that day", async () => {
     notify.mockRestore();
   }
 });
+
+test("the quota notice describes a cooldown and conditional fallback", async () => {
+  mkdirSync(P("journal"), { recursive: true });
+  const notify = spyOn(notifications, "notify").mockResolvedValue([]);
+  const which = spyOn(Bun, "which").mockImplementation((cli) => cli === "claude" ? "/test/bin/claude" : null);
+  try {
+    const codex: Account = { cli: "codex", name: "no-credits", dir: join(P(), "no-credits") };
+    const claude: Account = { cli: "claude", name: "available", dir: join(P(), "available") };
+    const cfg = { accounts: [codex, claude], clis: { preference: ["codex", "claude"], agents: { "chief-of-staff": ["codex"] } } };
+    await reportFailure(codex, "quota", "Your workspace is out of credits. Ask your workspace owner to refill in order to continue.", cfg);
+    const text = String(notify.mock.calls.at(-1)?.[0]);
+    expect(text).toMatch(/(?:on cooldown until |账号冷却至 ).*\d{2}:\d{2}/);
+    expect(text).toMatch(/can use claude where the member's CLI settings allow it|其他可用选项为 claude，任务仍按角色配置分配/);
+  } finally {
+    which.mockRestore();
+    notify.mockRestore();
+  }
+});
