@@ -1331,7 +1331,7 @@ test("an update overrides local edits, commits and branches, keeping a copy of e
   const { forceToUpstream } = await import("../src/setup");
   const root = mkdtempSync(join(tmpdir(), "noop-force-"));
   const origin = join(root, "origin.git"), dev = join(root, "dev"), install = join(root, "install"), backup = join(root, "backup");
-  const git = (dir: string, ...a: string[]) => $`git -c user.name=t -c user.email=t@t -c init.defaultBranch=main ${a}`.cwd(dir).quiet();
+  const git = (dir: string, ...a: string[]) => $`git -c user.name=t -c user.email=t@t -c commit.gpgSign=false -c init.defaultBranch=main ${a}`.cwd(dir).quiet();
   await $`git init -q --bare -b main ${origin}`.quiet();
   await $`git clone -q ${origin} ${dev}`.quiet();
   writeFileSync(join(dev, "a.ts"), "v1\n");

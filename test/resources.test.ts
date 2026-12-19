@@ -219,7 +219,7 @@ test("gitWork treats broken worktrees as files and merged or closed PR branches 
     const remote = join(root, "remote.git"), clone = join(root, "clone");
     await $`git init -q --bare ${remote}`.quiet();
     await $`git clone -q ${remote} ${clone}`.quiet();
-    const git = (...a: string[]) => $`git -C ${clone} -c user.name=t -c user.email=t@t ${a}`.quiet();
+    const git = (...a: string[]) => $`git -C ${clone} -c user.name=t -c user.email=t@t -c commit.gpgSign=false ${a}`.quiet();
     await git("commit", "-q", "--allow-empty", "-m", "base");
     await git("push", "-q", "origin", "HEAD:main");
     await git("fetch", "-q");
