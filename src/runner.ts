@@ -327,7 +327,7 @@ export function stripImages(line: string): string {
 const CLAUDE_PROMPT_BLOCKED = "Claude’s prompt hook blocked the request before it reached the model";
 
 /** A run that died before reaching the provider — no tokens spent, no tool ran, so it is safe to spawn again. */
-const UNREACHABLE = /Can't reach the API server|workspace routing discovery failed|connection_failed|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|getaddrinfo/i;
+const UNREACHABLE = /Can't reach the API server|workspace routing discovery (?:failed|timed out)|connection_failed|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|getaddrinfo/i;
 
 /** Marker for a quiet process that should use the bounded stall-retry path. */
 export const STALLED = "\n[stalled]";

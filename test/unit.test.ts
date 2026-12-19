@@ -600,15 +600,15 @@ test("an empty completion (no text, no tool call, exit 0) is retried once instea
   }
 }, 20_000);
 
-test("a run that never reached the API is retried once instead of failing the task", async () => {
-  // Workspace routing discovery can fail before the CLI reaches the API, also burning no tokens or touching anything.
+test.each(["failed", "timed out"])("a run whose workspace routing discovery %s is retried once instead of failing the task", async (how) => {
+  // Workspace routing discovery can fail or time out before the CLI reaches the API, burning no tokens or touching anything.
   const dir = mkdtempSync(`${tmpdir()}/noop-unreachable-`);
   const mark = `${dir}/ran`;
   const block = JSON.stringify({ type: "result", result: '```json\n{"status":"done","summary":"second try"}\n```' });
   // first spawn: the routing error on stderr and exit 1; second one: the normal result (a marker file carries the state)
   const script = `const fs = require("node:fs");`
     + `if (fs.existsSync(${JSON.stringify(mark)})) process.stdout.write(${JSON.stringify(`${block}\n`)});`
-    + `else { fs.writeFileSync(${JSON.stringify(mark)}, ""); process.stderr.write("Falling back from WebSockets to HTTPS transport. workspace routing discovery failed\\n"); process.exit(1); }`;
+    + `else { fs.writeFileSync(${JSON.stringify(mark)}, ""); process.stderr.write(${JSON.stringify(`ERROR: Reconnecting... 5/5 (workspace routing discovery ${how})\n`)}); process.exit(1); }`;
   const cfg = { clis: { fake: { command: [process.execPath, "-e", script, "stream-json"] } } } as unknown as Cfg;
   const log = `${dir}/run.log`;
   try {
