@@ -707,6 +707,13 @@ export function readTail(p: string, tail = 12000): string {
  *  by (sessions.ts tells the learner to record per-category rules there "so the judge can decide them next time"). */
 export const MEMORY_KEEP = ["principles.md", "owner.md", "focus.md"];
 
+/** policies/ for every task and judge prompt. autonomy.md holds the must-ask list and the hard limits, and it sorts first by
+ *  name, so once the folder outgrew the old 12000-character window it was the file cut away whole (15.5k on 2026-12-20,
+ *  T-16282): keep it, and give the folder room for the rest. */
+export const POLICY_KEEP = ["autonomy.md"];
+export const POLICY_BUDGET = 18000;
+export const readPolicies = () => readAll(P("policies"), POLICY_BUDGET, POLICY_KEEP);
+
 /** Append-only logs (merged by line union across hosts) and archives of superseded entries: never inlined into a prompt
  *  or rules.md, only named, so they do not crowd out the files in force. */
 export const MEMORY_LOGS = new Set(["lessons.md", "judge-feedback.md"]);

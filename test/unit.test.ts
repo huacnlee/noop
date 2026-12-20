@@ -1134,6 +1134,19 @@ test("readAll keeps the named files and cuts the others first", async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("policies keep autonomy.md, the alphabetically first file, when the folder outgrows its window", async () => {
+  const { readAll, POLICY_BUDGET, POLICY_KEEP } = await import("../src/core");
+  const dir = mkdtempSync(join(tmpdir(), "noop-policies-"));
+  try {
+    writeFileSync(join(dir, "autonomy.md"), "MUST ASK\n" + "A".repeat(4000));
+    for (const f of ["experiments.md", "review.md", "verification.md", "writing-code.md"]) writeFileSync(join(dir, f), f + "\n" + "x".repeat(4000));
+    const out = readAll(dir, POLICY_BUDGET, POLICY_KEEP);
+    expect(out).toContain("### autonomy.md\nMUST ASK"); // was the file cut away whole at 12000 (T-16282)
+    expect(out).toContain("cut to the last"); // 20k: something else is cut, and named
+    expect(out).not.toContain("not shown: autonomy.md");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("readAll cuts a kept file at its end, so its opening rules stay, and skips archives", async () => {
   const { readAll } = await import("../src/core");
   const dir = mkdtempSync(join(tmpdir(), "noop-readall-head-"));
