@@ -40,3 +40,12 @@ test("claude setup-token login is never given --settings (it rejects the flag an
   }
   expect(loginArgv({ cli: "codex", name: "default", dir: "", default: true })).toEqual(["codex", "login", "--device-auth"]);
 });
+
+test("a login code is typed first and Enter is pressed in a separate later write", async () => {
+  const { typeLoginCode } = await import("../src/accounts");
+  const writes: string[] = [];
+  typeLoginCode((s) => writes.push(s), "  abc#def \n", 20);
+  expect(writes).toEqual(["abc#def"]);
+  await Bun.sleep(60);
+  expect(writes).toEqual(["abc#def", "\r"]);
+});
