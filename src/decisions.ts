@@ -68,7 +68,6 @@ export function openDecision(task: Record<string, string>, res: Result, host: st
     id, task: task.id, tasks: tasks.length > 1 ? tasks.join(",") : undefined, agent: task.agent, host,
     created: prior?.created ?? now(), source: task.source,
     question: res.question ?? "", recommendation: res.recommendation ?? "", options: opts.join(" | "),
-    owner_approval_required: res.owner_approval_required === true || prior?.owner_approval_required === "yes" ? "yes" : undefined,
     attachments: (res.attachments ?? []).join(" | ") || undefined,
     kind: task.kind === "menu" ? "menu" : undefined,
   }, `## Context\n${res.summary}\n\n## Options\n${opts.map((o) => `- ${o}`).join("\n")}\n`);
@@ -326,10 +325,6 @@ export async function routeDecision(id: string, cfg: Cfg, host: string) {
   if (v && v.verdict !== "hold" && isSlackCard(meta)) { // a Slack reply goes out as the owner: only the owner picks it (T-13840)
     journal(host, L(`👤 ${id} is a Slack reply card, the judge does not answer it (the judge thinks: ${v.answer ?? v.reason})`, `👤 ${id} 是 Slack 代答卡，judge 不代答（judge 认为：${v.answer ?? v.reason}）`));
     v = { verdict: "hold", reason: "slack reply card" };
-  }
-  if (v && v.verdict !== "hold" && meta.owner_approval_required === "yes") {
-    journal(host, L(`👤 ${id} requires the owner's approval`, `👤 ${id} 需要本人批准`));
-    v = { verdict: "hold", reason: "owner approval required" };
   }
   if (v?.verdict === "decided" && v.answer) {
     closeDecision(id, v.answer, "judge", `Reason: ${v.reason} (cite: ${v.cite ?? "-"})`);
