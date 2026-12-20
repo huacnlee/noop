@@ -1283,6 +1283,9 @@ function DocPane(props: { doc: DocRef; wide: boolean; mode?: "dialog" | "page"; 
   const at = () => others().findIndex((d) => d.src === props.doc.src);
   // older is further down the list; the buttons wrap at neither end
   const go = (by: number) => { const i = at() + by; const d = others()[i]; if (i >= 0 && d) props.onPick?.(d); };
+  // maximized, the dialog fills the window and its bar shares the row with the window controls (traffic lights on the
+  // left on macOS, caption buttons on the right on Windows and Linux): keep the buttons clear of them
+  const edge = () => hasWindow && props.mode === "dialog" && !!props.expanded;
   const step = signal(1);
   // looked up once per report, so a re-render never fetches again by itself
   const cell = computed(() => { const src = props.doc.src; return untracked(() => docBody(src)); });
@@ -1301,7 +1304,7 @@ function DocPane(props: { doc: DocRef; wide: boolean; mode?: "dialog" | "page"; 
   );
   return (
     <View testID="doc-reader" style={{ flex: 1, minWidth: 0, backgroundColor: colors.background }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, height: size.bar, paddingLeft: 14, paddingRight: 8, borderBottomWidth: 0.5, borderColor: surfaceEdge(), backgroundColor: colors.background }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, height: size.bar, paddingLeft: 14 + (edge() ? titleBar().left : 0), paddingRight: 8 + (edge() ? titleBar().right : 0), borderBottomWidth: 0.5, borderColor: surfaceEdge(), backgroundColor: colors.background }}>
         <If when={listable()} else={<Icon name="document" size={16} tint={colors.muted} />}>
           {btn({ id: "doc-list-toggle", icon: "contents", label: docListShut() ? L("Show report list", "显示报告列表") : L("Hide report list", "隐藏报告列表"), pop: false, onPress: () => docListShut.set(!docListShut()) })}
         </If>

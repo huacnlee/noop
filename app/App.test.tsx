@@ -1566,6 +1566,7 @@ describe("images", () => {
     await app.waitUntil(() => app.shows("text:88%"));
     await app.press("id:doc-expand");
     await app.waitFor("label:Restore reader");
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/report-dialog-maximized.png`);
     await app.keyboard.press("Shift+Escape");
     await app.waitFor("label:Maximize reader");
     await app.press("id:doc-close");
