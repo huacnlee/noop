@@ -1,7 +1,7 @@
 // Decisions: agent asks → AI judge (owner's precedents & principles) → only unprecedented taste calls reach the owner.
 import { existsSync, unlinkSync, appendFileSync, writeFileSync } from "node:fs";
 import {
-  type Cfg, L, P, agentName, journal, list, newTask, nextId, now, precedents, readAll, MEMORY_KEEP, readDoc, readTail, today, writeDoc,
+  type Cfg, L, P, agentName, journal, list, newTask, nextId, now, precedents, readPolicies, readMemory, readDoc, readTail, today, writeDoc,
 } from "./core";
 import { notify } from "./notify";
 import { ask, codexSkillNames, unmentionSkills, type Result } from "./runner";
@@ -91,10 +91,10 @@ Decide one of:
 Be conservative: when in doubt, "hold". Never decide anything involving money, credentials, production data deletion, or messages committing the owner personally.
 
 # Owner principles & profile
-${readAll(P("memory"), 12000, MEMORY_KEEP)}
+${readMemory()}
 
 # Fleet policy
-${readAll(P("policies"))}
+${readPolicies()}
 
 # Corrections the owner made to past judge rulings (highest priority)
 ${readTail(P("memory", "judge-feedback.md"), 6000) || "(none)"}

@@ -8,7 +8,7 @@ import { agyError, agyInitModel, agyResult, agySettingsJson, agyTextDelta, agyTo
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
-  type Cfg, type PlanItem, HOME_DIR, L, P, ROOT, agentActivity, agentName, precedents, readAll, MEMORY_KEEP, readIf, unshim, readTail, recentJournal, signature,
+  type Cfg, type PlanItem, HOME_DIR, L, P, ROOT, agentActivity, agentName, precedents, readPolicies, readMemory, readIf, unshim, readTail, recentJournal, signature,
   promptStdin,
 } from "./core";
 import { agyDenied, claudeDisallowed } from "./gates";
@@ -112,10 +112,10 @@ ${readTail(P("agents", agent, "profile.md"))}
 ${readTail(P("agents", agent, "memory.md"), 8000) || "(empty)"}
 
 # Fleet-wide policy
-${readAll(P("policies"))}
+${readPolicies()}
 
 # Owner profile & principles
-${readAll(P("memory"), 12000, MEMORY_KEEP)}
+${readMemory()}
 
 # Owner decision precedents (follow them; never re-ask a decided question)
 ${precedents(25) || "(none yet)"}
