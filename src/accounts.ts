@@ -493,9 +493,12 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     if (!st.needs_login) {
       st.login_tried = undefined;
       st.login_fails = undefined;
+      // Once per episode: with every account parked, onAccounts still retries the first one on each router and judge
+      // call, so journaling every refusal wrote this line ~1,400 times in a 25-hour outage and crowded every other
+      // event out of the recent-journal block in agent prompts. Login attempts and their failures are journaled apart.
+      journal(host, `🔑 ${key(a)} needs login`);
     }
     st.needs_login = true;
-    journal(host, `🔑 ${key(a)} needs login`);
   }
   save(s);
   if (kind === "auth" && !gateway && !sharedToken && !agy && loginRetryDue(st)) await startLogin(a, cfg);
