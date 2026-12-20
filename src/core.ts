@@ -705,7 +705,12 @@ export function readTail(p: string, tail = 12000): string {
 
 /** The memory files every prompt is built around: the owner's profile, current focus and the principles the judge decides
  *  by (sessions.ts tells the learner to record per-category rules there "so the judge can decide them next time"). */
-export const MEMORY_KEEP = ["principles.md", "owner.md", "focus.md"];
+export const MEMORY_KEEP = ["focus.md", "owner.md", "principles.md"];
+/** memory/ for every task and judge prompt. Kept files go last, in MEMORY_KEEP order, so principles.md is the last one cut.
+ *  At 12000 characters the window held focus.md (9.4k) and owner.md whole and only the first ~1000 characters of
+ *  principles.md (15.9k): the judge decided with almost none of the owner's principles (T-16282, 2026-12-20). */
+export const MEMORY_BUDGET = 16000;
+export const readMemory = () => readAll(P("memory"), MEMORY_BUDGET, MEMORY_KEEP);
 
 /** policies/ for every task and judge prompt. autonomy.md holds the must-ask list and the hard limits, and it sorts first by
  *  name, so once the folder outgrew the old 12000-character window it was the file cut away whole (15.5k on 2026-12-20,

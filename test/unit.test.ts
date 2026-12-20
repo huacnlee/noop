@@ -1147,6 +1147,19 @@ test("policies keep autonomy.md, the alphabetically first file, when the folder 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("memory prompts keep principles.md last, so it is the last kept file cut", async () => {
+  const { readAll, MEMORY_BUDGET, MEMORY_KEEP } = await import("../src/core");
+  const dir = mkdtempSync(join(tmpdir(), "noop-memory-"));
+  try {
+    writeFileSync(join(dir, "principles.md"), "HARD RULE\n" + "P".repeat(8000) + "\nLAST RULE");
+    writeFileSync(join(dir, "focus.md"), "F".repeat(9000));
+    writeFileSync(join(dir, "owner.md"), "O".repeat(1500));
+    const out = readAll(dir, MEMORY_BUDGET, MEMORY_KEEP);
+    expect(out).toContain("LAST RULE"); // at 12000 focus.md and owner.md left principles.md ~1000 characters (T-16282)
+    expect(out.endsWith("LAST RULE")).toBe(true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("readAll cuts a kept file at its end, so its opening rules stay, and skips archives", async () => {
   const { readAll } = await import("../src/core");
   const dir = mkdtempSync(join(tmpdir(), "noop-readall-head-"));
