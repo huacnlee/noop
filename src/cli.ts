@@ -37,7 +37,7 @@ import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
-import { CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, capOk, idTagFor, isPrimary, isCloudDeployHost, knownHostCaps, runningRev, setApprovalGate, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
+import { CODE, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isPrimary, isCloudDeployHost, knownHostCaps, unrunnableReason, runningRev, setApprovalGate, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
 import { accountEnv, accountsStatus, classify, failoverAccount, networkBlocked, pendingLoginIds, pickAccount, reportFailure, reportNetworkBlock, retryLogins, submitLoginCode, taskAccount } from "./accounts";
 import { channelPrompt, channels, resolveChannels, taskChannels, updateChannel } from "./channels";
 import { shellBash } from "./shell";
@@ -110,14 +110,7 @@ export function signalChanged(r: { name: string; signal?: string }, state: Recor
   return true;
 }
 
-/** The first requirement no known host satisfies, or "" when some machine could still run it. A routine pinned to
- *  a capability the fleet does not have (pr-review requires os:linux; this fleet is macOS-only) used to mint a copy
- *  every interval that no host could claim, each run superseding the last: 4 files a day into tasks/rejected, and the
- *  agent never ran once. With no heartbeats at all the fleet cannot judge, so the scheduler keeps parking it. */
-export function unrunnableReason(reqs: string[], hostCapsList: string[][]): string {
-  if (!hostCapsList.length) return "";
-  return reqs.find((r) => !hostCapsList.some((caps) => capOk(r, caps))) ?? "";
-}
+export { unrunnableReason } from "./core";
 
 function runRoutines(cfg: Cfg, host: string, primary: boolean) {
   const state: Record<string, string> = existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : {};

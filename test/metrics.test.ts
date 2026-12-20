@@ -17,6 +17,68 @@ const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const task = (folder: string, id: string, agent: string, extra: Record<string, string> = {}) =>
   writeDoc(P("tasks", folder, `${id}.md`), { id, title: `t ${id}`, agent, created: at(60), finished: at(10), started: at(50), ...extra }, "body");
 
+test("metrics expose missing routine capabilities even when no task was generated", () => {
+  const localOs = core.hostCaps(core.loadConfig()).find((cap) => cap.startsWith("os:"));
+  writeFileSync(P("config.toml"), `
+[[routine]]
+name = "hard-check"
+every = "daily 02:30"
+requires = "test:missing, test:remote"
+[[routine]]
+name = "alternative-check"
+every = "30m"
+requires = "test:missing|test:remote"
+[[routine]]
+name = "local-check"
+every = "30m"
+requires = "${localOs}"
+[[routine]]
+name = "soft-check"
+every = "30m"
+prefer = "test:missing"
+[[routine]]
+name = "disabled-check"
+every = "30m"
+enabled = false
+requires = "test:missing"
+[[routine]]
+name = "discord-check"
+every = "30m"
+only_if = "discord"
+requires = "test:missing"
+[[routine]]
+name = "learn-check"
+every = "30m"
+kind = "learn"
+requires = "test:missing"
+`);
+  expect(M.computeMetrics(30).routines_missing_capabilities).toEqual([
+    { name: "hard-check", missing: "test:missing" },
+    { name: "alternative-check", missing: "test:missing|test:remote" },
+  ]);
+  mkdirSync(P("fleet", "hosts"), { recursive: true });
+  const path = P("fleet", "hosts", "remote.json");
+  writeFileSync(path, JSON.stringify({ host: "remote", caps: ["test:remote"], seen: at(1440) }));
+  const before = M.computeMetrics(30);
+  expect(before.routines_starved).toEqual([]);
+  expect(before.routines_missing_capabilities).toEqual([{ name: "hard-check", missing: "test:missing" }]);
+  writeFileSync(path, JSON.stringify({ host: "remote", caps: ["test:remote", "test:missing"], seen: at(1440) }));
+  expect(M.computeMetrics(30).routines_missing_capabilities).toEqual([]);
+});
+
+test("a corrupt heartbeat leaves routine capabilities unknown and preserves execution metrics", () => {
+  task("done", "T-0001", "lead");
+  mkdirSync(P("fleet", "hosts"), { recursive: true });
+  for (const heartbeat of ["{", '{"caps":{}}', '{"caps":"os:linux"}', '{"caps":[42]}']) {
+    writeFileSync(P("fleet", "hosts", "remote.json"), heartbeat);
+    const metrics = M.computeMetrics(30);
+    expect(metrics.routines_missing_capabilities).toBeNull();
+    expect(metrics.routines_starved).toEqual([]);
+    expect(metrics.agents.lead.runs).toBe(1);
+    expect(metrics.agents.lead.success).toBe(1);
+  }
+});
+
 test("a task parked on the owner's decision is not counted as a failure", () => {
   task("done", "T-0001", "lead");
   task("failed", "T-0002", "lead");

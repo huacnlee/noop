@@ -1,7 +1,7 @@
 // Fleet metrics → fleet/metrics.json; the architect uses them to evolve prompts, rules and memory.
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { CODE, P, list, loadConfig, readDoc } from "./core";
+import { type Cfg, CODE, P, list, loadConfig, readDoc, hostCaps, knownHostCaps, unrunnableReason } from "./core";
 import { judgeAccuracy, proposalPicks, routinesAwaitingApproval } from "./autonomy";
 
 // Which code produced these numbers. Twice now a host reported a healthy fleet while the daemon was still running a
@@ -54,6 +54,25 @@ function rejectedTaskReason(task: Record<string, string>, batches: Map<string, R
   return "owner_batch_unselected";
 }
 
+function missingRoutineCapabilities(cfg: Cfg): { name: string; missing: string }[] | null {
+  let knownCaps: string[][];
+  try {
+    knownCaps = [hostCaps(cfg), ...knownHostCaps()];
+    if (knownCaps.some((caps) => !Array.isArray(caps) || caps.some((cap) => typeof cap !== "string"))) return null;
+  } catch {
+    return null;
+  }
+  const routinesMissingCapabilities: { name: string; missing: string }[] = [];
+  for (const routine of cfg.routine ?? []) {
+    if (routine.enabled === false || routine.kind === "learn" || routine.kind === "usage-report") continue;
+    if (routine.only_if === "discord" && cfg.discord?.enabled !== true) continue;
+    const requirements = (routine.requires ?? "").split(",").map((s: string) => s.trim()).filter(Boolean);
+    const missing = unrunnableReason(requirements, knownCaps);
+    if (missing) routinesMissingCapabilities.push({ name: routine.name, missing });
+  }
+  return routinesMissingCapabilities;
+}
+
 export function computeMetrics(days = 7, { persist = true } = {}) {
   const since = Date.now() - days * 86400e3;
   const closedCards = list(P("decisions", "closed")).map((p) => readDoc(p).meta);
@@ -102,12 +121,14 @@ export function computeMetrics(days = 7, { persist = true } = {}) {
   for (const dir of list(P("agents"), /.*/)) {
     if (existsSync(join(dir, "profile.md"))) shadowAgents.add(basename(dir));
   }
+  const cfg = loadConfig();
   const out = {
     shadow_judge: judgeAccuracy(undefined, closedCards),
     shadow_judge_by_agent: Object.fromEntries(Array.from(shadowAgents, (a) => [a, judgeAccuracy(a, closedCards)])),
     proposal_batches: approvals.length, proposals_rejected_total: rejected.length, rejected_task_reasons: reasons,
     // A routine that fires on schedule but whose copies wait for approval produces nothing; nothing else reports it.
-    routines_starved: routinesAwaitingApproval(loadConfig()),
+    routines_starved: routinesAwaitingApproval(cfg),
+    routines_missing_capabilities: missingRoutineCapabilities(cfg),
     window_days: days, generated: new Date().toISOString(), code: codeState(), agents,
     decisions: { total: decisions.length, open: openCards.length,
       oldest_open_days: openAges.length ? Math.round((Date.now() - Math.min(...openAges)) / 86400e3) : 0, by_judge: byWho(/^judge/), by_owner: byWho(/^owner\(/), owner_overrides_of_judge: byWho(/override/),

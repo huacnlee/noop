@@ -259,6 +259,12 @@ export function hostCaps(cfg: Cfg): string[] {
 /** One requirement; "a|b" means either cap will do (e.g. cli:bun|cli:node). */
 export const capOk = (req: string, caps: string[]) => req.split("|").some((r) => caps.includes(r.trim()));
 
+/** The first requirement no known host satisfies, or "" when the fleet cannot establish a missing capability. */
+export function unrunnableReason(reqs: string[], hostCapsList: string[][]): string {
+  if (!hostCapsList.length) return "";
+  return reqs.find((r) => !hostCapsList.some((caps) => capOk(r, caps))) ?? "";
+}
+
 /** Toolchain a repo needs, read from its manifest files. Empty when the repo dir is not on this machine. */
 export function repoRequires(repo?: string): string[] {
   if (!repo) return [];
