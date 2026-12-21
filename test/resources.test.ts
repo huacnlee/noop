@@ -248,6 +248,32 @@ test("gitWork treats a checkout of a pull or merge request head as pushed", asyn
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("gitWork never lazily fetches remote PR heads into a partial clone", async () => {
+  const { gitWork } = require("../src/resources");
+  const { $ } = require("bun");
+  const root = mkdtempSync(join(tmpdir(), "noop-gitwork-partial-"));
+  try {
+    // A `--filter=blob:none` clone fetches every object it lacks from the promisor remote, one at a time. Checking
+    // thousands of remote PR heads that way held a daemon tick for hours; heads the clone lacks must just be skipped.
+    const remote = join(root, "remote.git"), seed = join(root, "seed"), clone = join(root, "clone");
+    await $`git init -q --bare ${remote}`.quiet();
+    await $`git -C ${remote} config uploadpack.allowFilter true`.quiet();
+    await $`git clone -q ${remote} ${seed}`.quiet();
+    const gitIn = (d: string) => (...a: string[]) => $`git -C ${d} -c user.name=t -c user.email=t@t -c commit.gpgSign=false ${a}`.quiet();
+    const s = gitIn(seed), git = gitIn(clone);
+    await s("commit", "-q", "--allow-empty", "-m", "base");
+    await s("push", "-q", "origin", "HEAD:main");
+    await s("commit", "-q", "--allow-empty", "-m", "pr work");
+    await s("push", "-q", "origin", "HEAD:refs/pull/9/head");
+    const pr = (await $`git -C ${seed} rev-parse HEAD`.quiet()).stdout.toString().trim();
+    await $`git clone -q --filter=blob:none file://${remote} ${clone}`.quiet();
+    await git("commit", "-q", "--allow-empty", "-m", "own fix");
+    expect(await gitWork(clone, async () => [])).toBe("commits");
+    const has = await $`git -C ${clone} cat-file -e ${pr}`.env({ ...process.env, GIT_NO_LAZY_FETCH: "1" }).quiet().nothrow();
+    expect(has.exitCode).not.toBe(0); // the PR head was not fetched
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("gitWork treats broken worktrees as files and merged or closed PR branches as pushed", async () => {
   const { gitWork, brokenWorktree } = require("../src/resources");
   const { $ } = require("bun");

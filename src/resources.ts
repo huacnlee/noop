@@ -427,16 +427,26 @@ async function remoteReviewHeads(dir: string): Promise<string[]> {
   return [...oids];
 }
 
+/** Runs a git batch command over `input` in `dir`. Missing objects are never fetched lazily: in a partial clone
+ *  (`--filter=blob:none`) git otherwise fetches each one from the promisor remote in turn, and thousands of PR heads
+ *  kept a daemon tick waiting for hours. Gives up after 30 s. Null when git fails or times out. */
+async function gitBatch(dir: string, args: string[], input: string): Promise<string | null> {
+  const p = Bun.spawn(["git", "-C", dir, ...args], { stdin: new Blob([input]), stdout: "pipe", stderr: "ignore", timeout: 30_000,
+    env: { ...process.env, GIT_NO_LAZY_FETCH: "1" } });
+  const out = await new Response(p.stdout).text();
+  return await p.exited === 0 ? out : null;
+}
+
 /** Whether every commit of `ref` is on a remote branch, in a pull/merge request ref fetched locally, or in `heads`
  *  (remote PR/MR heads). Heads this repo does not have are dropped first: they prove nothing about `ref`. */
 async function inReviewHead(dir: string, ref: string, heads: string[]): Promise<boolean> {
   let have: string[] = [];
   if (heads.length) {
-    const r = await $`git -C ${dir} cat-file ${"--batch-check=%(objectname) %(objecttype)"} < ${new Response(heads.join("\n") + "\n")}`.quiet().nothrow();
-    have = r.stdout.toString().split("\n").filter((l) => l.endsWith(" commit")).map((l) => `^${l.split(" ")[0]}`);
+    const out = await gitBatch(dir, ["cat-file", "--batch-check=%(objectname) %(objecttype)"], heads.join("\n") + "\n");
+    have = (out ?? "").split("\n").filter((l) => l.endsWith(" commit")).map((l) => `^${l.split(" ")[0]}`);
   }
-  const r = await $`git -C ${dir} rev-list -1 ${ref} --not --remotes ${REVIEW_REFS.map((g) => `--glob=${g}`)} --stdin < ${new Response(have.join("\n"))}`.quiet().nothrow();
-  return r.exitCode === 0 && !r.stdout.toString().trim();
+  const out = await gitBatch(dir, ["rev-list", "-1", ref, "--not", "--remotes", ...REVIEW_REFS.map((g) => `--glob=${g}`), "--stdin"], have.join("\n"));
+  return out !== null && !out.trim();
 }
 
 export async function gitWork(dir: string, prHeads: PrHeads = ghPrHeads): Promise<ScratchWork> {
