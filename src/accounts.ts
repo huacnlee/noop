@@ -1,6 +1,4 @@
-// Multi-account rotation for Claude Code / Codex / Antigravity + remote-assisted login via Slack/Discord.
-// Antigravity (`agy`) keeps every signed-in account in its own store and picks one with AGY_ACCOUNT=<name>; it has
-// no headless login, so an agy account that needs signing in is parked for an hour and the owner is told once a day.
+// Multi-account rotation for Claude Code / Codex + remote-assisted login via Slack/Discord.
 // Accounts are per machine (credentials never enter the shared data repo):
 //   ~/.noop/accounts/<cli>-<name>/   → CLAUDE_CONFIG_DIR or CODEX_HOME for that account
 //   ~/.noop/accounts/state.json      → cooldowns, auth status, pending logins
@@ -196,7 +194,6 @@ export function codexGatewayAuth(dir: string): string | null {
 
 function usesGateway(a: Account): boolean {
   if (a.auth) return a.auth === "api";
-  if (a.cli === "agy") return false;
   const dir = a.default ? join(homedir(), a.cli === "claude" ? ".claude" : ".codex") : a.dir;
   if (a.cli === "claude") return !!gatewayAuth(dir);
   if (a.cli === "codex") return !!codexGatewayAuth(dir);
@@ -205,7 +202,6 @@ function usesGateway(a: Account): boolean {
 
 /** When the CLI's login was last written: a new login (another account) changes it. */
 function credStamp(a: Account): number {
-  if (a.cli === "agy") return 0; // agy's sign-in store is internal; its parking is a timed cooldown instead
   const dir = a.default ? join(homedir(), a.cli === "claude" ? ".claude" : ".codex") : a.dir;
   const f = join(dir, a.cli === "claude" ? ".credentials.json" : "auth.json");
   try { return statSync(f).mtimeMs; } catch {}
@@ -265,7 +261,7 @@ export function usable(a: Account): boolean {
 }
 
 /** The command that signs a CLI in on a machine, for notices. */
-export const loginHint = (cli: string) => (cli === "claude" ? "claude /login" : cli === "codex" ? "codex login" : cli === "agy" ? "agy" : `${cli} login`);
+export const loginHint = (cli: string) => (cli === "claude" ? "claude /login" : cli === "codex" ? "codex login" : `${cli} login`);
 
 /** Pick an available (cli, account) honoring preference order. */
 export function pickAccount(cfg: Cfg, clis: string[]): Account | null {
@@ -273,8 +269,7 @@ export function pickAccount(cfg: Cfg, clis: string[]): Account | null {
   return null;
 }
 
-// agy falls back to Claude; Claude and Codex never fall over to agy, which runs only where the owner asked for it.
-const OTHER_CLI: Record<string, string> = { claude: "codex", codex: "claude", agy: "claude" };
+const OTHER_CLI: Record<string, string> = { claude: "codex", codex: "claude" };
 
 /** After `failed` hit a quota/login wall (or nothing in `wanted` is usable when failed is null):
  *  another usable account of the same CLI first, else the other CLI (codex <-> claude) when `crossOk` allows it. */
@@ -324,7 +319,6 @@ export function accountEnv(a: Account): Record<string, string> {
     if (tok) env.CLAUDE_CODE_OAUTH_TOKEN = tok;
   }
   if (a.default) return env;
-  if (a.cli === "agy") return { ...env, AGY_ACCOUNT: a.name }; // one of agy's signed-in accounts, by name
   mkdirSync(a.dir, { recursive: true });
   if (a.cli === "claude") {
     env.CLAUDE_CONFIG_DIR = a.dir;
@@ -347,7 +341,7 @@ export type Failure = "quota" | "auth" | null;
 /** The model API's edge refusing this machine's egress IP: a VPN, proxy or hosting network, or an unsupported
  *  region. It is not an account problem — "signing in again won't change this" — so it must never park the
  *  account behind a login link, and the medic cannot repair it either: only the owner's network can. */
-const NETWORK = /blocked before it reached [^.\n]*API|network this request came from isn't allowed|supported-countries|not eligible for Antigravity|not currently available in your location|a web page, not an API reply[^\n]*?(?:Unable to load site|using a VPN)|Unable to load site[^\n]*?using a VPN/i;
+const NETWORK = /blocked before it reached [^.\n]*API|network this request came from isn't allowed|supported-countries|not currently available in your location|a web page, not an API reply[^\n]*?(?:Unable to load site|using a VPN)|Unable to load site[^\n]*?using a VPN/i;
 
 export function networkBlocked(output: string): boolean {
   return NETWORK.test(output.slice(-4000));
@@ -433,7 +427,6 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
   st.cred = credStamp(a);
   st.key = sharedKeyId(a);
   const gateway = kind === "auth" && usesGateway(a);
-  const agy = kind === "auth" && a.cli === "agy";
   // A shared setup-token outranks anything a login on this machine saves: only replacing it in Settings → Keys helps.
   const sharedToken = kind === "auth" && !gateway && !!st.key;
   if (kind === "quota") {
@@ -453,17 +446,6 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
           : L("No other configured account is available on this machine.", "本机配置的其他账号当前均不可用。"),
         L(`To recover now: run ${loginHint(a.cli)} on this machine to switch account; it is picked up automatically.`, `想马上恢复：在这台机器上运行 ${loginHint(a.cli)} 换个账号，登录后会自动接着用，不用等。`)].join("\n"),
         cfg, { kind: "notice" });
-    }
-  } else if (agy) {
-    // No headless login exists: retry in an hour (the owner may sign in meanwhile) and say how, once a day.
-    st.needs_login = false;
-    st.cooldown_until = new Date(Date.now() + 60 * 60_000).toISOString();
-    const day = new Date().toISOString().slice(0, 10);
-    if (st.told !== `agy:${day}`) {
-      st.told = `agy:${day}`;
-      journal(host, `🔑 ${key(a)} is not signed in → cooldown 1h`);
-      void notify(L(`Antigravity (${host}) is not signed in${a.default ? "" : ` as "${a.name}"`}. Run \`agy\` on that machine once and sign in; tasks retry within an hour.`,
-        `Antigravity（${host}）${a.default ? "" : `的账号「${a.name}」`}没有登录。请在那台机器上运行一次 \`agy\` 完成登录，任务会在一小时内重试。`), cfg, { kind: "notice" });
     }
   } else if (gateway) {
     // Gateway/API-key auth has no OAuth login to refresh. Retrying `claude setup-token` / `codex login --device-auth`
@@ -501,7 +483,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     st.needs_login = true;
   }
   save(s);
-  if (kind === "auth" && !gateway && !sharedToken && !agy && loginRetryDue(st)) await startLogin(a, cfg);
+  if (kind === "auth" && !gateway && !sharedToken && loginRetryDue(st)) await startLogin(a, cfg);
   await alertIfAllExhausted(cfg);
 }
 
@@ -667,7 +649,7 @@ function loginRetryDue(st: AState): boolean {
 /** Periodically retry logins for accounts still flagged (e.g. after an expired link). */
 export async function retryLogins(cfg: Cfg) {
   const s = load();
-  for (const cli of ["claude", "codex"]) for (const a of accounts(cfg, cli)) { // agy has no headless login to retry
+  for (const cli of ["claude", "codex"]) for (const a of accounts(cfg, cli)) {
     const st = s.accounts[key(a)];
     if (!st?.needs_login || pending.size || !Bun.which(cli)) continue;
     if (sharedKeyId(a)) continue; // a shared token is replaced in Settings → Keys, a login here cannot
@@ -705,7 +687,6 @@ export function accountIdentity(a: Account, shared: Record<string, string> = cac
       return j?.oauthAccount?.emailAddress || undefined;
     } catch { return undefined; }
   }
-  if (a.cli === "agy") return a.default ? undefined : a.name;
   if (a.cli === "codex") {
     try {
       const tok = JSON.parse(readFileSync(join(a.default ? join(dir, ".codex") : a.dir, "auth.json"), "utf8"))?.tokens?.id_token;

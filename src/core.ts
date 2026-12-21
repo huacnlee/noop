@@ -354,11 +354,10 @@ export function cliHintPatch(meta: Record<string, string>, per: unknown, suggest
   return { cli_hint: hint };
 }
 
-/** The agent CLIs Noop can run tasks with. Antigravity (`agy`) is opt-in: a task uses it only when the owner names it
- *  (a member's CLIs in Settings or `noop add --cli agy`); the default stays Claude, then Codex. */
-export const AGENT_CLIS = ["claude", "codex", "agy"];
+/** The agent CLIs Noop can run tasks with; the default is Claude, then Codex. */
+export const AGENT_CLIS = ["claude", "codex"];
 /** How a CLI is called in the app and in notices. */
-export const cliName = (cli: string) => (cli === "claude" ? "Claude" : cli === "codex" ? "Codex" : cli === "agy" ? "Antigravity" : cli);
+export const cliName = (cli: string) => (cli === "claude" ? "Claude" : cli === "codex" ? "Codex" : cli);
 
 /** The agent CLIs installed on at least one of these hosts, read from their `cli:*` caps. */
 export function fleetClis(caps: string[][]): string[] {

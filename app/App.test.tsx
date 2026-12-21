@@ -3140,16 +3140,7 @@ describe("commands", () => {
     await app.waitUntil(() => puts.some((p) => p.claude_accounts?.huacnlee_apply?.enabled === false));
     expect(puts.find((p) => p.claude_accounts?.huacnlee_apply?.enabled === false).claude_accounts.huacnlee_apply.enabled).toBe(false);
     await app.waitFor("id:account-status-huacnlee_apply-paused");
-    // Antigravity sits beside them, signed in on each machine
     if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/accounts.png`);
-    await app.press("id:account-agy.default");
-    await app.waitFor("text:Antigravity · each machine's own sign-in");
-    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/agy-editor.png`);
-    await app.clear("id:account-priority");
-    await app.type("id:account-priority", "2");
-    await app.press("id:account-save");
-    await app.waitUntil(() => puts.some((p) => p.claude_accounts?.["agy.default"]));
-    expect(puts.find((p) => p.claude_accounts?.["agy.default"]).claude_accounts).toEqual({ "agy.default": { label: "", priority: 2 } });
   });
 
   test("settings connects Slack: turn it on, paste the two tokens, and set what Noop may answer", async () => {

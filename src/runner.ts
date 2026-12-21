@@ -4,14 +4,13 @@ import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { codexMessage, codexTurnError } from "./codex-output";
-import { agyError, agyInitModel, agyResult, agySettingsJson, agyTextDelta, agyToolStep, agyUserMessage } from "./agy-output";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   type Cfg, type PlanItem, HOME_DIR, L, P, ROOT, agentActivity, agentName, precedents, readPolicies, readMemory, readIf, unshim, readTail, recentJournal, signature,
   promptStdin,
 } from "./core";
-import { agyDenied, claudeDisallowed } from "./gates";
+import { claudeDisallowed } from "./gates";
 import { mergePrompt } from "./merge";
 import { channelPrompt } from "./channels";
 import { claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
@@ -208,17 +207,6 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
     cmd.push(...mcpArgs);
     return [...cmd, "-"];
   }
-  if (cli === "agy") {
-    // Antigravity: official headless stream-json protocol; session-only --settings enforces Noop's hard gates
-    // (Deny > Allow under toolPermission: "always-proceed") without writing to ~/.gemini/antigravity-cli/settings.json.
-    // The prompt is sent over stdin as an NDJSON user event (no temp file, no 128 KB arg limit, no read_file truncation).
-    const cmd = ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"];
-    for (const dir of codexWritableDirs(homedir(), [...(cfg.resources?.work_dirs ?? []), ...(cfg.resources?.workspace_dir ? [cfg.resources.workspace_dir] : [])])) cmd.push("--add-dir", dir);
-    if (c.model) cmd.push("--model", c.model);
-    if (c.effort) cmd.push("--effort", String(c.effort));
-    cmd.push("--settings", agySettingsJson(agyDenied(cfg, gateOverride)));
-    return cmd;
-  }
   throw new Error(`unknown cli ${cli}`);
 }
 
@@ -259,18 +247,12 @@ export function codexSkillNames(cwd: string, codexHome = process.env.CODEX_HOME 
   return names;
 }
 
-/** The model a CLI is started with: an explicit `--model`/`-m`, else Codex's or Agy's own config default. */
+/** The model a CLI is started with: an explicit `--model`/`-m`, else Codex's own config default. */
 export function startModel(cli: string, cmd: string[], codexHome?: string): string | undefined {
   codexHome ??= process.env.CODEX_HOME ?? join(homedir(), ".codex");
   const i = cmd.findIndex((c) => c === "--model" || c === "-m");
   if (i >= 0 && cmd[i + 1]) return cmd[i + 1];
   if (cli === "codex") return readIf(join(codexHome, "config.toml"), 100000).match(/^\s*model\s*=\s*"([^"]+)"/m)?.[1];
-  if (cli === "agy") {
-    try {
-      const m = JSON.parse(readIf(join(homedir(), ".gemini", "antigravity-cli", "settings.json"), 100000))?.model;
-      if (typeof m === "string" && m) return m;
-    } catch {}
-  }
   return undefined;
 }
 
@@ -343,7 +325,6 @@ export async function mcpLaunch(cli: string, cfg: Cfg, secrets?: Record<string, 
   const list = sharedMcp(cfg, env);
   if (!list.length) return { args: [], env: {} };
   if (cli === "codex") return codexMcpLaunch(list, env);
-  if (cli === "agy") return { args: [], env: {} }; // agy has no per-run MCP flag; it uses `agy mcp add` on each machine
   const dir = join(HOME_DIR, "run");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // a file left by a daemon that died mid-run: older than any run can last
@@ -365,8 +346,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   mkdirSync(P("logs", "runs"), { recursive: true });
   // a measurement holds this host (src/bench.ts): a new agent would run unpaused through it, so start after it
   while (leaseHeld()) await Bun.sleep(2000);
-  const agyJson = cli === "agy" && cmd.includes("stream-json");
-  const input = promptStdin(agyJson ? agyUserMessage(prompt) : prompt);
+  const input = promptStdin(prompt);
   const proc = Bun.spawn(unshim(cmd), {
     cwd: existsSync(dir) ? dir : ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe",
     // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
@@ -382,7 +362,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
     if (tid) try { unregisterAgent(tid, proc.pid); } catch {}
   });
 
-  // what the agent is doing: every chunk of output is a sign of life; Claude/Agy streams also name each step
+  // what the agent is doing: every chunk of output is a sign of life; Claude streams also name each step
   const codexJson = cli === "codex" && cmd.includes("--json");
   const json = cmd.includes("stream-json") || codexJson;
   const act = { at: Date.now(), step: undefined as string | undefined, steps: 0, model: startModel(cli, cmd, extraEnv.CODEX_HOME), plan: undefined as PlanItem[] | undefined };
@@ -416,30 +396,6 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
       // quota/auth walls arrive here, not as assistant text. Keep them out of assistantText so an
       // empty run can still be retried, but put them in the text classify reads.
       const failure = codexTurnError(e);
-      if (failure && failure !== seenTurnError) { seenTurnError = failure; turnErrors += `ERROR: ${failure}\n`; }
-      return line;
-    }
-    if (agyJson) {
-      const m = agyInitModel(e);
-      if (m) act.model = m;
-      const step = agyToolStep(e);
-      if (step) {
-        if (step.state === "ACTIVE") {
-          const first = !inFlight.has(step.id);
-          inFlight.set(step.id, step.isSubagent ? "Agent" : step.name);
-          act.step = toolStep(step.name, step.input);
-          if (first) act.steps++;
-        } else {
-          if (!inFlight.has(step.id) && step.state === "DONE") { act.step = toolStep(step.name, step.input); act.steps++; }
-          inFlight.delete(step.id);
-        }
-        return line;
-      }
-      const delta = agyTextDelta(e);
-      if (delta !== undefined) { assistantText += delta; return line; }
-      const text = agyResult(e);
-      if (text) resultText = resultText === undefined ? text : `${resultText}\n\n${text}`;
-      const failure = agyError(e);
       if (failure && failure !== seenTurnError) { seenTurnError = failure; turnErrors += `ERROR: ${failure}\n`; }
       return line;
     }
@@ -627,7 +583,6 @@ const ROUTERS = [{ cli: "claude", model: "claude-haiku-5-5" }, { cli: "codex", m
 /** One quick structured call for routing (the fastest model available); null when none answered.
  * Uses `onAccounts` so shared keys (Settings → Claude) and account failover apply here just as in chat and judge. */
 export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promise<any> {
-  // the router and judge are one-shot calls built for claude/codex; an agy setting there would spawn codex under agy's account
   const own = cfg.router?.cli === "claude" || cfg.router?.cli === "codex" ? [{ cli: String(cfg.router.cli), model: String(cfg.router.model ?? "") }] : [];
   let log = "";
   let result: any = null;
