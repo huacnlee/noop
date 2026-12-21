@@ -171,6 +171,8 @@ export const isHub = (from: string) => /^hub/.test(from);
 export const displayName = (from: string) => from.replace(/@.*/, "");
 export const initials = (from: string) => (from || "?").replace(/@.*/, "").slice(0, 2).toUpperCase();
 export const isVideo = (url: string) => /\.(mp4|webm|mov)(\?|$)/i.test(url);
+/** A sound file: played inline in its message by an audio card, never handed to the image decoder or the browser. */
+export const isAudio = (url: string) => /\.(wav|mp3|m4a|aac|ogg|oga|opus|flac)(\?|$)/i.test(url);
 
 const pad = (n: number) => String(n).padStart(2, "0");
 export const dayKey = (iso: string) => {

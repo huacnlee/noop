@@ -36,6 +36,7 @@ import {
   Text,
   untracked,
   Video,
+  AudioPlayer,
   View,
   windowSize, token, openUrl, keyboardFrame, Keyboard, Picker, Clipboard, Notifications } from "nsh";
 import { Speech } from "nsh-extra";
@@ -158,6 +159,7 @@ import {
   isAsk,
   isHub,
   isVideo,
+  isAudio,
   loadOf,
   mediaUrl,
   merge,
@@ -853,6 +855,7 @@ function Media(props: { hub: Hub; path: string; /** Every attachment of its mess
   const compact = (props.siblings ?? []).filter((path) => isImage(path) || isVideo(path)).length > 1;
   const tile = { width: 144, height: 108 };
   if (isDoc(props.path)) return <DocAttachment src={src} name={attachmentName(props.path)} />;
+  if (isAudio(props.path)) return <AudioAttachment src={src} name={attachmentName(props.path)} />;
   // a log, a patch, a pptx: the image decoder can only fail on it, which reads as an expired image
   if (!isImage(props.path) && !isVideo(props.path)) return <FileAttachment src={src} name={attachmentName(props.path)} />;
   // a thumbnail that keeps the timeline readable; press it to see the full image or play the video full size
@@ -953,6 +956,80 @@ function FileAttachment(props: { src: string; name: string; testID?: string }) {
       <Icon name="document" size={18} tint={colors.muted} />
       <Text style={{ flex: 1, minWidth: 0, fontSize: 14, lineHeight: 19, fontWeight: "600", color: colors.text, numberOfLines: 2 }}>{props.name}</Text>
       <Icon name="download" size={14} tint={colors.faint} />
+    </View>
+  );
+}
+
+/** "1:05" from seconds; nothing while the length is unknown. */
+const playTime = (s: number) => Number.isFinite(s) && s >= 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "";
+
+/**
+ * A sound attachment (a wav an agent made, a voice note): played right in the message, with its name, a progress bar
+ * and the time, and still downloadable. The player is made at the first press, so a timeline of sounds opens nothing.
+ */
+function AudioAttachment(props: { src: string; name: string }) {
+  let player: AudioPlayer | null = null;
+  const state = signal<"idle" | "loading" | "playing" | "paused" | "ended" | "error">("idle");
+  const time = signal(0);
+  const length = signal(NaN);
+  cleanup(() => player?.pause());
+  const toggle = () => {
+    try {
+      if (!player) {
+        player = new AudioPlayer(props.src);
+        player.on("load", ({ duration }) => length.set(duration));
+        player.on("progress", ({ currentTime, duration }) => { time.set(currentTime); length.set(duration); });
+        player.on("end", () => { state.set("ended"); time.set(0); });
+        player.on("error", () => state.set("error"));
+      }
+      if (state() === "playing") { player.pause(); state.set("paused"); return; }
+      if (state() === "ended") player.seek(0);
+      state.set("loading");
+      player.play().then(() => state.set("playing"), () => state.set("error"));
+    } catch {
+      state.set("error");
+    }
+  };
+  const playing = () => state() === "playing" || state() === "loading";
+  const share = () => (Number.isFinite(length()) && length() > 0 ? Math.min(1, time() / length()) : 0);
+  return (
+    <View
+      testID="audio-attachment"
+      style={{
+        flexDirection: "row", alignItems: "center", gap: 10, width: 480, maxWidth: "100%", paddingVertical: 8, paddingHorizontal: 10,
+        borderRadius: radius.inset, borderCurve: "continuous", backgroundColor: alpha(colors.text, 0.04),
+      }}
+    >
+      <View
+        testID="audio-play"
+        role="button"
+        accessibilityLabel={playing() ? L(`Pause ${props.name}`, `暂停 ${props.name}`) : L(`Play ${props.name}`, `播放 ${props.name}`)}
+        onPress={toggle}
+        hoverStyle={{ opacity: 0.85 }}
+        style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: colors.accentFill, cursor: "pointer" }}
+      >
+        <Icon name={playing() ? "pause" : "play"} size={14} tint={colors.onAccent} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={{ flex: 1, minWidth: 0, fontSize: 14, lineHeight: 19, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{props.name}</Text>
+          <Text testID="audio-time" style={{ fontSize: 12, color: state() === "error" ? colors.danger : colors.faint, fontVariant: ["tabular-nums"] }}>
+            {state() === "error" ? L("Can't play", "无法播放") : [playTime(time()), playTime(length())].filter(Boolean).join(" / ")}
+          </Text>
+        </View>
+        <View style={{ height: 3, borderRadius: 1.5, backgroundColor: alpha(colors.text, 0.1), overflow: "hidden" }}>
+          <View style={{ width: `${share() * 100}%`, height: 3, backgroundColor: colors.accent }} />
+        </View>
+      </View>
+      <View
+        testID="audio-download"
+        role="button"
+        accessibilityLabel={L(`Open ${props.name}`, `打开 ${props.name}`)}
+        onPress={() => void openUrl(props.src).catch(() => {})}
+        style={{ padding: 4, cursor: "pointer" }}
+      >
+        <Icon name="download" size={14} tint={colors.faint} />
+      </View>
     </View>
   );
 }

@@ -1404,6 +1404,25 @@ describe("images", () => {
     expect(app.openedUrls()[1]).toBe(`${secure}/media/1794484440777-report.md?token=tok`);
   });
 
+  test("a sound attachment plays inline, pauses, and is never an image or a file card", async () => {
+    const sounds = {
+      id: "s1", ts: ts(8), from: "lead@mac", kind: "notice", text: "提示音",
+      attachments: ["/media/1794484440777-success.wav", "/media/1794484440793-error.wav"],
+    };
+    const app = await open("./App.tsx", { ...desk, network: hub([], [sounds]) });
+    await app.waitFor("id:audio-attachment");
+    expect(app.count("id:audio-attachment")).toBe(2);
+    expect(app.count("id:file-attachment")).toBe(0);
+    expect(app.shows("id:media-gone")).toBe(false);
+    expect(app.shows("text:success.wav")).toBe(true);
+    expect(app.audio()).toEqual([]); // nothing opened until a press
+    await app.press("id:audio-play >> nth=0");
+    await app.waitUntil(() => app.audio().some((c) => c.command === "resume" || c.command === "play"));
+    expect(app.audio()[0].src).toBe(`${URL}/media/1794484440777-success.wav?token=tok`);
+    await app.press("id:audio-play >> nth=0");
+    await app.waitUntil(() => app.audio().some((c) => c.command === "pause"));
+  });
+
   test("images page in one row and each file gets its own line below it", async () => {
     const mixed = {
       id: "f2", ts: ts(8), from: "lead@mac", kind: "notice", text: "图表",
