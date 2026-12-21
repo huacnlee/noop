@@ -257,3 +257,18 @@ test("a task commit leaves heartbeats and journals that are not due local; when 
     expect(await sync.commitPush("b: nothing")).toBe(true);
   } finally { Object.assign(sync.syncTiming, saved); }
 });
+
+test("an oversized file is skipped by its stat size and reported once across scans", async () => {
+  as("a");
+  put("a", "reports/big.bin", new Uint8Array(sync.MAX_FILE + 1));
+  const seen: string[] = [];
+  const orig = console.error;
+  console.error = (...a: unknown[]) => { seen.push(a.map(String).join(" ")); };
+  try {
+    expect(await sync.commitPush("a: oversize")).toBe(true);
+    expect(await sync.commitPush("a: oversize, again")).toBe(true);
+  } finally { console.error = orig; }
+  const skips = seen.filter((l) => l.includes("sync: skipping reports/big.bin"));
+  expect(skips).toHaveLength(1);
+  expect(skips[0]).toContain(`(${sync.MAX_FILE + 1} bytes > ${sync.MAX_FILE})`);
+});

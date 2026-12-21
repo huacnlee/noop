@@ -228,6 +228,16 @@ function stamp(rel: string): { m: number; s: number } {
   try { const st = statSync(join(D(), rel)); return { m: Date.now() - st.mtimeMs < 2000 ? -1 : st.mtimeMs, s: st.size }; } catch { return { m: -1, s: -1 }; }
 }
 
+/** An oversized file is reported once per (mirror, path, size): the scan runs every tick, and the same file used to
+ *  print the same line on each one of them. */
+const skipSeen = new Map<string, number>();
+function noteSkipped(rel: string, bytes: number) {
+  const k = `${HOME()}|${rel}`;
+  if (skipSeen.get(k) === bytes) return;
+  skipSeen.set(k, bytes);
+  console.error(`sync: skipping ${rel} (${bytes} bytes > ${MAX_FILE}); keep large files outside the data folder`);
+}
+
 export type Change = { path: string; base_version: number; content?: string; deleted?: true; _bytes?: Uint8Array; _hash?: string };
 
 /** Local changes vs. the recorded state. Updates mtime/size stamps of unchanged files in `st`. */
@@ -239,9 +249,12 @@ export function scan(st: State): Change[] {
     const e = st.files[rel];
     const { m, s } = stamp(rel);
     if (e && e.m >= 0 && e.m === m && e.s === s) continue;
+    // Decide from the stat size before reading: an oversized file is never synced, and reading it whole on every
+    // scan only to learn it is still over the limit re-read megabytes each tick.
+    if (s > MAX_FILE) { noteSkipped(rel, s); continue; }
     const data = readLocal(rel);
     if (!data) continue;
-    if (data.length > MAX_FILE) { console.error(`sync: skipping ${rel} (${data.length} bytes > ${MAX_FILE}); keep large files outside the data folder`); continue; }
+    if (data.length > MAX_FILE) { noteSkipped(rel, data.length); continue; }
     const h = hash(data);
     if (e && e.h === h) { e.m = m; e.s = s; continue; }
     if (isDamaged(rel, data)) { noteDamaged(rel, data, "local"); continue; } // zero-filled by a crash: keep the good copy upstream and in sync-base
