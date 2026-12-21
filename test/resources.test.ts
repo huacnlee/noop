@@ -211,69 +211,6 @@ test("reapScratch keeps fresh plain dirs and loose files, drops stale ones, and 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("gitWork treats a checkout of a pull or merge request head as pushed", async () => {
-  const { gitWork } = require("../src/resources");
-  const { $ } = require("bun");
-  const root = mkdtempSync(join(tmpdir(), "noop-gitwork-review-"));
-  try {
-    // A review checkout: `git fetch origin refs/merge-requests/7/head && git checkout FETCH_HEAD` leaves a detached HEAD
-    // on a commit no remote-tracking branch has. The server keeps it under the MR ref, so it is not lost work.
-    const remote = join(root, "remote.git"), seed = join(root, "seed"), clone = join(root, "clone");
-    await $`git init -q --bare ${remote}`.quiet();
-    await $`git clone -q ${remote} ${seed}`.quiet();
-    const gitIn = (d: string) => (...a: string[]) => $`git -C ${d} -c user.name=t -c user.email=t@t -c commit.gpgSign=false ${a}`.quiet();
-    const s = gitIn(seed), git = gitIn(clone);
-    await s("commit", "-q", "--allow-empty", "-m", "base");
-    await s("push", "-q", "origin", "HEAD:main");
-    await s("commit", "-q", "--allow-empty", "-m", "mr work");
-    await s("push", "-q", "origin", "HEAD:refs/merge-requests/7/head");
-    await s("commit", "-q", "--allow-empty", "-m", "pr work");
-    await s("push", "-q", "origin", "HEAD:refs/pull/3/head");
-    await $`git clone -q ${remote} ${clone}`.quiet();
-    await git("fetch", "-q", "origin", "refs/merge-requests/7/head");
-    await git("checkout", "-q", "--detach", "FETCH_HEAD");
-    expect(await gitWork(clone, async () => [])).toBe(false); // GitLab MR head
-    await git("fetch", "-q", "origin", "refs/pull/3/head");
-    await git("checkout", "-q", "-b", "pr3", "FETCH_HEAD");
-    expect(await gitWork(clone, async () => [])).toBe(false); // GitHub PR head, also on a local branch
-    await git("checkout", "-q", "--detach", "HEAD~1");
-    expect(await gitWork(clone, async () => [])).toBe(false); // an ancestor of a PR head
-    await git("commit", "-q", "--allow-empty", "-m", "own fix");
-    expect(await gitWork(clone, async () => [])).toBe("commits"); // a commit on top of the PR head is the task's own
-    await git("checkout", "-q", "--detach", "FETCH_HEAD");
-    await git("remote", "set-url", "origin", join(root, "gone.git"));
-    expect(await gitWork(clone, async () => [])).toBe("commits"); // remote unreachable and no local ref: can't tell, keep
-    await git("fetch", "-q", remote, "refs/pull/3/head:refs/pull/3/head");
-    expect(await gitWork(clone, async () => [])).toBe(false); // a PR head fetched into a local ref counts offline
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test("gitWork never lazily fetches remote PR heads into a partial clone", async () => {
-  const { gitWork } = require("../src/resources");
-  const { $ } = require("bun");
-  const root = mkdtempSync(join(tmpdir(), "noop-gitwork-partial-"));
-  try {
-    // A `--filter=blob:none` clone fetches every object it lacks from the promisor remote, one at a time. Checking
-    // thousands of remote PR heads that way held a daemon tick for hours; heads the clone lacks must just be skipped.
-    const remote = join(root, "remote.git"), seed = join(root, "seed"), clone = join(root, "clone");
-    await $`git init -q --bare ${remote}`.quiet();
-    await $`git -C ${remote} config uploadpack.allowFilter true`.quiet();
-    await $`git clone -q ${remote} ${seed}`.quiet();
-    const gitIn = (d: string) => (...a: string[]) => $`git -C ${d} -c user.name=t -c user.email=t@t -c commit.gpgSign=false ${a}`.quiet();
-    const s = gitIn(seed), git = gitIn(clone);
-    await s("commit", "-q", "--allow-empty", "-m", "base");
-    await s("push", "-q", "origin", "HEAD:main");
-    await s("commit", "-q", "--allow-empty", "-m", "pr work");
-    await s("push", "-q", "origin", "HEAD:refs/pull/9/head");
-    const pr = (await $`git -C ${seed} rev-parse HEAD`.quiet()).stdout.toString().trim();
-    await $`git clone -q --filter=blob:none file://${remote} ${clone}`.quiet();
-    await git("commit", "-q", "--allow-empty", "-m", "own fix");
-    expect(await gitWork(clone, async () => [])).toBe("commits");
-    const has = await $`git -C ${clone} cat-file -e ${pr}`.env({ ...process.env, GIT_NO_LAZY_FETCH: "1" }).quiet().nothrow();
-    expect(has.exitCode).not.toBe(0); // the PR head was not fetched
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
 test("gitWork treats broken worktrees as files and merged or closed PR branches as pushed", async () => {
   const { gitWork, brokenWorktree } = require("../src/resources");
   const { $ } = require("bun");

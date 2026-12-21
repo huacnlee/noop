@@ -398,64 +398,12 @@ async function unpushedBranches(dir: string): Promise<string[] | null> {
   return [...out];
 }
 
-const REVIEW_REFS = ["refs/pull/*/head", "refs/merge-requests/*/head"];
-const reviewHeadCache = new Map<string, { at: number; oids: string[] }>();
-
-/** Head commits of the remotes' pull and merge requests (GitHub refs/pull/N/head, GitLab refs/merge-requests/N/head).
- *  Reviewing one fetches that ref and checks it out detached, so no remote-tracking branch has its commits, yet the
- *  server keeps them. Cached per remote URL for 10 minutes, failures too: the reaper runs inside the daemon tick and
- *  many kept checkouts share one remote. An unreachable remote (offline, auth prompt, 15 s) adds nothing, so its
- *  checkouts stay kept. */
-async function remoteReviewHeads(dir: string): Promise<string[]> {
-  const cfg = (await $`git -C ${dir} config --get-regexp ${"^remote\\..*\\.url$"}`.quiet().nothrow()).stdout.toString();
-  const urls = [...new Set(cfg.split("\n").map((l) => l.split(" ").slice(1).join(" ").trim()).filter(Boolean))];
-  const env: Record<string, string | undefined> = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
-  if (!env.GIT_SSH_COMMAND && !env.GIT_SSH
-    && (await $`git -C ${dir} config core.sshCommand`.quiet().nothrow()).exitCode !== 0) env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes";
-  const oids = new Set<string>();
-  for (const url of urls) {
-    let hit = reviewHeadCache.get(url);
-    if (!hit || Date.now() - hit.at > 600_000) {
-      const p = Bun.spawn(["git", "-C", dir, "ls-remote", url, ...REVIEW_REFS], { stdout: "pipe", stderr: "ignore", stdin: "ignore", timeout: 15_000, env });
-      const out = await new Response(p.stdout).text();
-      const ok = await p.exited === 0;
-      hit = { at: Date.now(), oids: ok ? out.split("\n").map((l) => l.split("\t")[0]).filter((o) => /^[0-9a-f]{40}$/.test(o)) : [] };
-      reviewHeadCache.set(url, hit);
-    }
-    for (const o of hit.oids) oids.add(o);
-  }
-  return [...oids];
-}
-
-/** Runs a git batch command over `input` in `dir`. Missing objects are never fetched lazily: in a partial clone
- *  (`--filter=blob:none`) git otherwise fetches each one from the promisor remote in turn, and thousands of PR heads
- *  kept a daemon tick waiting for hours. Gives up after 30 s. Null when git fails or times out. */
-async function gitBatch(dir: string, args: string[], input: string): Promise<string | null> {
-  const p = Bun.spawn(["git", "-C", dir, ...args], { stdin: new Blob([input]), stdout: "pipe", stderr: "ignore", timeout: 30_000,
-    env: { ...process.env, GIT_NO_LAZY_FETCH: "1" } });
-  const out = await new Response(p.stdout).text();
-  return await p.exited === 0 ? out : null;
-}
-
-/** Whether every commit of `ref` is on a remote branch, in a pull/merge request ref fetched locally, or in `heads`
- *  (remote PR/MR heads). Heads this repo does not have are dropped first: they prove nothing about `ref`. */
-async function inReviewHead(dir: string, ref: string, heads: string[]): Promise<boolean> {
-  let have: string[] = [];
-  if (heads.length) {
-    const out = await gitBatch(dir, ["cat-file", "--batch-check=%(objectname) %(objecttype)"], heads.join("\n") + "\n");
-    have = (out ?? "").split("\n").filter((l) => l.endsWith(" commit")).map((l) => `^${l.split(" ")[0]}`);
-  }
-  const out = await gitBatch(dir, ["rev-list", "-1", ref, "--not", "--remotes", ...REVIEW_REFS.map((g) => `--glob=${g}`), "--stdin"], have.join("\n"));
-  return out !== null && !out.trim();
-}
-
 export async function gitWork(dir: string, prHeads: PrHeads = ghPrHeads): Promise<ScratchWork> {
   if (brokenWorktree(dir)) return "files";
   const branches = await unpushedBranches(dir);
   if (branches === null) return "commits"; // can't tell: treat as commits, keep it
-  // A checkout of a PR/MR head (reviews) and squash-merged PRs, whose head branch is deleted, are not lost work.
+  // Squash-merged PRs leave their commits on no remote once the head branch is deleted; they are not lost work.
   for (const b of branches) {
-    if (await inReviewHead(dir, b, []) || await inReviewHead(dir, b, await remoteReviewHeads(dir))) continue;
     if (b === "HEAD" || !(await onFinishedPr(dir, b, prHeads))) return "commits";
   }
   const st = await $`git -C ${dir} status --porcelain --untracked-files=normal`.quiet().nothrow();
