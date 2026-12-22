@@ -18,7 +18,7 @@ setDefaultTimeout(DEFAULT_TIMEOUT);
 Bun.plugin({
   name: "noop-test-timeout",
   setup(build) {
-    build.onLoad({ filter: /\.test\.[jt]sx?$/ }, async ({ path }) => ({
+    build.onLoad({ filter: /\.(test|spec)\.[jt]sx?$/ }, async ({ path }) => ({
       contents: `import { setDefaultTimeout as __noopTimeout } from "bun:test"; __noopTimeout(${DEFAULT_TIMEOUT}); ${await Bun.file(path).text()}`,
       loader: path.endsWith("x") ? "tsx" : path.endsWith(".ts") ? "ts" : "js",
     }));
