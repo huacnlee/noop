@@ -87,6 +87,8 @@ export type DiscordState = {
   seen: Record<string, { channel: string; parent: string; author: string; bot?: boolean; replied?: string }>;
   /** automatic replies per day */
   sent: Record<string, number>;
+  /** cards whose approved reply went out: one card sends one reply */
+  cards?: string[];
   received?: Record<string, number>;
   /** thread → parent channel, learned from the Gateway */
   threads?: Record<string, string>;
@@ -251,7 +253,7 @@ export function checkReply(r: ReplyReq, s: DiscordState, cfg: Cfg, today: string
   if (m.author === s.self || m.bot) return "never reply to Noop's own or another bot's message";
   if (m.replied) return `Noop already answered this message (${m.replied})`;
   if (!r.text.trim()) return "empty reply";
-  if (r.decision) return cardRefusal(r.decision, decision, s.task); // the owner approved this reply on a card: no automatic-reply limits
+  if (r.decision) return cardRefusal(r.decision, decision, s.task, s.cards); // the owner approved this reply on a card: no automatic-reply limits
   if (!/https?:\/\/|#\d+/.test(r.evidence ?? "")) return "--evidence must cite the source you checked (a docs/issue/code link or #number)";
   const c = r.text.match(COMMIT_RE);
   if (c) return `the reply promises or commits ("${c[0]}"); leave it for the owner's digest`;
@@ -307,9 +309,10 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string, fetcher: typ
   const again = checkReply(r, res, cfg, today, decision);
   if (again) throw new Error(`refused: ${again}`);
   res.seen[r.message] = { ...res.seen[r.message]!, replied: "sending" };
-  res.sent[today] = (res.sent[today] ?? 0) + 1;
+  if (r.decision) res.cards = [...(res.cards ?? []), r.decision].slice(-500);
+  else res.sent[today] = (res.sent[today] ?? 0) + 1;
   writeState(res);
-  const undo = () => { const u = readState(); if (u.seen[r.message]?.replied === "sending") delete u.seen[r.message]!.replied; u.sent[today] = Math.max(0, (u.sent[today] ?? 1) - 1); writeState(u); };
+  const undo = () => { const u = readState(); if (u.seen[r.message]?.replied === "sending") delete u.seen[r.message]!.replied; if (r.decision) u.cards = (u.cards ?? []).filter((d) => d !== r.decision); else u.sent[today] = Math.max(0, (u.sent[today] ?? 1) - 1); writeState(u); };
   const sent = await discordApi(t, "POST", `/channels/${r.channel}/messages`, {
     content: replyContent(r.text, signature(cfg, process.env.NOOP_MODEL)),
     message_reference: { message_id: r.message, fail_if_not_exists: false },

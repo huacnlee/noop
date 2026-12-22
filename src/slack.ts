@@ -88,6 +88,8 @@ export type SlackState = {
   /** display names learned from Slack, by user ID and by channel ID, so tasks and reports name people, not IDs */
   people?: Record<string, string>;
   rooms?: Record<string, string>;
+  /** cards whose approved reply went out: one card sends one reply */
+  cards?: string[];
 };
 
 /** Whether the owner spoke in this thread (or, in a DM, in this conversation) after the message: then the owner
@@ -260,13 +262,14 @@ export function answeredCard(id?: string): Answered | undefined {
   return { answer: meta.answer, task: meta.task, by: meta.answered_by };
 }
 /** Why a card does not allow sending the reply it asked about, or null when the owner chose to send one. */
-export function cardRefusal(id: string, d: Answered | undefined, task: string | undefined): string | null {
+export function cardRefusal(id: string, d: Answered | undefined, task: string | undefined, used: string[] = []): string | null {
   if (!d?.answer) return `${id} has no owner answer yet`;
   // replies go out for the owner: a judge or system answer never sends one (T-13840)
   if (!/^owner/.test(d.by ?? "")) return `${id} was answered by ${d.by || "nobody"}, not the owner; only the owner picks a reply`;
   if (d.task && task && d.task !== task) return `${id} belongs to another task`;
   // "忽略" dismisses the card, it does not approve the draft
   if (/^(C\b|忽略|ignore\b)/i.test(d.answer.trim())) return "the owner chose not to reply";
+  if (used.includes(id)) return `${id} already sent its reply; one card covers one reply`;
   return null;
 }
 
@@ -277,7 +280,7 @@ export function checkReply(r: ReplyReq, s: SlackState, cfg: Cfg, today: string, 
   if (t.replied) return `Noop already replied in this thread (${t.replied}); one reply per thread`;
   if (ownerAnswered(`${r.channel}:${r.thread}`, s)) return "the owner already replied in this thread after the latest message";
   if (!r.text.trim()) return "empty reply";
-  if (r.decision) return cardRefusal(r.decision, decision, t.task); // the owner chose this reply on a card: only the card's own task may send it
+  if (r.decision) return cardRefusal(r.decision, decision, t.task, s.cards); // the owner chose this reply on a card: only the card's own task may send it
   if (r.kind !== "fact" && r.kind !== "precedent") return "only facts and decided precedents are answered automatically; put this on a card";
   if (!/https?:\/\/|\b[DT]-[A-Z]?\d+\b|#\d+/.test(r.evidence ?? "")) return "--evidence must name what you checked (a link, a D-/T- id or #number)";
   const allowed: string[] = cfg.slack?.channels ?? [];
@@ -390,7 +393,8 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
   const ts = await c.send(r.channel, replyBlocks(r.text, signature(cfg, self, process.env.NOOP_AGENT || "lead", process.env.NOOP_MODEL)), r.thread);
   s.ours = [...(s.ours ?? []), ts].slice(-500);
   s.threads[`${r.channel}:${r.thread}`] = { ...s.threads[`${r.channel}:${r.thread}`], replied: ts };
-  if (!r.decision) s.sent[today] = (s.sent[today] ?? 0) + 1;
+  if (r.decision) s.cards = [...(s.cards ?? []), r.decision].slice(-500);
+  else s.sent[today] = (s.sent[today] ?? 0) + 1;
   s.replies = { [today]: (s.replies?.[today] ?? 0) + 1 };
   writeState(s);
   journal(host, `💬 Slack reply sent in ${r.channel}:${r.thread}${r.decision ? ` (${r.decision})` : ` (${r.kind})`}`);
