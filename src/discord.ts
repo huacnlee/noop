@@ -29,6 +29,8 @@ export type DiscordRules = { enabled: boolean; guilds: DiscordGuild[]; daily_lim
 
 export const TOKEN_KEY = "DISCORD_BOT_TOKEN";
 const API = "https://discord.com/api/v10";
+/** Discord message flag: no link previews under the message. */
+export const SUPPRESS_EMBEDS = 1 << 2;
 /** GUILDS (1<<0) | GUILD_MESSAGES (1<<9) | MESSAGE_CONTENT (1<<15) */
 export const INTENTS = (1 << 0) | (1 << 9) | (1 << 15);
 /** View Channels (1<<10) | Send Messages (1<<11) | Read Message History (1<<16) | Send Messages in Threads (1<<38) */
@@ -273,6 +275,7 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string, fetcher: typ
     content: replyContent(r.text, signature(cfg, process.env.NOOP_MODEL)),
     message_reference: { message_id: r.message, fail_if_not_exists: false },
     allowed_mentions: { parse: [], replied_user: true }, // never ping @everyone or roles
+    flags: SUPPRESS_EMBEDS, // links stay plain: link previews make a short reply noisy (owner, T-16637)
   }, fetcher).catch((e) => { undo(); throw e; });
   const s2 = readState();
   s2.seen[r.message] = { ...s2.seen[r.message]!, replied: String(sent.id) };

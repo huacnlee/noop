@@ -166,6 +166,7 @@ test("Discord end to end: connected, watched messages → one standing task → 
   expect(posted[0]!.body.content).toContain("-# 🤖 Noop · Opus 5.5 acting for the maintainers");
   expect(posted[0]!.body.message_reference.message_id).toBe(q);
   expect(posted[0]!.body.allowed_mentions.parse).toEqual([]);
+  expect(posted[0]!.body.flags).toBe(4); // SUPPRESS_EMBEDS: no link previews
   expect(readState().seen[q]?.replied).toBe(id);
   // once per message
   await expect(replyCmd(live, { channel: CH, message: q, text: "again https://x.y", evidence: "https://x.y" }, "test-host")).rejects.toThrow(/already answered/);
