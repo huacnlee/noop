@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alertStatePath, allowedParallel, busyShare, canRunHeavy, cleanupLine, diskAlertDue, pressureOf, readAlertState, staleDerivedData, writeAlertState } from "../src/resources";
@@ -208,6 +208,163 @@ test("reapScratch keeps fresh plain dirs and loose files, drops stale ones, and 
     expect(existsSync(join(root, "t10502-wrap"))).toBe(false);
     expect(existsSync(join(root, "t10503-wrap", "repo"))).toBe(true);
     expect(existsSync(join(root, "t10504-deep", "apps", "repo"))).toBe(true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("reapScratch spreads a pass over ticks by its time budget and reports the totals once", async () => {
+  const { reapScratch } = require("../src/resources");
+  const root = mkdtempSync(join(tmpdir(), "noop-reap-budget-"));
+  const old = new Date(Date.now() - 30 * 86400e3);
+  try {
+    for (const n of ["a.log", "b.log", "c.log"]) { writeFileSync(join(root, n), "x"); utimesSync(join(root, n), old, old); }
+    const cfg = { resources: { scratch_dirs: [root] } };
+    // a zero budget still judges one entry per tick, so the pass always ends
+    expect(await reapScratch(cfg, new Set(), false, 0, 0)).toEqual({ removed: 0, bytes: 0, kept: 0 });
+    expect(await reapScratch(cfg, new Set(), false, 6 * 3600_000, 0)).toEqual({ removed: 0, bytes: 0, kept: 0 }); // continues within the interval
+    expect(await reapScratch(cfg, new Set(), false, 6 * 3600_000, 0)).toEqual({ removed: 3, bytes: 3, kept: 0 });
+    expect(await reapScratch(cfg, new Set(), false, 6 * 3600_000, 0)).toEqual({ removed: 0, bytes: 0, kept: 0 }); // next pass waits
+    for (const n of ["d.log", "e.log"]) { writeFileSync(join(root, n), "x"); utimesSync(join(root, n), old, old); }
+    expect(await reapScratch(cfg, new Set(), false, 0, 0)).toEqual({ removed: 0, bytes: 0, kept: 0 });
+    expect(await reapScratch(cfg, new Set(), true, 0, 0)).toEqual({ removed: 2, bytes: 2, kept: 0 }); // force finishes, keeping the totals
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("gitWork reaps checkouts that only ever moved HEAD, such as reviews of a pull or merge request head", async () => {
+  const { gitWork } = require("../src/resources");
+  const { $ } = require("bun");
+  const root = mkdtempSync(join(tmpdir(), "noop-review-"));
+  try {
+    const remote = join(root, "remote.git"), author = join(root, "author");
+    const g = (dir: string, ...a: string[]) => $`git -C ${dir} -c user.name=t -c user.email=t@t -c commit.gpgSign=false ${a}`.quiet();
+    await $`git init -q --bare ${remote}`.quiet();
+    await $`git clone -q ${remote} ${author}`.quiet();
+    await g(author, "commit", "-q", "--allow-empty", "-m", "base");
+    await g(author, "push", "-q", "origin", "HEAD:main");
+    await g(author, "commit", "-q", "--allow-empty", "-m", "pr");
+    await g(author, "push", "-q", "origin", "HEAD:refs/merge-requests/7/head"); // server-side only, no branch has it
+    const review = async (name: string) => {
+      const d = join(root, name);
+      await $`git clone -q ${remote} ${d}`.quiet();
+      await g(d, "fetch", "-q", "origin", "refs/merge-requests/7/head");
+      return d;
+    };
+    const none = async () => [];
+
+    const detached = await review("detached");
+    await g(detached, "checkout", "-q", "FETCH_HEAD");
+    expect(await gitWork(detached, none)).toBe(false); // was "commits" forever: no remote-tracking branch has the head
+    await g(detached, "checkout", "-q", "main");
+    await g(detached, "checkout", "-q", "--detach", "FETCH_HEAD");
+    expect(await gitWork(detached, none)).toBe(false); // moving around is still only moving
+
+    const branch = await review("branch");
+    await g(branch, "checkout", "-q", "-b", "review-7", "FETCH_HEAD");
+    expect(await gitWork(branch, none)).toBe(false);
+    await g(branch, "commit", "-q", "--allow-empty", "-m", "fixup");
+    expect(await gitWork(branch, none)).toBe("commits"); // a commit on top exists nowhere else
+    await g(branch, "checkout", "-q", "--detach", "FETCH_HEAD");
+    expect(await gitWork(branch, none)).toBe("commits"); // ...even after HEAD moves off it
+
+    const stashed = await review("stashed");
+    await g(stashed, "checkout", "-q", "FETCH_HEAD");
+    writeFileSync(join(stashed, "edit.txt"), "x");
+    await g(stashed, "add", "edit.txt");
+    await g(stashed, "stash", "-q");
+    expect(await gitWork(stashed, none)).toBe("commits"); // a stash is work too
+
+    const fetched = await review("fetched");
+    await g(fetched, "fetch", "-q", "origin", "refs/merge-requests/7/head:mr-7");
+    expect(await gitWork(fetched, none)).toBe("commits"); // HEAD never stood on it: no proof either way
+
+    const expired = await review("expired");
+    await g(expired, "checkout", "-q", "FETCH_HEAD");
+    const log = join(expired, ".git", "logs", "HEAD");
+    writeFileSync(log, readFileSync(log, "utf8").split("\n").slice(1).join("\n")); // gc expired the first entries
+    expect(await gitWork(expired, none)).toBe("commits");
+
+    // moving HEAD onto a commit proves nothing about where it was made: these were made here, so they stay
+    const stashReset = await review("stash-reset");
+    writeFileSync(join(stashReset, "wip.txt"), "x");
+    await g(stashReset, "add", "wip.txt");
+    await g(stashReset, "stash", "-q");
+    await g(stashReset, "reset", "-q", "--hard", "stash@{0}");
+    await g(stashReset, "stash", "drop", "-q");
+    expect(await gitWork(stashReset, none)).toBe("commits");
+
+    const plumbed = await review("plumbed");
+    const tree = (await g(plumbed, "rev-parse", "HEAD^{tree}")).stdout.toString().trim();
+    const made = (await g(plumbed, "commit-tree", tree, "-p", "HEAD", "-m", "made here")).stdout.toString().trim();
+    await g(plumbed, "reset", "-q", "--hard", made);
+    expect(await gitWork(plumbed, none)).toBe("commits");
+
+    const ff = await review("ff");
+    const gone = join(root, "gone");
+    await g(ff, "worktree", "add", "-q", "-b", "feat", gone);
+    await g(gone, "commit", "-q", "--allow-empty", "-m", "real work");
+    await g(ff, "worktree", "remove", gone);
+    await g(ff, "merge", "-q", "--ff-only", "feat");
+    expect(await gitWork(ff, none)).toBe("commits"); // made in a worktree that is gone now
+
+    const local = await review("local");
+    const ltree = (await g(local, "rev-parse", "HEAD^{tree}")).stdout.toString().trim();
+    const lmade = (await g(local, "commit-tree", ltree, "-p", "HEAD", "-m", "made here")).stdout.toString().trim();
+    await g(local, "fetch", "-q", ".", lmade); // FETCH_HEAD lists it, but "of ." is no remote
+    await g(local, "checkout", "-q", "FETCH_HEAD");
+    expect(await gitWork(local, none)).toBe("commits");
+
+    const bySha = await review("by-sha");
+    const stree = (await g(bySha, "rev-parse", "HEAD^{tree}")).stdout.toString().trim();
+    const smade = (await g(bySha, "commit-tree", stree, "-p", "HEAD", "-m", "made here")).stdout.toString().trim();
+    await g(bySha, "fetch", "-q", "origin", smade); // already here: nothing transferred, FETCH_HEAD still lists it
+    await g(bySha, "checkout", "-q", "FETCH_HEAD");
+    expect(await gitWork(bySha, none)).toBe("commits");
+
+    const selfRemote = await review("self-remote");
+    const rtree = (await g(selfRemote, "rev-parse", "HEAD^{tree}")).stdout.toString().trim();
+    const rmade = (await g(selfRemote, "commit-tree", rtree, "-p", "HEAD", "-m", "made here")).stdout.toString().trim();
+    await g(selfRemote, "update-ref", "refs/heads/side", rmade);
+    await g(selfRemote, "remote", "add", "self", ".");
+    await g(selfRemote, "fetch", "-q", "--refmap=", "self", "refs/heads/side"); // no refs/remotes/self/side, which would count as pushed
+    await g(selfRemote, "checkout", "-q", "FETCH_HEAD");
+    expect(await gitWork(selfRemote, none)).toBe("commits"); // "fetched" from itself
+
+    const main = await review("main");
+    const wt = join(root, "wt");
+    await g(main, "worktree", "add", "-q", "--detach", wt, "FETCH_HEAD");
+    expect(await gitWork(wt, none)).toBe(false); // removing a linked worktree keeps the shared objects
+    await g(main, "checkout", "-q", "FETCH_HEAD");
+    expect(await gitWork(main, none)).toBe("commits"); // another worktree may have made commits in these objects
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("gitWork only trusts heads FETCH_HEAD lists as fetched from a configured remote", async () => {
+  const { gitWork, fetchUrl } = require("../src/resources");
+  // as git writes them into FETCH_HEAD (seen with git 2.50)
+  expect(fetchUrl("git@github.com:longbridge/nsh.git")).toBe("github.com:longbridge/nsh");
+  expect(fetchUrl("https://oauth2:tok@gitlab.example.com/whale/app.git/")).toBe("https://gitlab.example.com/whale/app");
+  expect(fetchUrl("ssh://git@host:22/a/b.git")).toBe("ssh://host:22/a/b");
+  expect(fetchUrl("/srv/repos/a.git")).toBe("/srv/repos/a");
+  const { $ } = require("bun");
+  const root = mkdtempSync(join(tmpdir(), "noop-fetched-"));
+  try {
+    const remote = join(root, "remote.git"), author = join(root, "author"), other = join(root, "other.git");
+    const g = (dir: string, ...a: string[]) => $`git -C ${dir} -c user.name=t -c user.email=t@t -c commit.gpgSign=false ${a}`.quiet();
+    await $`git init -q --bare ${remote}`.quiet();
+    await $`git init -q --bare ${other}`.quiet();
+    await $`git clone -q ${remote} ${author}`.quiet();
+    await g(author, "commit", "-q", "--allow-empty", "-m", "base");
+    await g(author, "push", "-q", "origin", "HEAD:main");
+    await g(author, "commit", "-q", "--allow-empty", "-m", "pr");
+    await g(author, "push", "-q", other, "HEAD:refs/heads/pr"); // only on a repo that is not this checkout's remote
+    const d = join(root, "d");
+    await $`git clone -q ${remote} ${d}`.quiet();
+    await g(d, "fetch", "-q", other, "pr");
+    await g(d, "checkout", "-q", "FETCH_HEAD");
+    expect(await gitWork(d, async () => [])).toBe("commits");
+    await g(d, "remote", "add", "fork", `file://${other}/`); // FETCH_HEAD wrote the path, the remote is a file:// URL
+    expect(await gitWork(d, async () => [])).toBe("commits");
+    await g(d, "remote", "set-url", "fork", other);
+    expect(await gitWork(d, async () => [])).toBe(false); // ".git" and trailing slashes compare like FETCH_HEAD writes them
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -398,13 +398,74 @@ async function unpushedBranches(dir: string): Promise<string[] | null> {
   return [...out];
 }
 
+/** HEAD reflog entries that only move HEAD to a commit that already exists. Anything else (commit, amend, merge,
+ *  cherry-pick, rebase, revert, am, a bare update-ref) may have made a commit here. */
+const MOVED_ONLY = /^(clone: from |checkout: moving from |reset: moving to |(pull|merge)\b.*: Fast-forward$)/;
+
+/** A remote URL the way `git fetch` writes it into FETCH_HEAD: no user or credentials (`https://u:p@host/x`,
+ *  `git@host:x`), no trailing slashes or `.git`. */
+export const fetchUrl = (url: string) => url.trim().replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/]*@/i, "$1")
+  .replace(/^[^@/:]*@(?=[^/:]+:)/, "").replace(/\/+$/, "").replace(/\.git$/, "");
+
+/** The commits HEAD has stood on in this checkout that came from one of its remotes, if the checkout provably never
+ *  made a commit of its own: its HEAD reflog is complete (the first entry starts from nothing, so gc expired none),
+ *  every entry only moved HEAD (`MOVED_ONLY`; in a linked worktree also the empty message `git worktree add` writes
+ *  when it creates HEAD), it ends at the current HEAD, there is no stash, and no linked worktree shares this repo's
+ *  objects. Moving proves nothing about where a commit was made (a stash or `commit-tree` commit, or one from a
+ *  since-removed worktree, can be checked out or reset to), so a commit also has to be listed in FETCH_HEAD as fetched
+ *  from a configured remote. A checkout made to review a pull or merge request (fetch its head, check it out) passes:
+ *  its commits are on the server even though no remote-tracking branch has them. Reads a few small local files and
+ *  runs two git processes: no network, no object lookups, nothing per ref, so it is cheap inside the daemon tick and
+ *  never lazily fetches in a partial clone. Returns null when not provable. */
+export async function fetchedOnlyHeads(dir: string): Promise<Set<string> | null> {
+  const r = await $`git -C ${dir} rev-parse --git-path logs/HEAD --git-path logs/refs/stash --git-path FETCH_HEAD --git-common-dir HEAD`.quiet().nothrow();
+  if (r.exitCode !== 0) return null;
+  const out = r.stdout.toString().trim().split("\n");
+  const [log, stash, fetchHead, common] = out.slice(0, 4).map((l) => resolve(dir, l));
+  const head = out[4] ?? "";
+  if (!/^[0-9a-f]{40}$/.test(head) || existsSync(stash)) return null;
+  const linked = !lstatSync(join(dir, ".git")).isDirectory();
+  if (!linked && existsSync(join(common, "worktrees")) && readdirSync(join(common, "worktrees")).length) return null;
+  let lines: string[];
+  try { lines = readFileSync(log, "utf8").split("\n").filter(Boolean); } catch { return null; }
+  const seen = new Set<string>();
+  for (const [i, line] of lines.entries()) {
+    const m = line.match(/^([0-9a-f]{40}) ([0-9a-f]{40}) [^\t]*(?:\t(.*))?$/);
+    if (!m) return null;
+    const [, from, to, msg = ""] = m;
+    if (i === 0 ? !/^0{40}$/.test(from) : from !== lines[i - 1].slice(41, 81)) return null; // expired or edited log
+    if (!(MOVED_ONLY.test(msg) || (i === 0 && linked && msg === ""))) return null;
+    seen.add(to);
+  }
+  if (!lines.length || lines[lines.length - 1].slice(41, 81) !== head) return null;
+  // FETCH_HEAD lines: "<sha>\t[not-for-merge]\t<what> of <url>"; a worktree has its own, fetches in the main one land in the
+  // common dir. Only named refs count: the server advertised them. `git fetch origin <sha>` of an object already here
+  // transfers nothing and still lists it ("'<sha>' of <url>"), so a local commit could pass as fetched.
+  const fetched = [...new Set([fetchHead, join(common, "FETCH_HEAD")])].flatMap((f) => { try { return readFileSync(f, "utf8").split("\n"); } catch { return []; } })
+    .map((l) => l.match(/^([0-9a-f]{40})\t[^\t]*\t(.*) of (.+)$/))
+    .filter((m): m is RegExpMatchArray => !!m && seen.has(m[1]) && !/^'[0-9a-f]{40}'$/.test(m[2]));
+  if (!fetched.length) return new Set();
+  const cfg = await $`git -C ${dir} config --get-regexp ${"^remote\\..*\\.url$"}`.quiet().nothrow();
+  const self = new Set([dir, common, dirname(common)].map((p) => fetchUrl(resolve(p))));
+  const remotes = new Set(cfg.stdout.toString().split("\n").filter(Boolean).map((l) => l.replace(/^\S+\s+/, ""))
+    .map((u) => fetchUrl(/^(\.|\/)/.test(u) ? resolve(dir, u) : u)).filter((u) => !self.has(u))); // a remote that is this repo proves nothing
+  return new Set(fetched.filter((m) => remotes.has(fetchUrl(/^(\.|\/)/.test(m[3]) ? resolve(dir, m[3]) : m[3]))).map((m) => m[1]));
+}
+
 export async function gitWork(dir: string, prHeads: PrHeads = ghPrHeads): Promise<ScratchWork> {
   if (brokenWorktree(dir)) return "files";
   const branches = await unpushedBranches(dir);
   if (branches === null) return "commits"; // can't tell: treat as commits, keep it
-  // Squash-merged PRs leave their commits on no remote once the head branch is deleted; they are not lost work.
+  let moved: Set<string> | null | undefined;
   for (const b of branches) {
-    if (b === "HEAD" || !(await onFinishedPr(dir, b, prHeads))) return "commits";
+    // Squash-merged PRs leave their commits on no remote once the head branch is deleted; they are not lost work.
+    if (b !== "HEAD" && await onFinishedPr(dir, b, prHeads)) continue;
+    // A checkout that never made a commit holds none of its own: the detached HEAD, or a branch whose tip HEAD stood
+    // on (e.g. `checkout -b review FETCH_HEAD`), fetched from a remote. A branch HEAD never visited stays unpushed.
+    moved ??= await fetchedOnlyHeads(dir);
+    if (!moved) return "commits";
+    const tip = (await $`git -C ${dir} rev-parse --verify --quiet ${b === "HEAD" ? "HEAD" : `refs/heads/${b}`}`.quiet().nothrow()).stdout.toString().trim();
+    if (!moved.has(tip)) return "commits";
   }
   const st = await $`git -C ${dir} status --porcelain --untracked-files=normal`.quiet().nothrow();
   if (st.exitCode !== 0) return "commits"; // can't tell: keep it
@@ -455,34 +516,53 @@ const scratchRoots = (cfg: Cfg): string[] =>
   (cfg.resources?.scratch_dirs ?? [cfg.resources?.workspace_dir ?? "~/.noop/work", "~/.agent-hub/work"]).map((d: string) => d.replace(/^~/, homedir())).filter(existsSync);
 
 let lastScratchReap = 0;
+/** Dirs of the current reap pass not judged yet, and what the pass did so far. */
+let scratchPass: { dirs: string[]; removed: number; bytes: number; kept: number } | null = null;
 
-/** Removes scratch checkouts/worktrees of closed tasks. Runs at most once per `everyMs` unless forced (low disk). */
-export async function reapScratch(cfg: Cfg, busyRepos: Set<string>, force = false, everyMs = 6 * 3600_000): Promise<{ removed: number; bytes: number; kept: number }> {
+/** Removes scratch checkouts/worktrees of closed tasks. A pass starts at most once per `everyMs` and runs inside the
+ *  daemon tick, so it judges dirs only until `budgetMs` (resources.scratch_reap_ms, default 1 s) is spent and picks up
+ *  the rest on the next ticks: each dir costs a few git processes (about 45 ms each on a busy Mac) and a big one can
+ *  take seconds to delete, and a tick held that long shows the machine offline. Returns the pass totals once it
+ *  finishes, zeros before. `force` (low disk) starts a fresh pass and finishes it now, returning what it freed
+ *  (with what an unfinished pass it replaced had freed). */
+export async function reapScratch(cfg: Cfg, busyRepos: Set<string>, force = false, everyMs = 6 * 3600_000,
+  budgetMs = cfg.resources?.scratch_reap_ms ?? 1000): Promise<{ removed: number; bytes: number; kept: number }> {
   const res = { removed: 0, bytes: 0, kept: 0 };
-  if (!force && Date.now() - lastScratchReap < everyMs) return res;
-  lastScratchReap = Date.now();
+  if (force || (!scratchPass && Date.now() - lastScratchReap >= everyMs)) {
+    lastScratchReap = Date.now();
+    // a forced pass replaces one in flight; keep what that one already freed so it is still reported
+    const done = scratchPass ?? res;
+    scratchPass = { dirs: scratchRoots(cfg).flatMap((root) => readdirSync(root).map((name) => join(root, name))),
+      removed: done.removed, bytes: done.bytes, kept: 0 };
+  }
+  const pass = scratchPass;
+  if (!pass) return res;
   const r = cfg.resources ?? {};
   const open = openTaskIds();
-  for (const root of scratchRoots(cfg)) for (const name of readdirSync(root)) {
-    const dir = join(root, name);
+  const start = Date.now();
+  for (let n = 0; pass.dirs.length && (force || n === 0 || Date.now() - start < budgetMs); n++) { // at least one per tick
+    const dir = pass.dirs.shift()!;
+    const name = dir.split("/").pop() ?? "";
     try {
       // symlinks are left alone
-      if (name.startsWith(".")) continue;
+      if (name.startsWith(".") || !existsSync(dir)) continue;
       const st = lstatSync(dir);
       if (!st.isDirectory()) {
         // loose logs/screenshots/patches agents dropped at the root: kept forever, 760 files (2 GB) on one host
-        if (st.isFile() && ageDays(dir) >= (r.scratch_stale_days ?? 3)) { res.bytes += st.size; rmSync(dir, { force: true }); res.removed++; }
-        else res.kept++;
+        if (st.isFile() && ageDays(dir) >= (r.scratch_stale_days ?? 3)) { pass.bytes += st.size; rmSync(dir, { force: true }); pass.removed++; }
+        else pass.kept++;
         continue;
       }
       const v = await judgeScratch(dir, { open, busy: busyRepos, idleDays: scratchIdleDays(dir),
         minIdleDays: r.scratch_idle_days ?? 7, closedIdleDays: r.scratch_closed_task_days ?? 1, staleDays: r.scratch_stale_days ?? 3 });
-      if (v !== "remove") { res.kept++; continue; }
-      res.bytes += await removeScratch(dir);
-      res.removed++;
-    } catch { res.kept++; }
+      if (v !== "remove") { pass.kept++; continue; }
+      pass.bytes += await removeScratch(dir);
+      pass.removed++;
+    } catch { pass.kept++; }
   }
-  return res;
+  if (pass.dirs.length) return res;
+  scratchPass = null;
+  return { removed: pass.removed, bytes: pass.bytes, kept: pass.kept };
 }
 
 let lastCleanup = 0;
