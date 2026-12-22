@@ -10,7 +10,7 @@
 // Set up from the app (Settings → Discord): the owner creates a bot, invites it with the minimum permissions
 // (DISCORD_PERMISSIONS) and pastes its token, stored as the team's sealed shared key DISCORD_BOT_TOKEN (src/secrets.ts),
 // never in synced data. The rules live in settings.json (`discord`): enabled, guilds[{id,name,channels}], daily_limit,
-// signature. The connection state goes to the settings view as `effective.discord`.
+// signature, mentions (only messages that @mention one of these names are kept; default @NSH and @huacnlee). The connection state goes to the settings view as `effective.discord`.
 //
 // Owner notifications through a Discord bot (src/notify.ts, [notify] discord_*) are separate and unchanged.
 
@@ -25,7 +25,11 @@ export type DiscordEvent = {
   id: string; author: string; name: string; bot: boolean; text: string; at: string; /** message it replies to */ ref?: string;
 };
 export type DiscordGuild = { id: string; name?: string; channels: string[] };
-export type DiscordRules = { enabled: boolean; guilds: DiscordGuild[]; daily_limit: number; signature: string; cli?: string };
+export type DiscordRules = { enabled: boolean; guilds: DiscordGuild[]; daily_limit: number; signature: string; cli?: string;
+  /** only messages that @mention one of these (user name, nickname or role name; the bot always counts) reach the spool */
+  mentions: string[] };
+/** Owner rule (T-16643): only questions that @NSH or @huacnlee need a follow-up; everything else is dropped in code. */
+export const DEFAULT_MENTIONS = ["NSH", "huacnlee"];
 
 export const TOKEN_KEY = "DISCORD_BOT_TOKEN";
 const API = "https://discord.com/api/v10";
@@ -50,6 +54,8 @@ export function discordRules(v: any, full = false): Partial<DiscordRules> {
   else if (full) o.daily_limit = 20;
   if (typeof v?.signature === "string") o.signature = v.signature.slice(0, 120); else if (full) o.signature = "";
   if (v?.cli !== undefined) o.cli = watchCli(v.cli);
+  if (Array.isArray(v?.mentions)) o.mentions = [...new Set(v.mentions.map((x: any) => String(x).trim().replace(/^@/, "")).filter(Boolean))].slice(0, 20) as string[];
+  else if (full) o.mentions = DEFAULT_MENTIONS;
   return o;
 }
 export const discordOn = (cfg: Cfg) => cfg.discord?.enabled === true;
@@ -85,6 +91,8 @@ export type DiscordState = {
   threads?: Record<string, string>;
   /** the bot's own user id */
   self?: string;
+  /** role id → role name, learned from the Gateway (to match role mentions such as @NSH) */
+  roles?: Record<string, string>;
 };
 
 export function readState(): DiscordState {
@@ -110,10 +118,25 @@ export function classify(m: any, cfg: Cfg, s: DiscordState): DiscordEvent | null
   const parent = w.has(m.channel_id) ? m.channel_id : s.threads?.[m.channel_id];
   if (!parent || w.get(parent) !== m.guild_id) return null;
   if (m.author.id === s.self) return null;
+  if (!mentionsWatched(m, cfg, s)) return null; // never spooled: no task, no digest, no AI reads it
   return {
     guild: m.guild_id, channel: m.channel_id, parent, id: m.id, author: m.author.id, name: m.author.global_name || m.author.username || m.author.id,
     bot: !!m.author.bot, text: String(m.content ?? ""), at: m.timestamp ?? new Date().toISOString(), ...(m.message_reference?.message_id ? { ref: m.message_reference.message_id } : {}),
   };
+}
+
+/** Whether the message @mentions the bot, or a user or role whose name is in `discord.mentions`. */
+export function mentionsWatched(m: any, cfg: Cfg, s: DiscordState): boolean {
+  const names = new Set(discordRules(cfg.discord ?? {}, true).mentions!.map((n) => n.toLowerCase()));
+  for (const u of Array.isArray(m.mentions) ? m.mentions : []) {
+    if (s.self && u?.id === s.self) return true;
+    for (const n of [u?.username, u?.global_name, u?.member?.nick]) if (n && names.has(String(n).toLowerCase())) return true;
+  }
+  for (const r of Array.isArray(m.mention_roles) ? m.mention_roles : []) {
+    const n = s.roles?.[r];
+    if (n && names.has(n.toLowerCase())) return true;
+  }
+  return false;
 }
 
 /** Writes the event to disk before anything else, so a restart never loses a message. Bots' messages are kept for the
@@ -309,8 +332,10 @@ export function onDispatch(t: string, d: any, cfg: Cfg, s: DiscordState): Discor
   if (t === "GUILD_CREATE") {
     guilds.set(d.id, { id: d.id, name: d.name, channels: (d.channels ?? []).filter((c: any) => c.type === 0 || c.type === 5 || c.type === 15).map((c: any) => ({ id: c.id, name: c.name, ...(c.type === 15 ? { forum: true } : {}) })) });
     for (const th of d.threads ?? []) if (th.parent_id) (s.threads ??= {})[th.id] = th.parent_id;
+    for (const r of d.roles ?? []) if (r?.id && r.name) (s.roles ??= {})[r.id] = r.name;
     return null;
   }
+  if (t === "GUILD_ROLE_CREATE" || t === "GUILD_ROLE_UPDATE") { if (d.role?.id) (s.roles ??= {})[d.role.id] = d.role.name; return null; }
   if (t === "THREAD_CREATE" || t === "THREAD_UPDATE") { if (d.parent_id) (s.threads ??= {})[d.id] = d.parent_id; return null; }
   if (t === "THREAD_LIST_SYNC") { for (const th of d.threads ?? []) if (th.parent_id) (s.threads ??= {})[th.id] = th.parent_id; return null; }
   if (t === "MESSAGE_CREATE") return classify(d, cfg, s);
