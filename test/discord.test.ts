@@ -48,6 +48,17 @@ test("roadmap, dates, promises and business never go out automatically", () => {
     expect(checkReply({ ...ok, text }, st({ seen: seen() }), cfg, today)).toMatch(/promises|commits|roadmap/);
 });
 
+test("a reply the owner approved on a card skips the automatic limits; a judge, ignored or foreign card does not", () => {
+  const s = st({ seen: seen(), task: "T-1", sent: { [today]: 2 } });
+  const r = { channel: CH, message: "m1", text: "没问题，直接用 nsh add 就可以", decision: "D-1" };
+  expect(checkReply(r, s, cfg, today, { answer: "A", task: "T-1", by: "owner(chat)" })).toBeNull();
+  expect(checkReply(r, s, cfg, today, {})).toMatch(/no owner answer/);
+  expect(checkReply(r, s, cfg, today, { answer: "A", task: "T-1", by: "judge" })).toMatch(/not the owner/);
+  expect(checkReply(r, s, cfg, today, { answer: "A", task: "T-2", by: "owner(chat)" })).toMatch(/another task/);
+  for (const answer of ["C", "忽略"]) expect(checkReply(r, s, cfg, today, { answer, task: "T-1", by: "owner(chat)" })).toMatch(/not to reply/);
+  expect(checkReply(r, st({ task: "T-1" }), cfg, today, { answer: "A", task: "T-1", by: "owner" })).toMatch(/did not come in/); // still only watched messages
+});
+
 test("the daily limit counts automatic replies", () => {
   expect(checkReply(ok, st({ seen: seen(), sent: { [today]: 2 } }), cfg, today)).toMatch(/daily limit of 2/);
 });
@@ -169,6 +180,8 @@ test("Discord end to end: connected, watched messages → one standing task → 
   expect(body).not.toContain("off-topic");
   expect(body).not.toContain("beep");
   expect(body).toContain("noop discord reply");
+  expect(body).toContain("The owner's own rules come first"); // the defaults told agents to answer what the owner wants asked first (T-16683)
+  expect(body).toContain("`grep -i discord`");
 
   const d = digest(true);
   expect(d).toContain("Button press not firing");
