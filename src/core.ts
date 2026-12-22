@@ -354,6 +354,10 @@ export function cliHintPatch(meta: Record<string, string>, per: unknown, suggest
   return { cli_hint: hint };
 }
 
+/** The CLI a community/DM watch task (Settings → Slack / Discord `cli`) runs on: "claude", "codex", or "auto" (the
+ *  member's own policy). A setting, so the owner can move the watches between models without a code change. */
+export const watchCli = (v: unknown): string => (v === "claude" || v === "codex" ? v : "auto");
+
 /** The agent CLIs Noop can run tasks with; the default is Claude, then Codex. */
 export const AGENT_CLIS = ["claude", "codex"];
 /** How a CLI is called in the app and in notices. */
