@@ -3383,7 +3383,8 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
     /** Closes the sheet, then does what the row is for. */
     const then = (work: () => void) => () => { open.set(false); work(); };
     const icon = (name: IconName) => <Icon name={name} size={20} tint={colors.muted} />;
-    const heading = { fontSize: 20, fontWeight: "600", color: colors.text, numberOfLines: 1 } as const;
+    // A component, so its color follows the appearance as it is switched on the sheet itself.
+    const Heading = (p: { text: string }) => <Text style={{ fontSize: 20, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{p.text}</Text>;
     return (
       <>
         <View role="button" testID="user-menu" accessibilityLabel={menuLabel()} onPress={show} activeStyle={hovered()} style={triggerStyle()}>
@@ -3402,7 +3403,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
             <If when={page() === "language"} else={
               <View style={{ gap: 16 }}>
                 <View style={{ gap: 2, paddingHorizontal: 20, paddingTop: 4 }}>
-                  <Text style={heading}>{account() || L("Account", "账户")}</Text>
+                  <Heading text={account() || L("Account", "账户")} />
                   <If when={revealed() && email()}>
                     <Text style={{ fontSize: 14, color: colors.muted, numberOfLines: 1 }}>{email()}</Text>
                   </If>
@@ -3425,7 +3426,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
                       style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 }}>
                       <Icon name="back" size={20} tint={colors.text} />
                     </View>
-                    <Text style={heading}>{L("Language", "语言")}</Text>
+                    <Heading text={L("Language", "语言")} />
                   </View>
                   <Section glass>
                     <Choices label={L("Language", "语言")}

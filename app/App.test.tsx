@@ -248,6 +248,10 @@ describe("login", () => {
     await app.press("id:theme-dark");
     expect(app.storage()["hub.theme"]).toBe("dark");
     expect(app.accessibility("id:theme-dark")?.selected).toBe(true);
+    // The title follows the appearance as it is switched, or it is white on the light sheet.
+    const dark = app.spanStyle("id:user-sheet >> text:Account").color;
+    await app.press("id:theme-light");
+    await app.waitUntil(() => app.spanStyle("id:user-sheet >> text:Account").color !== dark);
     // Auto follows the system again: no appearance of its own is kept.
     await app.press("id:theme-system");
     expect(app.storage()["hub.theme"]).toBeUndefined();
