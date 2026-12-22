@@ -236,7 +236,7 @@ test("gitWork reaps checkouts that only ever moved HEAD, such as reviews of a pu
   try {
     const remote = join(root, "remote.git"), author = join(root, "author");
     const g = (dir: string, ...a: string[]) => $`git -C ${dir} -c user.name=t -c user.email=t@t -c commit.gpgSign=false ${a}`.quiet();
-    await $`git init -q --bare ${remote}`.quiet();
+    await $`git init -q --bare --initial-branch=main ${remote}`.quiet(); // runners differ on the default branch; clones must check main out
     await $`git clone -q ${remote} ${author}`.quiet();
     await g(author, "commit", "-q", "--allow-empty", "-m", "base");
     await g(author, "push", "-q", "origin", "HEAD:main");
@@ -349,7 +349,7 @@ test("gitWork only trusts heads FETCH_HEAD lists as fetched from a configured re
   try {
     const remote = join(root, "remote.git"), author = join(root, "author"), other = join(root, "other.git");
     const g = (dir: string, ...a: string[]) => $`git -C ${dir} -c user.name=t -c user.email=t@t -c commit.gpgSign=false ${a}`.quiet();
-    await $`git init -q --bare ${remote}`.quiet();
+    await $`git init -q --bare --initial-branch=main ${remote}`.quiet(); // runners differ on the default branch; clones must check main out
     await $`git init -q --bare ${other}`.quiet();
     await $`git clone -q ${remote} ${author}`.quiet();
     await g(author, "commit", "-q", "--allow-empty", "-m", "base");
@@ -374,7 +374,7 @@ test("gitWork treats broken worktrees as files and merged or closed PR branches 
   const root = mkdtempSync(join(tmpdir(), "noop-gitwork-"));
   try {
     const remote = join(root, "remote.git"), clone = join(root, "clone");
-    await $`git init -q --bare ${remote}`.quiet();
+    await $`git init -q --bare --initial-branch=main ${remote}`.quiet(); // runners differ on the default branch; clones must check main out
     await $`git clone -q ${remote} ${clone}`.quiet();
     const git = (...a: string[]) => $`git -C ${clone} -c user.name=t -c user.email=t@t -c commit.gpgSign=false ${a}`.quiet();
     await git("commit", "-q", "--allow-empty", "-m", "base");
