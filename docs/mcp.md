@@ -25,7 +25,7 @@ in the Noop app, and receive live events.
 
 Not exposed: merge, release, settings, machine credentials.
 
-The tools are defined and implemented once, in `cloud/src/tools.ts`; the chat brain on the primary (`src/brain.ts`) uses
+The tools are defined and implemented once, in `backend/cloud/src/tools.ts`; the chat brain on the primary (`backend/src/brain.ts`) uses
 the same module. Over MCP, reads come from the Worker's mirror of the data files; writes other than `send_message` /
 `answer_decision` are queued on the owner→fleet inbox and performed by the primary daemon (it owns the data), so they
 answer `{queued: true}` and show up in the feed within seconds.
@@ -84,6 +84,6 @@ deep research (`search` / `fetch`).
 ```sh
 npx @modelcontextprotocol/inspector            # UI: Streamable HTTP, URL https://<your-noop>/mcp, OAuth flow
 # local end to end against wrangler dev:
-cd cloud && bunx wrangler dev --port 8799 --var HUB_TOKEN:machinetok
-BASE=http://localhost:8799 TOKEN=machinetok bun test/cloud-auth/mcp-e2e.ts
+(cd backend/cloud && bunx wrangler dev --port 8799 --var HUB_TOKEN:machinetok) &
+BASE=http://localhost:8799 TOKEN=machinetok bun backend/test/cloud-auth/mcp-e2e.ts
 ```
