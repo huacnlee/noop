@@ -3412,7 +3412,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
                 <Section glass>
                   <SetRow first label={L("Settings", "设置")} leading={icon("settings")} inset={48} chevron onPress={then(props.onSettings)} testID="settings" />
                   <SetRow label={L("Memory", "记忆")} leading={icon("scroll")} inset={48} chevron onPress={then(props.onRules)} testID="menu-memory" />
-                  <SetRow label={L("Language", "语言")} leading={icon("globe")} inset={48} value={LANGS.find((l) => l.id === lang())?.label} chevron onPress={() => page.set("language")} testID="menu-language" />
+                  <SetRow glass label={L("Language", "语言")} leading={icon("globe")} inset={48} value={LANGS.find((l) => l.id === lang())?.label} chevron onPress={() => page.set("language")} testID="menu-language" />
                   <If when={unread()}>
                     <SetRow label={L("Mark all as read", "全部已读")} leading={icon("check")} inset={48} onPress={then(props.reads.all)} testID="mark-all-read" />
                   </If>
@@ -5531,6 +5531,8 @@ function SetRow(props: {
   /** Under the label and detail (a progress line). */
   below?: JSX.Element;
   inset?: number;
+  /** On a glass sheet, whose dark material is too light for the faint tone: the value is a wash of the text. */
+  glass?: boolean;
   disabled?: boolean;
   onPress?: () => void;
   testID?: string;
@@ -5572,7 +5574,7 @@ function SetRow(props: {
         {props.below}
       </View>
       <If when={props.value}>
-        <Text style={{ flexShrink: 1, fontSize: 15, color: colors.faint, numberOfLines: 1 }}>{props.value}</Text>
+        <Text style={{ flexShrink: 1, fontSize: 15, color: props.glass ? alpha(colors.text, 0.85) : colors.faint, numberOfLines: 1 }}>{props.value}</Text>
       </If>
       {props.trailing}
       <If when={props.chevron}>

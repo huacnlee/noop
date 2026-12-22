@@ -91,7 +91,8 @@ export function Segmented<T extends string>(props: {
                 numberOfLines: 1,
                 fontSize: props.glass ? 15 : pointer ? 12 : props.size === "small" ? 13 : 14,
                 fontWeight: "500",
-                color: props.value === option().value ? colors.text : colors.muted,
+                // Glass: every label in the text color, as the system's control; the muted one is lost on dark glass.
+                color: props.glass || props.value === option().value ? colors.text : colors.muted,
               }}
             >
               {option().label}
