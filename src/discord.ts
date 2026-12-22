@@ -224,9 +224,9 @@ export function checkReply(r: ReplyReq, s: DiscordState, cfg: Cfg, today: string
   return null;
 }
 
-/** The text that goes out: the reply, then the signature; Discord caps a message at 2000 characters. */
+/** The text that goes out: the reply, then the signature on the next line (no blank line, owner 2026-12-23); Discord caps a message at 2000 characters. */
 export function replyContent(text: string, sig: string): string {
-  const tail = `\n\n-# ${sig}`; // -# = Discord's small muted text
+  const tail = `\n-# ${sig}`; // -# = Discord's small muted text
   const body = text.trim();
   return (body.length + tail.length > 2000 ? body.slice(0, 1997 - tail.length) + "…" : body) + tail;
 }

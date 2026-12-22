@@ -56,7 +56,7 @@ test("every reply is signed, as small text, within Discord's 2000 characters", (
   expect(signature({}, "claude-opus-5-5")).toBe("🤖 Noop · Opus 5.5 acting for the maintainers");
   expect(signature({ discord: { signature: "— NSH bot" } })).toBe("— NSH bot");
   expect(signature({ discord: { signature: "  " } }, "claude-sonnet-5-5")).toContain("Sonnet 5.5");
-  expect(replyContent("hi", "sig")).toBe("hi\n\n-# sig");
+  expect(replyContent("hi", "sig")).toBe("hi\n-# sig");
   const long = replyContent("x".repeat(5000), "sig");
   expect(long.length).toBeLessThanOrEqual(2000);
   expect(long.endsWith("-# sig")).toBe(true);
