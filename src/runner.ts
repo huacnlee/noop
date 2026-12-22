@@ -16,6 +16,8 @@ import { channelPrompt } from "./channels";
 import { claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../app/mcp-servers";
 import { accountEnv, claudeAuthArgs, onAccounts } from "./accounts";
 import { sharedSecrets } from "./secrets";
+import { slackDir } from "./slack";
+import { discordDir } from "./discord";
 
 export type Result = {
   status: "done" | "needs_decision" | "failed" | "delegated" | "waiting";
@@ -173,7 +175,9 @@ function rosterLine(): string {
  *  `workDirs` is the owner's `[resources].work_dirs`: wherever they keep their repos, not only the default `~/work`. */
 export function codexWritableDirs(home = homedir(), workDirs: string[] = [], root = ROOT): string[] {
   const configured = workDirs.map((d) => d.replace(/^~/, home));
-  const dirs = [join(home, "work"), join(home, ".noop", "work"), join(home, ".agent-hub", "work"), root, join(root, "..", "feed"), join(home, ".cargo"), ...configured];
+  const dirs = [join(home, "work"), join(home, ".noop", "work"), join(home, ".agent-hub", "work"), root, join(root, "..", "feed"), join(home, ".cargo"),
+    slackDir(), discordDir(), // `noop slack|discord reply` records what it sent there
+    ...configured];
   const real = dirs.filter((d) => existsSync(d)).map((d) => realpathSync(d));
   return [...new Set(real)];
 }
