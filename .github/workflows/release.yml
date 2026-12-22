@@ -1,6 +1,6 @@
 # Packages the client apps. A tag `vX.Y.Z` publishes them as a GitHub release; pull requests touching this and
 # running it by hand only build them (workflow artifacts). Asset names carry no version, so
-# `releases/latest/download/<asset>`, which install-client.sh, install-client.ps1 and src/webclient.ts use, always resolves.
+# `releases/latest/download/<asset>`, which install-client.sh, install-client.ps1 and backend/src/webclient.ts use, always resolves.
 name: release
 on:
   push:
@@ -19,7 +19,7 @@ on:
       - install-client.sh
       - install-client.ps1
       - nsh.json
-      - app/build-web.sh
+      - scripts/build-web.sh
   workflow_dispatch:
 
 permissions:
@@ -82,7 +82,7 @@ jobs:
           args=(--build "$GITHUB_RUN_NUMBER")
           [ "$GITHUB_REF_TYPE" != tag ] || args+=(--app-version "${GITHUB_REF_NAME#v}")
           # Settings › Version shows the release the app was built for.
-          [ "$GITHUB_REF_TYPE" != tag ] || printf 'export const CLIENT_VERSION = "%s";\n' "${GITHUB_REF_NAME#v}" > app/version.ts
+          [ "$GITHUB_REF_TYPE" != tag ] || printf 'export const CLIENT_VERSION = "%s";\n' "${GITHUB_REF_NAME#v}" > src/state/version.ts
           out="$RUNNER_TEMP/out"
           mkdir -p assets
           if [ "$TARGET" = android ]; then
@@ -97,8 +97,8 @@ jobs:
             fi
           fi
           if [ "$TARGET" = web ]; then
-            app/build-web.sh "${args[@]}"
-            tar -czf "assets/$ASSET" -C app/dist/web/noop .
+            scripts/build-web.sh "${args[@]}"
+            tar -czf "assets/$ASSET" -C dist/web/noop .
             ls -l assets
             exit 0
           fi
@@ -247,7 +247,7 @@ jobs:
           NSH_STORE_PACKAGE_CERT: ${{ secrets.NSH_STORE_PACKAGE_CERT }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          printf 'export const CLIENT_VERSION = "%s";\n' "$version" > app/version.ts
+          printf 'export const CLIENT_VERSION = "%s";\n' "$version" > src/state/version.ts
           keys="$RUNNER_TEMP/keys"
           trap 'rm -rf "$keys"' EXIT
           (umask 077 && mkdir -p "$keys" && printf '%s\n' "$NSH_PACKAGE_KEY" > "$keys/release.secret")
