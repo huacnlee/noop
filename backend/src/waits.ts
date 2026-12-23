@@ -86,6 +86,19 @@ const NEEDS_OWNER = /(?<!不)需要老板处理\**[：:]/;
 export const isNoChangeRoutine = (source: string | undefined, summary: string) =>
   /^routine:/.test(source ?? "") && NO_CHANGE.test(summary) && !NEEDS_OWNER.test(summary);
 
+const FOLLOW_UP_AT = /(?:^|\n\n)## Owner follow-up \d{4}-\d{2}-\d{2}T/g;
+const RUN_AT = /\n\n## Run \d{4}-\d{2}-\d{2}T/;
+/** Whether a run that started from this task text answers a message the owner added (brain.ts writes them): no run since
+ *  that message has reported back. A split into sub-tasks and a checkpoint at the work limit reported nothing yet. */
+export function answersFollowUp(body: string): boolean {
+  const last = [...body.matchAll(FOLLOW_UP_AT)].pop();
+  if (!last) return false;
+  return body.slice(last.index).split(RUN_AT).slice(1)
+    .every((run) => /^[^\n]*\n\*\*delegated\*\*/.test(run) || run.includes(`\n**Waiting on:** ${CHECKPOINT_WAIT}`));
+}
+/** How the wait of a checkpoint without a structured result starts (checkpointFallback). */
+export const CHECKPOINT_WAIT = "checkpoint saved";
+
 /** Re-parked on the same thing after a wake: nothing changed, so it is not news for the owner's channel. */
 export const sameWaitAgain = (meta: { resumed?: string; waiting_on?: string; wakes?: string }, waitingOn: string | undefined) =>
   meta.resumed === "yes" && (meta.waiting_on ?? "").trim() !== "" && (meta.waiting_on ?? "").trim() === (waitingOn ?? "").trim();
