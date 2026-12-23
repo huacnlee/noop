@@ -17,7 +17,7 @@
 
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
-import { type Cfg, HOME_DIR, journal, loadConfig, newTask, now, P, readDoc, writeDoc } from "./core";
+import { type Cfg, HOME_DIR, isPrimary, journal, loadConfig, newTask, now, P, readDoc, writeDoc } from "./core";
 import { cachedSecrets, sharedSecrets } from "./secrets";
 
 export type SlackEvent = { channel: string; ts: string; thread: string; user: string; dm: boolean; mention: boolean; self: boolean; text: string };
@@ -381,7 +381,7 @@ export function checkSend(r: SendReq, s: SlackState, cfg: Cfg, today: string): s
 }
 
 /** A new message in a channel, with an image or not. `name` is what Slack calls the channel; `changed` is when the image
- *  file was last written (ms), undefined when it is not there. */
+ *  file was last changed (ms), undefined when it is not there. */
 export type PostReq = { channel: string; text: string; image?: string; decision?: string };
 
 /** Returns why a new channel message may not be posted, or null when it may. Everyone in the channel reads it, so there is
@@ -462,6 +462,10 @@ export function posted(s: SlackState, ts: string, before: SlackState) {
   }
 }
 
+/** Whether Slack turned the post down, so nothing was posted. Any other failure may have posted it: no answer, or one of
+ *  the errors Slack says can come after part of the work was done. */
+const notPosted = (e: unknown) => /^slack (?:chat\.postMessage|files\.completeUploadExternal): (?!internal_error|fatal_error|service_unavailable|request_timeout|\d)/.test(String((e as Error)?.message));
+
 /** `noop slack reply`: the only way an agent posts to Slack. */
 export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<string> {
   await sharedSecrets(cfg);
@@ -494,8 +498,8 @@ export async function replyCmd(cfg: Cfg, r: ReplyReq, host: string): Promise<str
   if (why) { journal(host, `🚫 Slack reply refused in ${k}: ${why}`); throw new Error(`refused: ${why}`); }
   // the run that calls this is told its agent and model (runAgent), so the signature names them as on GitHub
   const ts = await c.send(r.channel, replyBlocks(r.text, signature(cfg, self, process.env.NOOP_AGENT || "lead", process.env.NOOP_MODEL)), r.thread).catch((e) => {
-    // Slack said no: nothing was posted. Any other failure may have posted it, so the thread stays closed to Noop
-    if (/^slack chat\.postMessage:/.test(String((e as Error)?.message))) updateState((s) => { if (s.threads[k]?.replied === sending) delete s.threads[k]!.replied; });
+    // a reply that may be there keeps the thread closed to Noop
+    if (notPosted(e)) updateState((s) => { if (s.threads[k]?.replied === sending) delete s.threads[k]!.replied; });
     throw e;
   });
   updateState((s) => {
@@ -533,6 +537,9 @@ export async function sendCmd(cfg: Cfg, r: SendReq, host: string): Promise<strin
   return ts;
 }
 
+/** When the file was last written or moved there (ms; a move or `cp -p` keeps the old mtime), undefined when it is not there. */
+const changedAt = (f: string) => { const st = statSync(f, { throwIfNoEntry: false }); return st && Math.max(st.mtimeMs, st.ctimeMs); };
+
 /** Uploads an image for `files.completeUploadExternal` to share; nobody sees it until then. Returns its file ID. */
 async function upload(user: string, bytes: Uint8Array<ArrayBuffer>, filename: string): Promise<string> {
   const u = await slackApi(user, "files.getUploadURLExternal", { filename, length: bytes.length }).catch((e) => {
@@ -546,6 +553,8 @@ async function upload(user: string, bytes: Uint8Array<ArrayBuffer>, filename: st
 /** `noop slack send --channel`: a new message in a channel, with an image or not, only as an owner's card showed it.
  *  Returns its ts, or "" when Slack took it but does not list it yet. */
 export async function postCmd(cfg: Cfg, r: PostReq, host: string, every = 1000): Promise<string> {
+  // spent cards and the threads the listener follows are kept on the primary only
+  if (!isPrimary(cfg, host)) throw new Error("refused: only the primary machine posts to channels; run this there");
   await sharedSecrets(cfg);
   const c = client(cfg), user = slackTokens(cfg).user!;
   const self = await c.self();
@@ -553,7 +562,7 @@ export async function postCmd(cfg: Cfg, r: PostReq, host: string, every = 1000):
   const decision = answeredCard(r.decision);
   // the card is spent in the same step that checks it, before the post: two runs cannot both send
   const why = updateState((s) => {
-    const no = checkPost(r, room.name ?? "", r.image && existsSync(r.image) ? statSync(r.image).mtimeMs : undefined, s, cfg, decision);
+    const no = checkPost(r, room.name ?? "", r.image ? changedAt(r.image) : undefined, s, cfg, decision);
     if (!no) s.cards = [...(s.cards ?? []), r.decision!].slice(-500);
     return no;
   });
@@ -574,8 +583,8 @@ export async function postCmd(cfg: Cfg, r: PostReq, host: string, every = 1000):
       }
     }
   } catch (e) {
-    // nothing was posted: the card may be used again. A post Slack did not answer may be there, so its card stays spent
-    if (!publishing || /^slack (?:chat\.postMessage|files\.completeUploadExternal):/.test(String((e as Error)?.message))) updateState((s) => { s.cards = s.cards?.filter((x) => x !== r.decision); });
+    // nothing was posted: the card may be used again. For a post that may be there it stays spent
+    if (!publishing || notPosted(e)) updateState((s) => { s.cards = s.cards?.filter((x) => x !== r.decision); });
     throw e;
   }
   const day = new Date().toISOString().slice(0, 10);

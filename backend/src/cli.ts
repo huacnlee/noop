@@ -1876,7 +1876,7 @@ async function main() {
         return;
       }
       if (rest[0] === "send" && v.channel && !v.to && text) { // a new message in a channel, as an owner's card showed it
-        try { console.log((await postCmd(cfg, { channel: v.channel, text, image: v.image, decision: v.decision }, hostName(cfg))) || "sent; Slack does not list it yet, look in the channel"); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
+        try { console.log((await postCmd(cfg, { channel: v.channel, text, image: v.image, decision: v.decision }, hostName(cfg))) || "sent, but Slack does not list it yet: look in the channel; answers under it may not reach Noop"); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
         return;
       }
       if (rest[0] === "send" && v.to && text && !v.channel && !v.image) { // noop slack send --to <contact> --text …: only to [slack] contacts

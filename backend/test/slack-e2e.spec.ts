@@ -3,7 +3,7 @@
 // Covers what the owner checks in a real workspace: the status turns connected, DMs and @mentions go to one standing task,
 // a fact reply goes out once per thread, and nothing is posted where the owner already answered.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { P } from "../src/core";
 import { postCmd, readState, updateState, replyCmd, sendCmd, slackDir, slackStatus, superviseSlack } from "../src/slack";
@@ -20,7 +20,7 @@ const realFetch = globalThis.fetch;
 let n = 100;
 const images: { id: string; bytes: number; filename: string }[] = [];
 let uploads: "ok" | "missing_scope" | "http500" = "ok"; // what happens to an image upload
-let share: "ok" | "invalid_blocks" | "cut" = "ok"; // and to sharing it
+let share: "ok" | "invalid_blocks" | "internal_error" | "cut" = "ok"; // and to sharing it
 let down = false; // posts to D8 fail without an answer from Slack
 
 const until = async (cond: () => boolean, ms = 10_000) => {
@@ -64,7 +64,7 @@ beforeAll(async () => {
       return ok({ upload_url: "https://files.slack.com/upload/F1", file_id: "F1", length: p.length });
     }
     if (method === "files.completeUploadExternal") {
-      if (share === "invalid_blocks") return Response.json({ ok: false, error: "invalid_blocks" });
+      if (share === "invalid_blocks" || share === "internal_error") return Response.json({ ok: false, error: share });
       if (share === "cut") throw new Error("connection reset");
       const ts = `${++n}.0`, text = JSON.parse(p.blocks!).map((b: any) => b.text?.text ?? b.elements[0].text).join("\n");
       setTimeout(() => (history[p.channel_id!] ??= []).unshift({ ts, user: OWNER, text, files: JSON.parse(p.files!) }), 30); // shared a moment later
@@ -240,7 +240,7 @@ test("noop slack send opens a DM with a listed contact and posts once, signed; a
 });
 
 test("noop slack send --channel posts the image and text of the owner's card once, and answers under it reach Noop", async () => {
-  const cfg = { slack: { enabled: true, channels: ["C1"], daily_limit: 5 } };
+  const cfg = { fleet: { primary: "test-host" }, slack: { enabled: true, channels: ["C1"], daily_limit: 5 } };
   const image = join(slackDir(), "design.PNG"), text = "其实也是经历了这样失败的过程的";
   writeFileSync(image, "0123456789");
   mkdirSync(P("decisions", "closed"), { recursive: true });
@@ -269,11 +269,19 @@ test("noop slack send --channel posts the image and text of the owner's card onc
   // an answer under it is the owner's business, as under their own message
   push({ channel: "C5", channel_type: "channel", thread_ts: ts, user: PEER, text: "哪一版最后用了？" });
   await until(() => !!batchTask() && readFileSync(batchTask(), "utf8").includes("哪一版最后用了"));
-  // a share Slack did not answer may be there: its card stays spent
-  card("D-9903"); share = "cut";
-  await expect(postCmd(cfg, { ...r, decision: "D-9903" }, "test-host", 20)).rejects.toThrow("connection reset");
-  share = "ok";
-  await expect(postCmd(cfg, { ...r, decision: "D-9903" }, "test-host", 20)).rejects.toThrow("already sent");
+  // a share that may be there keeps its card spent: no answer, or an error Slack can give after sharing it
+  for (const [id, how, error] of [["D-9903", "cut", "connection reset"], ["D-9905", "internal_error", "internal_error"]] as const) {
+    card(id); share = how;
+    await expect(postCmd(cfg, { ...r, decision: id }, "test-host", 20)).rejects.toThrow(error);
+    share = "ok";
+    await expect(postCmd(cfg, { ...r, decision: id }, "test-host", 20)).rejects.toThrow("already sent");
+  }
+  // another image moved over the one on the card, with its old mtime
+  card("D-9906"); await Bun.sleep(1100);
+  const other = join(slackDir(), "other.png");
+  writeFileSync(other, "other"); utimesSync(other, 1, 1); renameSync(other, image);
+  await expect(postCmd(cfg, { ...r, decision: "D-9906" }, "test-host", 20)).rejects.toThrow("changed after");
+  await expect(postCmd({ ...cfg, fleet: { primary: "elsewhere" } }, r, "test-host", 20)).rejects.toThrow("only the primary");
   // text alone
   card("D-9904", "");
   await postCmd(cfg, { channel: "C5", text, decision: "D-9904" }, "test-host", 20);
