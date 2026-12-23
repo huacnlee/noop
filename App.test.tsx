@@ -3393,6 +3393,8 @@ describe("commands", () => {
         await app.waitFor(`id:${id}-agent-codex,claude >> text:Codex first, then Claude on failure or when out of quota`);
         await app.press(`id:${id}-agent-codex,claude`);
         await app.waitFor(`id:${id}-agent-menu >> text:Codex → Claude`);
+        // the closing menu still covers its button
+        await app.waitUntil(() => !app.shows(`id:${id}-agent-default`));
         expect(puts.pop()).toEqual({ [id]: { cli: ["codex", "claude"] } });
         // the other one keeps its own
         expect(current[id === "slack" ? "discord" : "slack"].cli).toEqual(id === "slack" ? undefined : []);
