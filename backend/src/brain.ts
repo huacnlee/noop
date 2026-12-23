@@ -119,7 +119,7 @@ export function dataActs(host: string, io = { pull: _pull, push: _commitPush }):
       const f = findTask(op.id, ["inbox", "waiting", "blocked"]);
       if (!f) return { ok: false, error: `${op.id} is not queued, waiting or blocked` };
       const { meta, body } = readDoc(f);
-      const next = { ...meta, agent: op.agent || meta.agent, host: op.host || meta.host };
+      const next: Record<string, string> = { ...meta, agent: op.agent || meta.agent, host: op.host || meta.host };
       if (op.host) { // agents pin a machine as a `host:` tag; the owner's choice replaces that pin too
         next.requires = (meta.requires ?? "").split(",").map((r) => r.trim()).filter((r) => r && !r.startsWith("host:")).join(",");
         next.soft_pins = "";
