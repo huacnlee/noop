@@ -769,6 +769,16 @@ export function restartAllowed(force = false, file = LAST_RESTART(), t = Date.no
   if (force) return true;
   try { return t - Date.parse(readFileSync(file, "utf8").trim()) >= minGapMs; } catch { return true; }
 }
+const LAST_UPDATE_CHECK = () => P("logs", "last-update-check");
+/** Whether to look for new framework code now. An idle host looks every `everyMs`. A host that is never idle used to
+ *  never look at all (huacnlee-omarchy-lb, 2026-12-23: 10 hours and 12 commits behind): after `busyMs` without a check
+ *  it looks anyway, and a new version then lets the running work finish and starts nothing new until the restart.
+ *  `last` survives a restart, so a daemon that keeps being restarted under load gets there too. */
+export function updateDue(o: { running: number; last: number; everyMs: number; busyMs: number; now?: number }): boolean {
+  return (o.now ?? Date.now()) - o.last > (o.running > 0 ? Math.max(o.busyMs, o.everyMs) : o.everyMs);
+}
+const noteUpdateCheck = () => { try { mkdirSync(P("logs"), { recursive: true }); writeFileSync(LAST_UPDATE_CHECK(), now()); } catch {} };
+const lastUpdateCheck = (): number => { try { return Date.parse(readFileSync(LAST_UPDATE_CHECK(), "utf8").trim()) || 0; } catch { return 0; } };
 async function drainAndExit(why: string, host: string) {
   if (draining) return;
   draining = true;
@@ -1520,6 +1530,8 @@ async function daemon(cfg: Cfg) {
   // a stray rejection (a voided notify/medic) used to kill the process → systemd restart → running work requeued
   process.on("unhandledRejection", (e) => console.error("unhandled rejection", e));
   process.on("uncaughtException", (e) => console.error("uncaught exception", e));
+  // the first check comes as soon as the host is idle, whatever the file says; the file only times the busy one
+  if (!lastUpdateCheck()) noteUpdateCheck();
   let lastUpdate = 0, failures = 0;
   for (;;) {
     const c = loadConfig();
@@ -1541,11 +1553,13 @@ async function daemon(cfg: Cfg) {
       console.error("tick failed", e);
       if (++failures >= 3) void medic(`noop daemon: ${failures} consecutive tick failures on ${host}.\n${(e as Error)?.stack ?? e}`, c, { auto: true, kind: "daemon" });
     }
-    // self-update only when idle and not restarted within the hour; otherwise check again next tick
-    if (!draining && running === 0 && restartAllowed() && Date.now() - lastUpdate > (c.update?.check_minutes ?? 30) * 60_000) {
+    // self-update when idle, or when this host has been busy for hours; never within an hour of the last restart or during a measurement
+    if (!draining && restartAllowed() && !leaseHeld() && updateDue({ running, last: running ? lastUpdateCheck() : lastUpdate,
+      everyMs: (c.update?.check_minutes ?? 30) * 60_000, busyMs: (c.update?.busy_hours ?? 6) * 3600_000 })) {
       lastUpdate = Date.now();
-      if (await selfUpdate({ busy: running }).catch(() => false)) {
-        journal(host, "⬆️ framework self-updated; restarting when workers finish");
+      noteUpdateCheck();
+      if (await selfUpdate().catch(() => false)) {
+        journal(host, `⬆️ framework self-updated; restarting ${running ? `after ${running} running task(s)` : "now"}`);
         void drainAndExit("self-update", host); // service manager restarts us on the new code
       }
     }
