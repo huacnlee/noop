@@ -759,6 +759,8 @@ Done when each task above is running, can run on a listed machine, or waits on t
 let running = 0;
 /** Set when the daemon is asked to stop or restart: running agents finish first instead of being killed and redone. */
 let draining = false;
+/** A new version is being tested while tasks run: start no benchmark beside its test suite. */
+let updating = false;
 const RESTART_FLAG = () => P("..", "restart-requested");
 /** Follow-up work a finished task still owes (retry bookkeeping etc.): drain waits for it too. */
 const inflight = new Set<Promise<unknown>>();
@@ -1201,7 +1203,7 @@ export async function tick(cfg: Cfg, background = false) {
       if (!startable.has(k)) startable.set(k, !!taskAccount(cfg, m));
       return startable.get(k)!;
     };
-    const benchBusy = running > 0 && !!benchRunning(host, runningIds);
+    const benchBusy = updating || (running > 0 && !!benchRunning(host, runningIds));
     // a task still running here can be queued again by a host that thinks this one is offline: never start it twice
     // An excluded exclusive task waits until the tasks started after it finish; its claim just failed anyway.
     const untried = (m: Record<string, string>) => !tried.has(m.id);
@@ -1532,7 +1534,7 @@ async function daemon(cfg: Cfg) {
   process.on("uncaughtException", (e) => console.error("uncaught exception", e));
   // the first check comes as soon as the host is idle, whatever the file says; the file only times the busy one
   if (!lastUpdateCheck()) noteUpdateCheck();
-  let lastUpdate = 0, failures = 0, updating = false;
+  let lastUpdate = 0, failures = 0;
   for (;;) {
     const c = loadConfig();
     // restore the sleep block if its helper was killed; report only a change, never every tick
@@ -1559,12 +1561,12 @@ async function daemon(cfg: Cfg) {
       lastUpdate = Date.now();
       noteUpdateCheck();
       updating = true;
-      const update = selfUpdate().catch(() => false).then((updated) => {
+      const update = track(selfUpdate().catch(() => false).then((updated) => { // tracked: a stop waits, so untested code never stays
         updating = false;
         if (!updated || draining) return;
         journal(host, `⬆️ framework self-updated; restarting ${running ? `after ${running} running task(s)` : "now"}`);
         void drainAndExit("self-update", host); // service manager restarts us on the new code
-      });
+      }));
       // Testing the new code can take half an hour. With tasks running the loop goes on, or the missing heartbeat makes
       // this host look offline and its tasks start again on another one; an idle host waits, so nothing starts mid-swap.
       if (!running) await update;
