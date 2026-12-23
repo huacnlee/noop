@@ -89,15 +89,16 @@ export const isNoChangeRoutine = (source: string | undefined, summary: string) =
 const FOLLOW_UP_AT = /(?:^|\n\n)## Owner follow-up \d{4}-\d{2}-\d{2}T/g;
 const RUN_AT = /\n\n## Run \d{4}-\d{2}-\d{2}T/;
 /** Whether a run that started from this task text answers a message the owner added (brain.ts writes them): no run since
- *  that message has reported back. A split into sub-tasks and a checkpoint at the work limit reported nothing yet. */
+ *  that message has given its result. A split into sub-tasks, a card (the judge may answer it unseen) and a checkpoint at the
+ *  work limit are not the result yet. */
 export function answersFollowUp(body: string): boolean {
   const last = [...body.matchAll(FOLLOW_UP_AT)].pop();
   if (!last) return false;
   return body.slice(last.index).split(RUN_AT).slice(1)
-    .every((run) => /^[^\n]*\n\*\*delegated\*\*/.test(run) || run.includes(`\n**Waiting on:** ${CHECKPOINT_WAIT}`));
+    .every((run) => /^[^\n]*\n\*\*(delegated|needs_decision)\*\*/.test(run) || run.includes(`\n${CHECKPOINT_NOTE}\n`));
 }
-/** How the wait of a checkpoint without a structured result starts (checkpointFallback). */
-export const CHECKPOINT_WAIT = "checkpoint saved";
+/** The line in the run section of a run that ended at the work limit and will resume (cli.ts). */
+export const CHECKPOINT_NOTE = "Checkpoint: the work limit ended this run.";
 
 /** Re-parked on the same thing after a wake: nothing changed, so it is not news for the owner's channel. */
 export const sameWaitAgain = (meta: { resumed?: string; waiting_on?: string; wakes?: string }, waitingOn: string | undefined) =>

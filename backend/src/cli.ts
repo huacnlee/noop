@@ -15,7 +15,7 @@ import { notify, openDecisionIds, pollReplies } from "./notify";
 import { type Brief, briefFor } from "./briefing";
 import { RUN_LIMIT, STALLED, type Result, agentProcs, ask, atFollowupLimit, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
 import { maybeCompactMemory, writeRules } from "./rules";
-import { answersFollowUp, backoffMinutes, CHECKED_FALLBACK_MIN, CHECKPOINT_WAIT, isNoChangeRoutine, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
+import { answersFollowUp, backoffMinutes, CHECKED_FALLBACK_MIN, CHECKPOINT_NOTE, isNoChangeRoutine, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
 import { benchCmd, leaseHeld, recoverLease, resetAgents } from "./bench";
 import { allowedParallel, budget, canRunHeavy, ensureDisk, pressureOf, sample } from "./resources";
 import { homedir } from "node:os";
@@ -225,7 +225,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   }
   // the recovery note (meta.requeue_note) reaches the agent, but never becomes part of the owner's request text
   let acct: NonNullable<typeof first> = first;
-  let cli = acct.cli, out = "", res!: ReturnType<typeof parseResult>;
+  let cli = acct.cli, out = "", res!: ReturnType<typeof parseResult>, checkpointed = false;
   // a repo task works in its own worktree under ~/.noop/work, never in the owner's checkout
   const cwd = await taskWorkspace(meta, cfg, P(), (line) => journal(host, `⚠️ ${meta.id} ${line}`));
   const promptMeta = { ...meta, workspace: cwd };
@@ -294,10 +294,12 @@ async function processTask(path: string, cfg: Cfg, host: string) {
         const checkpoint = parseResult(checkpointOut);
         if (checkpoint.status !== "failed" && (checkpoint.status !== "waiting" || checkpoint.wait_check)) {
           res = checkpoint;
+          checkpointed = true;
           break;
         }
       }
       res = checkpointFallback(meta.id, log);
+      checkpointed = true;
       break;
     }
     if (out.includes(STALLED)) { // went quiet and was stopped: run it again from where it got to, up to twice
@@ -388,9 +390,9 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   const titles = (sep: string) => left.slice(0, 5).map((f) => f.title).join(sep) + (left.length > 5 ? `${sep}…` : "");
   if (!reported) journal(host, L(`⚠ ${meta.id}: ${left.length} followups not created (${capped ? "follow-up depth limit reached" : "over 8 per result"}): ${titles("; ")}`,
     `⚠ ${meta.id} 的 ${left.length} 条 followups 未建（${capped ? "已到跟进深度上限" : "超过每次 8 条"}）：${titles("；")}`));
-  const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${reported ? "" : dropped}`;
+  const runNote = `\n\n## Run ${now()} · ${host} · ${cli}\n**${res.status}** — ${res.summary}\n${checkpointed ? `${CHECKPOINT_NOTE}\n` : ""}${reported ? "" : dropped}`;
   if (existsSync(path)) unlinkSync(path);
-  if (added.includes(FOLLOW_UP) && !delegated) {
+  if (added.includes(FOLLOW_UP) && !(delegated && children.length)) {
     writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined }, body + runNote + added +
       "\nThe owner added the follow-up above while you were working: handle the whole request including it.\n");
     journal(host, `↻ ${meta.id} rerun with the owner's follow-up`);
@@ -444,7 +446,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
 /** A parked run reports progress only when it says something new; the checkpoint fallback has nothing to report. */
 export function waitProgressIsNew(meta: Record<string, string | undefined>, res: Pick<Result, "summary" | "waiting_on">): boolean {
   const s = res.summary?.trim();
-  if (!s || (res.waiting_on ?? "").startsWith(CHECKPOINT_WAIT)) return false;
+  if (!s || /^checkpoint saved/.test(res.waiting_on ?? "")) return false;
   return s !== (meta.wait_note ?? "").trim();
 }
 
@@ -454,7 +456,7 @@ export function checkpointFallback(id: string, log: string, resumeAt = Date.now(
     wait_kind: "ci",
     wait_minutes: 5,
     wait_check: `test "$(date +%s)" -ge ${Math.floor(resumeAt / 1000)}`,
-    waiting_on: `${CHECKPOINT_WAIT} after the work limit; resume ${id} from ${log}`,
+    waiting_on: `checkpoint saved after the work limit; resume ${id} from ${log}`,
     summary: `The work window ended before a structured checkpoint was returned. The transcript is preserved at ${log}; resume by inspecting the existing branch and checkout instead of repeating completed work.`,
   };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { answersFollowUp, backoffMinutes, CHECKPOINT_WAIT, isMergeCard, isNoChangeRoutine, mergeHeadline, sameWaitAgain, EVENT_FALLBACK_MIN, tooManyWakes, waitKind, waitMeta } from "../src/waits";
+import { answersFollowUp, backoffMinutes, CHECKPOINT_NOTE, isMergeCard, isNoChangeRoutine, mergeHeadline, sameWaitAgain, EVENT_FALLBACK_MIN, tooManyWakes, waitKind, waitMeta } from "../src/waits";
 
 test("CI wait_check backs off 5 → 10 → 20 → 40 minutes", () => {
   expect([0, 1, 2, 3, 4, 9].map(backoffMinutes)).toEqual([5, 10, 20, 40, 40, 40]);
@@ -65,9 +65,10 @@ test("a run answers the owner's message until one run has reported back", () => 
   expect(answersFollowUp(spec + asked + run("waiting"))).toBe(false); // the next wake after the answer
   expect(answersFollowUp(spec + asked + run("done") + asked)).toBe(true); // asked again
   expect(answersFollowUp(spec + asked + "\n\n> Attempt 1 failed: x. Try a different approach.\n")).toBe(true); // a retry
-  // runs that told the owner nothing: a split into sub-tasks, a checkpoint at the work limit
+  // runs without the result: a split into sub-tasks, a card, a checkpoint at the work limit
   expect(answersFollowUp(spec + asked + run("delegated") + "\n\n## Results from delegated subtasks\n### T-2\nok")).toBe(true);
-  expect(answersFollowUp(spec + asked + run("waiting", `\n**Waiting on:** ${CHECKPOINT_WAIT} after the work limit\n`))).toBe(true);
+  expect(answersFollowUp(spec + asked + run("needs_decision") + "\n\n## Decision D-1 (judge)\nA: **A**")).toBe(true);
+  expect(answersFollowUp(spec + asked + run("waiting", `${CHECKPOINT_NOTE}\n\n**Waiting on:** build 12\n`))).toBe(true);
   expect(answersFollowUp(spec + asked + run("delegated") + run("done"))).toBe(false);
   // the words quoted in a request are not a message from the owner
   expect(answersFollowUp('The body ends with "## Owner follow-up <time>".')).toBe(false);
