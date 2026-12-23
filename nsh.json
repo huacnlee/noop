@@ -3,7 +3,7 @@
   "id": "dev.noop.app",
   "version": "1.0.1",
   "build": 1,
-  "entry": "app/App.tsx",
+  "minRuntime": "0.11.0",
   "features": [
     "websocket"
   ],
@@ -17,9 +17,12 @@
     }
   },
   "appearance": "system",
-  "theme": "app/theme.json",
+  "window": {
+    "backdrop": "sidebar"
+  },
+  "theme": "theme.json",
   "web": {
-    "host": "./app/host.js"
+    "host": "./src/web/host.js"
   },
   "capabilities": {
     "application": true,
@@ -48,9 +51,13 @@
     ],
     "picker": true,
     "speech": true,
+    "audio": true,
     "notifications": true,
     "fs": {
       "read": [
+        "${homeDir}"
+      ],
+      "write": [
         "${homeDir}"
       ]
     },
@@ -62,12 +69,12 @@
     }
   },
   "icon": {
-    "macos": "app/icon-macos.png",
-    "windows": "app/icon-desktop.png",
-    "linux": "app/icon-desktop.png",
-    "ios": "app/icon.png",
-    "android": "app/icon.png",
-    "web": "app/icon.png"
+    "macos": "assets/icon/icon-macos.png",
+    "windows": "assets/icon/icon-desktop.png",
+    "linux": "assets/icon/icon-desktop.png",
+    "ios": "assets/icon/icon.png",
+    "android": "assets/icon/icon.png",
+    "web": "assets/icon/icon.png"
   },
   "store": {
     "ios": {
@@ -108,7 +115,7 @@
   },
   "dependencies": {
     "nsh-extra": {
-      "version": "^0.8.0",
+      "version": "^0.11",
       "features": [
         "speech"
       ]
