@@ -7,7 +7,7 @@ description: >
 inputs:
   ref:
     description: >
-      A longbridge/nsh release tag (`nightly`, `v0.10.0`, ...) to use its prebuilt CLI and runtimes, or a commit to build
+      A longbridge/nsh release tag (`nightly`, `v0.11.0`, ...) to use its prebuilt CLI and runtimes, or a commit to build
     required: true
   target:
     description: linux, windows, macos, ios, android or web
@@ -56,7 +56,7 @@ runs:
       run: |
         if [ "$RUNNER_OS" = Linux ]; then . /etc/os-release; echo "key=-$ID$VERSION_ID" >> "$GITHUB_OUTPUT"; fi
 
-    # Use the prebuilt NSH release via native-shell/setup-nsh when `ref` is a release tag (`v0.10.0`, `nightly`).
+    # Use the prebuilt NSH release via native-shell/setup-nsh when `ref` is a release tag (`v0.11.0`, `nightly`).
     # The Linux runtime is built from source below (without WebKitGTK), and an iOS runtime linked with an SDK older
     # than 27 falls back to a source build.
     - id: setup-nsh
@@ -105,10 +105,10 @@ runs:
     - if: inputs.target == 'android'
       shell: bash
       run: |
-        if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ]; then
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" > /dev/null || true
+        if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]; then
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" > /dev/null || true
         fi
-        test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+        test -f "$ANDROID_HOME/platforms/android-36/android.jar"
 
     - if: steps.prebuilt.outputs.used != 'true' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/checkout@v4
