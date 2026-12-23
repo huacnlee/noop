@@ -324,6 +324,8 @@ const UNREACHABLE = /Can't reach the API server|workspace routing discovery (?:f
 export const STALLED = "\n[stalled]";
 /** Marker for a process stopped at its work deadline so the caller can run checkpoint recovery. */
 export const RUN_LIMIT = "\n[run-limit]";
+/** Marks a run ended by SIGKILL, which never comes from us: the machine ran out of memory (backend/src/scope.ts). */
+export const KILLED = "\n[killed]";
 
 /** The MCP flags and environment of one run. Keys (shared ones from the team, or this machine's own variables) never
  *  go on the command line: Claude reads a private 0600 file that is removed when the run ends, Codex gets them in its
@@ -511,7 +513,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
     writeFileSync(logFile, `${first}\n\n[retried after ${why}]\n${readFileSync(logFile, "utf8")}`); // keep both attempts
     return again;
   }
-  return out + (code ? `\n[exit ${code}] ${err.slice(-2000)}` : "");
+  return out + (code === 137 ? KILLED : "") + (code ? `\n[exit ${code}] ${err.slice(-2000)}` : "");
 }
 
 export function parseResult(out: string): Result {

@@ -14,7 +14,7 @@ import { amendDecision, closeDecision, commitWithdrawal, IGNORE, ignoreDecision,
 import { notify, openDecisionIds, pollReplies } from "./notify";
 import { type Brief, briefFor } from "./briefing";
 import { startScopes } from "./scope";
-import { RUN_LIMIT, STALLED, type Result, agentProcs, ask, atFollowupLimit, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
+import { KILLED, RUN_LIMIT, STALLED, type Result, agentProcs, ask, atFollowupLimit, buildPrompt, parseResult, quickAsk, runAgent, runLimits } from "./runner";
 import { maybeCompactMemory, writeRules } from "./rules";
 import { answersFollowUp, backoffMinutes, CHECKED_FALLBACK_MIN, CHECKPOINT_NOTE, isNoChangeRoutine, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
 import { benchCmd, leaseHeld, recoverLease, resetAgents } from "./bench";
@@ -838,9 +838,7 @@ async function ownerUpdate(c: Cfg, host: string) {
 export function failureKind(summary: string, out: string): "network" | "gateway" | "killed" | "tooling" | "task" {
   if (networkBlocked(out)) return "network";
   if (!/agent returned no result block/.test(summary)) return "task";
-  // SIGKILL from outside: the machine ran out of memory and systemd-oomd or the kernel ended the run (backend/src/scope.ts).
-  // Our own work limit and stall watch send SIGTERM and mark the output, so they never read as this.
-  if (out.startsWith("[exit 137]", out.lastIndexOf("[exit "))) return "killed";
+  if (out.includes(`${KILLED}\n[exit 137]`)) return "killed";
   // The model API or its gateway answered 5xx ("a server-side issue, usually temporary", "No available accounts"):
   // nothing on this machine is broken, and a medic sent to look at it hits the same outage. Just retry.
   const tail = out.slice(-4000);
