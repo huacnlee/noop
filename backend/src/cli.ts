@@ -1532,7 +1532,7 @@ async function daemon(cfg: Cfg) {
   process.on("uncaughtException", (e) => console.error("uncaught exception", e));
   // the first check comes as soon as the host is idle, whatever the file says; the file only times the busy one
   if (!lastUpdateCheck()) noteUpdateCheck();
-  let lastUpdate = 0, failures = 0;
+  let lastUpdate = 0, failures = 0, updating = false;
   for (;;) {
     const c = loadConfig();
     // restore the sleep block if its helper was killed; report only a change, never every tick
@@ -1541,11 +1541,11 @@ async function daemon(cfg: Cfg) {
     if ("error" in awake && !("error" in was)) journal(host, L(`⚠️ lost the sleep block: ${awake.error}`, `⚠️ 阻止睡眠失效：${awake.error}`));
     if ("how" in awake && "error" in was) journal(host, `☕ awake again: ${awake.how}`);
     if (adoptCloudUrl(c.cloud?.url)) journal(host, `☁️ hub moved: now syncing with ${c.cloud.url}`);
-    if (existsSync(RESTART_FLAG())) { // `hub restart` (throttled) / `hub restart --force`
+    if (!updating && existsSync(RESTART_FLAG())) { // `hub restart` (throttled) / `hub restart --force`
       const force = readFileSync(RESTART_FLAG(), "utf8").includes("force");
       if (restartAllowed(force)) { unlinkSync(RESTART_FLAG()); void drainAndExit("restart", host); }
     }
-    if (!draining) await ownerUpdate(c, host);
+    if (!draining && !updating) await ownerUpdate(c, host);
     await locked(() => guardMemory(host)); // damage sync reported since the last tick; the daily memory snapshot
     if (!draining) void usageHeartbeat(c).catch(() => null);
     void watchSimulator(hostCaps(c).includes("ios"), (fault) => journal(host, fault ? `📵 ios paused on this machine: ${fault}` : "📱 ios is back: simctl answers again")).catch((e) => console.error("simulator probe", e));
@@ -1553,15 +1553,21 @@ async function daemon(cfg: Cfg) {
       console.error("tick failed", e);
       if (++failures >= 3) void medic(`noop daemon: ${failures} consecutive tick failures on ${host}.\n${(e as Error)?.stack ?? e}`, c, { auto: true, kind: "daemon" });
     }
-    // self-update when idle, or when this host has been busy for hours; never within an hour of the last restart or during a measurement
-    if (!draining && restartAllowed() && !leaseHeld() && updateDue({ running, last: running ? lastUpdateCheck() : lastUpdate,
+    // self-update when idle, or when this host has been busy for hours; never within an hour of the last restart or beside a benchmark task
+    if (!draining && !updating && restartAllowed() && !leaseHeld() && !(running && benchRunning(host)) && updateDue({ running, last: running ? lastUpdateCheck() : lastUpdate,
       everyMs: (c.update?.check_minutes ?? 30) * 60_000, busyMs: (c.update?.busy_hours ?? 6) * 3600_000 })) {
       lastUpdate = Date.now();
       noteUpdateCheck();
-      if (await selfUpdate().catch(() => false)) {
+      updating = true;
+      const update = selfUpdate().catch(() => false).then((updated) => {
+        updating = false;
+        if (!updated || draining) return;
         journal(host, `⬆️ framework self-updated; restarting ${running ? `after ${running} running task(s)` : "now"}`);
         void drainAndExit("self-update", host); // service manager restarts us on the new code
-      }
+      });
+      // Testing the new code can take half an hour. With tasks running the loop goes on, or the missing heartbeat makes
+      // this host look offline and its tasks start again on another one; an idle host waits, so nothing starts mid-swap.
+      if (!running) await update;
     }
     await nap(every);
   }
