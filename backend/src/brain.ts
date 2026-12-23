@@ -120,6 +120,10 @@ export function dataActs(host: string, io = { pull: _pull, push: _commitPush }):
       if (!f) return { ok: false, error: `${op.id} is not queued, waiting or blocked` };
       const { meta, body } = readDoc(f);
       const next = { ...meta, agent: op.agent || meta.agent, host: op.host || meta.host };
+      if (op.host) { // agents pin a machine as a `host:` tag; the owner's choice replaces that pin too
+        next.requires = (meta.requires ?? "").split(",").map((r) => r.trim()).filter((r) => r && !r.startsWith("host:")).join(",");
+        next.soft_pins = "";
+      }
       if (op.host && op.host !== "any") { // a machine that can never take it would leave the task queued for good
         const machine = knownWorkers().find((h) => h.host === op.host);
         if (!machine) return { ok: false, error: `${op.host} is not a machine that runs tasks` };

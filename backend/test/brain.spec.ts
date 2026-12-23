@@ -98,6 +98,9 @@ test("writes are validated once, then performed by the store's acts", async () =
   expect(task().parked).toBeFalsy();
   expect((await runTool(st, "reassign_task", { id: "T-0190", host: "any" })).ok).toBe(true);
   expect(task().host).toBe("any");
+  set("os:linux,host:other"); // pinned by an agent
+  expect((await runTool(st, "reassign_task", { id: "T-0190", host: "h1" }) as any).data).toMatchObject({ ok: true, host: "h1" });
+  expect(task().requires).toBe("os:linux");
   rmSync(join(DATA, "fleet/hosts/h1.json")); // the data dir is shared with other test files
   expect((await runTool(st, "remember", { text: "Scrollbars keep the system size.", file: "memory/taste.md" })).ok).toBe(true);
   expect(((await runTool(st, "remember", { text: "Scrollbars keep the system size.", file: "memory/taste.md" })) as any).data.note).toBe("already there");
