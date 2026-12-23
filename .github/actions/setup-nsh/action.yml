@@ -153,7 +153,7 @@ runs:
       shell: bash
       run: |
         rm -f ~/.nsh/builds/*/Cargo.lock
-        version="$(cargo info --registry crates-io wasm-bindgen@0.2 | sed -n 's/^version: \([0-9.]*\).*/\1/p')"
+        version="$(cargo info --color never --registry crates-io wasm-bindgen@0.2 | sed -n 's/^version: \([0-9.]*\).*/\1/p')"
         [ -n "$version" ] || { echo "::error::crates.io names no wasm-bindgen 0.2"; exit 1; }
         echo "version=$version" >> "$GITHUB_OUTPUT"
     - if: inputs.target == 'web'
