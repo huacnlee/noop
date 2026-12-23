@@ -1,5 +1,6 @@
 // Builds the prompt for an agent, runs Claude Code / Codex headless, parses the structured result.
 import { leaseHeld, registerAgent, unregisterAgent } from "./bench";
+import { scoped } from "./scope";
 import { stallCheck } from "./stall";
 import { FLAGS_PER_DAY } from "./briefing";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -355,7 +356,7 @@ export async function runAgent(cli: string, prompt: string, cwd: string, cfg: Cf
   // a measurement holds this host (backend/src/bench.ts): a new agent would run unpaused through it, so start after it
   while (leaseHeld()) await Bun.sleep(2000);
   const input = promptStdin(prompt);
-  const proc = Bun.spawn(unshim(cmd), {
+  const proc = Bun.spawn(scoped(unshim(cmd), `${logFile.split("/").pop()!.replace(/\.log$/, "")}-${Date.now()}`), {
     cwd: existsSync(dir) ? dir : ROOT, stdin: input.stdin, stdout: "pipe", stderr: "pipe",
     // Claude -p stops background subagents 10 min after the last turn; our own run limit bounds the run instead
     // NOOP_MODEL: the run's model, for signatures the agent's commands add (`noop slack reply`)
