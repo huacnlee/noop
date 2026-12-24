@@ -9,7 +9,7 @@ import { codexMessage, codexTurnError } from "./codex-output";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
-  type Cfg, type PlanItem, HOME_DIR, L, P, ROOT, agentActivity, agentName, precedents, readPolicies, readMemory, readIf, unshim, readTail, recentJournal, signature,
+  type Cfg, type PlanItem, HOME_DIR, L, P, ROOT, agentActivity, agentName, atFollowupLimit, precedents, readPolicies, readMemory, readIf, unshim, readTail, recentJournal, signature,
   promptStdin,
 } from "./core";
 import { claudeDisallowed } from "./gates";
@@ -153,10 +153,6 @@ ${body}
 
 ${RESULT_SPEC()}${atFollowupLimit(meta, cfg) ? FOLLOWUP_LIMIT_NOTE : ""}`;
 }
-
-/** Past max_followup_depth a result's followups are not created (it stops runaway chains); the run is told up front. */
-export const atFollowupLimit = (meta: Record<string, string | undefined>, cfg: Cfg): boolean =>
-  Number(meta.depth ?? 0) + 1 > (cfg.fleet?.max_followup_depth ?? 4);
 
 const FOLLOWUP_LIMIT_NOTE = `
 
