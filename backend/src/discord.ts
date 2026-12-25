@@ -17,9 +17,9 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Cfg, HOME_DIR, journal, loadConfig, newTask, now, P, readDoc, writeDoc, watchClis } from "./core";
+import { type Cfg, HOME_DIR, journal, loadConfig, modelLabel, newTask, now, P, readDoc, writeDoc, watchClis } from "./core";
 import { cachedSecrets, sharedSecrets } from "./secrets";
-import { answeredCard, type Answered, cardRefusal, COMMIT_RE, modelLabel } from "./slack";
+import { answeredCard, type Answered, cardRefusal, COMMIT_RE } from "./slack";
 
 export type DiscordEvent = {
   guild: string; channel: string; /** the watched channel the message counts under (the thread's parent, or itself) */ parent: string;
