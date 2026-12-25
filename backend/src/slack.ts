@@ -17,7 +17,7 @@
 
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
-import { type Cfg, HOME_DIR, isPrimary, journal, loadConfig, newTask, now, P, readDoc, writeDoc } from "./core";
+import { type Cfg, HOME_DIR, isPrimary, journal, loadConfig, modelLabel, newTask, now, P, readDoc, writeDoc } from "./core";
 import { cachedSecrets, sharedSecrets } from "./secrets";
 
 export type SlackEvent = { channel: string; ts: string; thread: string; user: string; dm: boolean; mention: boolean; self: boolean; text: string };
@@ -35,13 +35,6 @@ export function signature(cfg: Cfg, self: string, agent = "lead", model?: string
   if (own === "none") return ""; // Settings → Slack "none": the reply is the text alone
   if (own && own !== OLD_MARK) return own;
   return `🤖 ${MARK} (${agent}) · ${modelLabel(model)} acting for ${self ? `<@${self}>` : "the owner"}`;
-}
-
-/** "claude-opus-5-5" → "Opus 5.5"; other models by their id; none known → "AI agent". */
-export function modelLabel(model?: string): string {
-  const m = model?.trim().match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/);
-  if (m) return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
-  return model?.trim() || "AI agent";
 }
 
 /** A reply as Slack blocks: the text, then the signature as muted text (a context block). `text` is the plain

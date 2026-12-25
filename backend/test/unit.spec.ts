@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkpointFallback, checkpointRecoveryBody, due, recordRunLimit, validEvery, waitProgressIsNew } from "../src/cli";
-import { matches, signature, type Cfg } from "../src/core";
+import { matches, P, signature, type Cfg } from "../src/core";
 import { dirtyPaths } from "../src/setup";
-import { RUN_LIMIT, cliCommand, deadlinePrompt, parseResult, runAgent, runLimits, stripImages, planOf } from "../src/runner";
+import { RUN_LIMIT, buildPrompt, cliCommand, deadlinePrompt, parseResult, runAgent, runLimits, stripImages, planOf } from "../src/runner";
 import { shellBash } from "../src/shell";
 import { tooManyWakes } from "../src/waits";
 
@@ -72,6 +72,12 @@ test("external signature links the Noop name to its site", () => {
   expect(signature("lead", "host", cfg)).toBe(
     "🤖 [Noop](https://huacnlee.github.io/noop) (lead) · AI agent acting for @huacnlee",
   );
+  expect(signature("lead", "host", cfg, "claude-opus-5-6")).toBe(
+    "🤖 [Noop](https://huacnlee.github.io/noop) (lead) · Opus 5.6 acting for @huacnlee",
+  );
+  mkdirSync(P("agents"), { recursive: true });
+  // the prompt is where agents read it: the run's model has to reach it
+  expect(buildPrompt({ id: "T-1", title: "x", agent: "lead", model: "claude-opus-5-6" }, "b", cfg)).toContain("(lead) · Opus 5.6 acting for @huacnlee");
 });
 
 test("external signature never mentions the template's placeholder login", () => {

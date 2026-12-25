@@ -882,10 +882,18 @@ export function precedents(n = 30): string {
  *  on every comment an instance posts before its owner edits [owner] github. */
 const TEMPLATE_GITHUB = "your-github";
 
-export function signature(agent: string, host: string, cfg: Cfg) {
+/** "claude-opus-5-5" → "Opus 5.5"; other models by their id; none known → "AI agent". */
+export function modelLabel(model?: string): string {
+  const m = model?.trim().match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/);
+  if (m) return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
+  return model?.trim() || "AI agent";
+}
+
+/** The line under everything an agent posts on GitHub. It names the model that did the work (owner, 2026-11-30). */
+export function signature(agent: string, host: string, cfg: Cfg, model?: string) {
   const gh = (cfg.owner?.github ?? "").trim().replace(/^@/, "");
   const who = gh && gh !== TEMPLATE_GITHUB ? `@${gh}` : "its owner"; // no login → no mention at all
-  return `🤖 [Noop](https://huacnlee.github.io/noop) (${agent}) · AI agent acting for ${who}`;
+  return `🤖 [Noop](https://huacnlee.github.io/noop) (${agent}) · ${modelLabel(model)} acting for ${who}`;
 }
 
 export function agentName(agent: string): string {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { Cfg } from "../src/core";
-import { type Answered, answered, batchBody, cardShows, who, named, checkPost, checkReply, checkSend, contactId, contacts, checkSlack, concernsOwner, explain, fromSocket, isOurs, MARK, ownerSpoke, modelLabel, nameChannels, replyBlocks, signature, SLACK_MANIFEST, slackOn, slackTokens, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
+import { type Cfg, modelLabel } from "../src/core";
+import { type Answered, answered, batchBody, cardShows, who, named, checkPost, checkReply, checkSend, contactId, contacts, checkSlack, concernsOwner, explain, fromSocket, isOurs, MARK, ownerSpoke, nameChannels, replyBlocks, signature, SLACK_MANIFEST, slackOn, slackTokens, type SlackEvent, type SlackState, socketOnce } from "../src/slack";
 
 const ev = (o: Record<string, unknown> = {}) => fromSocket({ type: "message", channel: "C1", channel_type: "channel", ts: "2.2", thread_ts: "1.1", user: "U2", text: "fyi", ...o }, "U1") as SlackEvent;
 
