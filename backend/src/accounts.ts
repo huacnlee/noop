@@ -335,6 +335,15 @@ const QUOTA = /usage limit|rate[ -]?limit|limit reached|quota|credit balance is 
 // "login reached its time limit" is Claude Code's wording for a subscription login that expired and cannot be renewed.
 // Unrecognised, it is not an auth failure: the account is never parked and chat never fails over to the next account.
 const AUTH = /not logged in|please run \/login|invalid api key|authentication[_ ]error|\b401\b|oauth (token|session) (has )?expired|login reached its time limit|login required|unauthorized|codex login|no valid authentication found|please sign in|matches no signed-in account/i;
+// Quota walls that only a refill, a payment or another account lifts. They name no reset, so the 1h cooldown is only
+// how often the account is retried: telling the owner after each retry sent "back around HH:MM" six times in 16 hours
+// for one Codex workspace out of credits (2026-12-25). These are told once a day per account.
+const CREDITS = /credit balance is too low|no credits remaining|insufficient credits|purchase more credits|out of credits|\b402\b|add credits to continue|payment is past due/i;
+
+/** A quota wall that waiting does not lift: out of credits or a payment due, and no reset time in the message. */
+export function creditsWall(output: string): boolean {
+  return CREDITS.test(output.slice(-4000)) && !statedReset(output);
+}
 
 export type Failure = "quota" | "auth" | null;
 
@@ -432,15 +441,20 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
   if (kind === "quota") {
     st.cooldown_until = quotaCooldownUntil(st.cooldown_until, output);
     journal(host, `${key(a)} hit usage limit → cooldown until ${hm(st.cooldown_until)}`);
-    if (st.told !== st.cooldown_until) {
-      st.told = st.cooldown_until;
+    const credits = creditsWall(output);
+    const tell = credits ? `credits:${new Date().toISOString().slice(0, 10)}` : st.cooldown_until;
+    if (st.told !== tell) {
+      st.told = tell;
       const same = accounts(cfg, a.cli).filter((other) => key(other) !== key(a) && usable(other)).map((other) => `${other.cli}/${other.name}`);
       const others = [...same, ...(cfg.clis?.preference ?? ["claude", "codex"]).filter((c: string) => c !== a.cli && Bun.which(c) && accounts(cfg, c).some(usable))];
       const until = new Date(st.cooldown_until), loc = L("en-US", "zh-CN");
       // Include the date when the cooldown ends on a different day.
       const day = until.toDateString() === new Date().toDateString() ? "" : `${until.toLocaleDateString(loc, { month: "short", day: "numeric" })} `;
       const at = day + until.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
-      void notify([L(`${cliName(a.cli)} (${host}) is out of quota. This account is on cooldown until ${at}.`, `${cliName(a.cli)}（${host}）额度用完了。此账号冷却至 ${at}。`),
+      void notify([credits
+          ? L(`${cliName(a.cli)} (${host}) is out of credits. Waiting will not bring it back: refill it or switch account. Noop retries it every hour and will not repeat this notice today.`,
+            `${cliName(a.cli)}（${host}）的额度已用完，等待不会恢复，需要充值或换账号。Noop 每小时重试一次，今天不再重复提醒。`)
+          : L(`${cliName(a.cli)} (${host}) is out of quota. This account is on cooldown until ${at}.`, `${cliName(a.cli)}（${host}）额度用完了。此账号冷却至 ${at}。`),
         others.length
           ? L(`This machine can use ${others.join(", ")} where the member's CLI settings allow it.`, `本机的其他可用选项为 ${others.join("、")}，任务仍按角色配置分配。`)
           : L("No other configured account is available on this machine.", "本机配置的其他账号当前均不可用。"),
