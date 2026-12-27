@@ -784,9 +784,12 @@ const LAST_UPDATE_CHECK = () => P("logs", "last-update-check");
 /** Whether to look for new framework code now. An idle host looks every `everyMs`. A host that is never idle used to
  *  never look at all (huacnlee-omarchy-lb, 2026-12-23: 10 hours and 12 commits behind): after `busyMs` without a check
  *  it looks anyway, and a new version then lets the running work finish and starts nothing new until the restart.
- *  `last` survives a restart, so a daemon that keeps being restarted under load gets there too. */
-export function updateDue(o: { running: number; last: number; everyMs: number; busyMs: number; now?: number }): boolean {
-  return (o.now ?? Date.now()) - o.last > (o.running > 0 ? Math.max(o.busyMs, o.everyMs) : o.everyMs);
+ *  `last` survives a restart, so a daemon that keeps being restarted under load gets there too.
+ *  `bench`: a benchmark task is running here. It postpones the check, but not for good: a Mac with benchmark tasks around
+ *  the clock never looked, and kept losing its runs to a bug whose fix was 18 hours old (T-17474, 2026-12-27). */
+export function updateDue(o: { running: number; last: number; everyMs: number; busyMs: number; bench?: boolean; now?: number }): boolean {
+  const wait = o.running > 0 ? Math.max(o.busyMs, o.everyMs) : o.everyMs;
+  return (o.now ?? Date.now()) - o.last > (o.bench ? 2 * wait : wait);
 }
 const noteUpdateCheck = () => { try { mkdirSync(P("logs"), { recursive: true }); writeFileSync(LAST_UPDATE_CHECK(), now()); } catch {} };
 const lastUpdateCheck = (): number => { try { return Date.parse(readFileSync(LAST_UPDATE_CHECK(), "utf8").trim()) || 0; } catch { return 0; } };
@@ -1583,8 +1586,8 @@ async function daemon(cfg: Cfg) {
       console.error("tick failed", e);
       if (++failures >= 3) void medic(`noop daemon: ${failures} consecutive tick failures on ${host}.\n${(e as Error)?.stack ?? e}`, c, { auto: true, kind: "daemon" });
     }
-    // self-update when idle, or when this host has been busy for hours; never within an hour of the last restart, just after a wake from sleep, or beside a benchmark task
-    if (!draining && !updating && restartAllowed() && !wake?.justWoke() && !leaseHeld() && !(running && benchRunning(host)) && updateDue({ running, last: running ? lastUpdateCheck() : lastUpdate,
+    // self-update when idle, or when this host has been busy for hours; never within an hour of the last restart, just after a wake from sleep, or during a measurement; a benchmark task postpones it
+    if (!draining && !updating && restartAllowed() && !wake?.justWoke() && !leaseHeld() && updateDue({ running, bench: running > 0 && !!benchRunning(host), last: running ? lastUpdateCheck() : lastUpdate,
       everyMs: (c.update?.check_minutes ?? 30) * 60_000, busyMs: (c.update?.busy_hours ?? 6) * 3600_000 })) {
       lastUpdate = Date.now();
       noteUpdateCheck();

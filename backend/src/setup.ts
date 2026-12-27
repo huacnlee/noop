@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, w
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
 import { type Cfg, CODE, DATA, HOME_DIR, P, isCloudDeployHost } from "./core";
+import { registerAgent, unregisterAgent } from "./bench";
 import { machineName } from "./machine";
 import { sample } from "./resources";
 
@@ -175,9 +176,10 @@ export function rejectionKind(depsExit: number, testOutput: string): { kind: "ti
 export const SUITE_DEADLINE_MS = 30 * 60_000;
 
 /** Run a command to completion, or kill its whole process tree once `ms` passes (caffeinate and bun test's own
- *  workers included, so nothing is left holding the code directory). */
-export async function runWithDeadline(cmd: string[], cwd: string, ms: number): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }> {
+ *  workers included, so nothing is left holding the code directory). `started` gets its pid. */
+export async function runWithDeadline(cmd: string[], cwd: string, ms: number, started?: (pid: number) => void): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }> {
   const p = Bun.spawn(cmd, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: process.platform !== "win32", windowsHide: true });
+  started?.(p.pid);
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -298,7 +300,10 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
   // A sleeping Mac can exhaust test timeouts during maintenance wakes. Keep it awake only for validation
   // (-s also prevents system sleep on AC); caffeinate releases its assertions and preserves the test exit code.
   const testCmd = process.platform === "darwin" ? ["/usr/bin/caffeinate", "-is", "bun", "test"] : ["bun", "test"];
-  const test = await runWithDeadline(testCmd, CODE, SUITE_DEADLINE_MS);
+  // Registered like an agent, so a `noop bench` measurement that starts meanwhile pauses the suite too
+  let suite = 0;
+  const test = await runWithDeadline(testCmd, CODE, SUITE_DEADLINE_MS, (pid) => { suite = pid; try { registerAgent("self-update", pid); } catch {} });
+  try { unregisterAgent("self-update", suite); } catch {}
   if (deps.exitCode !== 0 || test.exitCode !== 0) {
     await g("reset", "--hard", "-q", head); // roll back a bad release
     await $`bun install --frozen-lockfile`.cwd(CODE).quiet().nothrow();
