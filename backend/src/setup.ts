@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, w
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
 import { type Cfg, CODE, DATA, HOME_DIR, P, isCloudDeployHost } from "./core";
-import { registerAgent, unregisterAgent } from "./bench";
+import { leaseHeld, registerAgent, unregisterAgent } from "./bench";
 import { machineName } from "./machine";
 import { sample } from "./resources";
 
@@ -176,12 +176,18 @@ export function rejectionKind(depsExit: number, testOutput: string): { kind: "ti
 export const SUITE_DEADLINE_MS = 30 * 60_000;
 
 /** Run a command to completion, or kill its whole process tree once `ms` passes (caffeinate and bun test's own
- *  workers included, so nothing is left holding the code directory). `started` gets its pid. */
-export async function runWithDeadline(cmd: string[], cwd: string, ms: number, started?: (pid: number) => void): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }> {
+ *  workers included, so nothing is left holding the code directory). `started` gets its pid. Time while `held` is true (a
+ *  measurement paused it) does not count, and `paused` tells the caller that wall-clock tests in it may have failed for that. */
+export async function runWithDeadline(cmd: string[], cwd: string, ms: number, started?: (pid: number) => void, held?: () => boolean): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean; paused: boolean }> {
   const p = Bun.spawn(cmd, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: process.platform !== "win32", windowsHide: true });
   started?.(p.pid);
-  let timedOut = false;
-  const timer = setTimeout(() => {
+  let timedOut = false, paused = false, left = ms, at = Date.now();
+  const timer = setInterval(() => {
+    const t = Date.now();
+    if (held?.()) paused = true; else left -= t - at;
+    at = t;
+    if (left > 0) return;
+    clearInterval(timer);
     timedOut = true;
     try {
       // Windows has no process groups, and killing only the parent leaves its children running
@@ -191,7 +197,7 @@ export async function runWithDeadline(cmd: string[], cwd: string, ms: number, st
     try { p.kill("SIGKILL"); } catch {}
     // A child the kill missed (Git Bash's are not in the Windows process tree) still holds the pipes: stop reading
     setTimeout(() => { for (const r of readers) void r.cancel().catch(() => {}); }, 1000);
-  }, ms);
+  }, Math.min(1000, ms / 4));
   const readers = [p.stdout.getReader(), p.stderr.getReader()];
   const text = async (r: (typeof readers)[number]) => {
     const decoder = new TextDecoder();
@@ -203,8 +209,8 @@ export async function runWithDeadline(cmd: string[], cwd: string, ms: number, st
     }
   };
   const [stdout, stderr, exitCode] = await Promise.all([text(readers[0]), text(readers[1]), p.exited]);
-  clearTimeout(timer);
-  return { exitCode: timedOut ? 124 : exitCode, stdout, stderr, timedOut };
+  clearInterval(timer);
+  return { exitCode: timedOut ? 124 : exitCode, stdout, stderr, timedOut, paused };
 }
 
 /** The host's load for the owner's eyes, e.g. "under load 18/8 cores, CPU 68% busy, 16% memory free". */
@@ -296,19 +302,23 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
       journal(hostName(loadConfig()), `♻️ self-update ${prev.slice(0, 7)} → ${up.slice(0, 7)} overrode local changes: ${forced.note}`);
     } catch {}
   }
+  const quiet = async () => { while (leaseHeld()) await Bun.sleep(2000); }; // a measurement that began since the caller looked goes first
+  await quiet();
   const deps = await $`bun install --frozen-lockfile`.cwd(CODE).quiet().nothrow();
   // A sleeping Mac can exhaust test timeouts during maintenance wakes. Keep it awake only for validation
   // (-s also prevents system sleep on AC); caffeinate releases its assertions and preserves the test exit code.
   const testCmd = process.platform === "darwin" ? ["/usr/bin/caffeinate", "-is", "bun", "test"] : ["bun", "test"];
+  await quiet();
   // Registered like an agent, so a `noop bench` measurement that starts meanwhile pauses the suite too
   let suite = 0;
-  const test = await runWithDeadline(testCmd, CODE, SUITE_DEADLINE_MS, (pid) => { suite = pid; try { registerAgent("self-update", pid); } catch {} });
+  const test = await runWithDeadline(testCmd, CODE, SUITE_DEADLINE_MS, (pid) => { suite = pid; try { registerAgent("self-update", pid); } catch {} }, () => !!leaseHeld());
   try { unregisterAgent("self-update", suite); } catch {}
   if (deps.exitCode !== 0 || test.exitCode !== 0) {
     await g("reset", "--hard", "-q", head); // roll back a bad release
     await $`bun install --frozen-lockfile`.cwd(CODE).quiet().nothrow();
     // A suite that outlived its deadline counts as a timeout: it is retried later rather than refused for good
-    const { kind, timedOut } = test.timedOut && deps.exitCode === 0
+    // and so does one a measurement paused: its wall-clock tests can fail without a fault in the release
+    const { kind, timedOut } = (test.timedOut || test.paused) && deps.exitCode === 0
       ? { kind: "timeout" as const, timedOut: 1 }
       : rejectionKind(deps.exitCode, `${test.stdout}\n${test.stderr}`);
     try { mkdirSync(HOME_DIR, { recursive: true }); writeFileSync(REJECTED(), `${up} ${Date.now()} ${kind}`); } catch {}
@@ -319,7 +329,7 @@ export async function selfUpdate(opts: { busy?: number; force?: boolean; deploy?
       // Nothing for the medic to fix: the same suite passed CI, and the timeouts measure this host, not the code
       // (2026-12-02: a Mac with 600 MB of swap left took 20 min over the budget simulation's 2; each attempt woke
       // the medic, which only confirmed the load). Tell the owner, who can free the machine, and retry later.
-      const what = test.timedOut ? `the test suite did not finish within ${SUITE_DEADLINE_MS / 60_000} min and was stopped` : `${timedOut} test${timedOut === 1 ? "" : "s"} timed out`;
+      const what = test.timedOut ? `the test suite did not finish within ${SUITE_DEADLINE_MS / 60_000} min and was stopped` : test.paused ? "a benchmark measurement paused the test suite" : `${timedOut} test${timedOut === 1 ? "" : "s"} timed out`;
       try { journal(hostName(cfg), `⏳ self-update to ${up.slice(0, 7)} deferred — ${what} ${hostLoad(cfg)}, which measures this machine, not the release. Retrying in ${TIMEOUT_RETRY_MS / 3600_000} h, or run \`noop update\` once the machine is free.`); } catch {}
       return false;
     }

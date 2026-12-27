@@ -366,7 +366,11 @@ test("a release's test suite that never exits is stopped at its deadline, childr
   let pid = 0;
   const ok = await runWithDeadline([shellBash(), "-c", "echo done"], tmpdir(), 5_000, (p) => { pid = p; });
   expect(pid).toBeGreaterThan(0); // selfUpdate registers it, so a measurement can pause the suite
-  expect(ok).toEqual({ exitCode: 0, stdout: "done\n", stderr: "", timedOut: false });
+  expect(ok).toEqual({ exitCode: 0, stdout: "done\n", stderr: "", timedOut: false, paused: false });
+  // time while a measurement holds the machine is not the command's: 1 s of its own is not used up while it is held
+  const from = Date.now();
+  const held = await runWithDeadline([shellBash(), "-c", "sleep 3; echo done"], tmpdir(), 1_000, undefined, () => Date.now() - from < 20_000);
+  expect(held).toMatchObject({ exitCode: 0, timedOut: false, paused: true });
 });
 
 test("a release refused only on timeouts is retried after a cooldown", async () => {
