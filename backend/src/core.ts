@@ -887,6 +887,10 @@ export function precedents(n = 30): string {
  *  on every comment an instance posts before its owner edits [owner] github. */
 const TEMPLATE_GITHUB = "your-github";
 
+/** The Claude model Noop runs when config.toml names none ([clis.claude] / [judge] model). One place, so a Noop
+ *  update moves every install that did not pin a model; the template leaves it unset for that reason. */
+export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-6";
+
 /** "claude-opus-5-5" → "Opus 5.5"; other models by their id; none known → "AI agent". */
 export function modelLabel(model?: string): string {
   const m = model?.trim().match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/);

@@ -3561,7 +3561,7 @@ describe("commands", () => {
     await app.press("id:slack-check-summary");
     await app.waitFor("id:slack-check-item-app_token");
     // the signature: Noop's own by default, previewed as the muted line under a reply
-    await app.waitFor("text:🤖 Noop (lead) · Opus 5.5 acting for @you");
+    await app.waitFor("text:🤖 Noop (lead) · Opus 5.6 acting for @you");
     await app.type("id:slack-signature", "Sent by my assistant");
     await app.waitFor("text:Sent by my assistant");
     await app.press("id:slack-save");

@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   type Cfg, type PlanItem, HOME_DIR, L, P, ROOT, agentActivity, agentName, atFollowupLimit, precedents, readPolicies, readMemory, readIf, unshim, readTail, recentJournal, signature,
-  promptStdin,
+  promptStdin, DEFAULT_CLAUDE_MODEL,
 } from "./core";
 import { claudeDisallowed } from "./gates";
 import { mergePrompt } from "./merge";
@@ -196,7 +196,7 @@ export function cliCommand(cli: string, cfg: Cfg, gateOverride = false, mcpArgs:
   if (Array.isArray(c.command)) return c.command;
   if (cli === "claude") {
     const cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", c.permission_mode ?? "bypassPermissions"];
-    cmd.push("--model", c.model ?? "claude-opus-5-5");
+    cmd.push("--model", c.model ?? DEFAULT_CLAUDE_MODEL);
     // the agent signature is the only attribution; drop Claude Code's own "Generated with" / co-author lines
     cmd.push("--settings", JSON.stringify({ attribution: { commit: "", pr: "" }, includeCoAuthoredBy: false }));
     const deny = claudeDisallowed(cfg, gateOverride);
@@ -648,7 +648,7 @@ export async function ask(prompt: string, cfg: Cfg, logFile: string): Promise<an
   for (const cli of clis) {
     result = await onAccounts(cfg, cli, async (a) => {
       const env = accountEnv(a);
-      const model = cli === primary && cfg.judge?.model ? cfg.judge.model : "claude-opus-5-5";
+      const model = cli === primary && cfg.judge?.model ? cfg.judge.model : DEFAULT_CLAUDE_MODEL;
       const cmd = cli === "claude"
         ? ["claude", "-p", "--output-format", "text", "--model", model, "--tools", "", ...claudeAuthArgs(env)]
         : ["codex", "exec", "--skip-git-repo-check", "-"];
