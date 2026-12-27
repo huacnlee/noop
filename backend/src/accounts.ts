@@ -338,11 +338,16 @@ const AUTH = /not logged in|please run \/login|invalid api key|authentication[_ 
 // Quota walls that only a refill, a payment or another account lifts. They name no reset, so the 1h cooldown is only
 // how often the account is retried: telling the owner after each retry sent "back around HH:MM" six times in 16 hours
 // for one Codex workspace out of credits (2026-12-25). These are told once a day per account.
-const CREDITS = /credit balance is too low|no credits remaining|insufficient credits|purchase more credits|out of credits|\b402\b|add credits to continue|payment is past due/i;
+// A bare 402 counts only next to credit or payment wording: "#402" elsewhere in the output would change the notice.
+const CREDITS = /credit balance is too low|no credits remaining|insufficient credits|purchase more credits|out of credits|\b402\b[^\n]{0,80}\b(credit|payment)|\b(credit|payment)[^\n]{0,80}\b402\b|add credits to continue|payment is past due/i;
+// Codex ends an ordinary plan limit with "purchase more credits or try again later" (or "in 2 days 3 hours"): a message
+// that says to try again comes back by itself, whether or not its time can be read.
+const RETRY_LATER = /try again/i;
 
-/** A quota wall that waiting does not lift: out of credits or a payment due, and no reset time in the message. */
+/** A quota wall that waiting does not lift: out of credits or a payment due, no "try again" and no reset time. */
 export function creditsWall(output: string): boolean {
-  return CREDITS.test(output.slice(-4000)) && !statedReset(output);
+  const tail = output.slice(-4000);
+  return CREDITS.test(tail) && !RETRY_LATER.test(tail) && !statedReset(output);
 }
 
 export type Failure = "quota" | "auth" | null;

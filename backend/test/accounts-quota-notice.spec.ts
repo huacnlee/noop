@@ -2,7 +2,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { reportFailure, type Account } from "../src/accounts";
+import { creditsWall, reportFailure, type Account } from "../src/accounts";
 import { HOME_DIR, P } from "../src/core";
 import * as notifications from "../src/notify";
 
@@ -89,4 +89,38 @@ test("a timed wall is still told again in its next cooldown episode", async () =
   } finally {
     notify.mockRestore();
   }
+});
+
+// Codex ends an ordinary plan limit with "purchase more credits or try again later": a wall that comes back by itself
+// was told as one that only a refill lifts (review of #728). A "try again" message keeps one notice per cooldown episode.
+test("a plan limit that says to try again later is told as a cooldown, not as a credits wall", async () => {
+  mkdirSync(P("journal"), { recursive: true });
+  const notify = spyOn(notifications, "notify").mockResolvedValue([]);
+  try {
+    const codex: Account = { cli: "codex", name: "plan-later", dir: join(P(), "plan-later") };
+    const later = "You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again later.";
+    await reportFailure(codex, "quota", later, {} as any);
+    expire(codex);
+    await reportFailure(codex, "quota", later, {} as any);
+    expect(notify).toHaveBeenCalledTimes(2);
+    const text = String(notify.mock.calls[0]?.[0]);
+    expect(text).toMatch(/on cooldown until|冷却至/);
+    expect(text).not.toMatch(/Waiting will not bring it back|等待不会恢复/);
+  } finally {
+    notify.mockRestore();
+  }
+});
+
+test("creditsWall: only walls that name no way back by waiting", () => {
+  // waiting does not lift these
+  expect(creditsWall("Your workspace is out of credits. Ask your workspace owner to refill in order to continue.")).toBe(true);
+  expect(creditsWall("Credit balance is too low")).toBe(true);
+  expect(creditsWall("API Error: 402 Command Code Plan: You have insufficient credits to make this request. Please purchase more credits to continue using the service.")).toBe(true);
+  expect(creditsWall("HTTP 402: payment required")).toBe(true);
+  // the message says to try again: it comes back by itself, with or without a readable time
+  expect(creditsWall("You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:05 PM.")).toBe(false);
+  expect(creditsWall("You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again later.")).toBe(false);
+  expect(creditsWall("You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again in 2 days 3 hours.")).toBe(false);
+  // a 402 that is not about credits or payment, such as an issue number in the log
+  expect(creditsWall("fixed in #402\nYou've hit your usage limit.")).toBe(false);
 });
