@@ -273,12 +273,12 @@ async function processTask(path: string, cfg: Cfg, host: string) {
       : cfg;
     // Claude reads rules.md on its own (~/.claude/CLAUDE.md); a custom command may not, so it gets the rules in the prompt.
     // Rewritten first: a hub file that changed since the last sync would not be found in it, and be sent twice again.
-    let rules = "";
-    if (cli === "claude" && !Array.isArray(cfg.clis?.claude?.command)) {
+    const rules = () => {
+      if (cli !== "claude" || Array.isArray(cfg.clis?.claude?.command)) return "";
       try { writeRules(); } catch (e) { console.error(`rules.md: ${e}`); }
-      rules = loadedRules(accountEnv(acct).CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR);
-    }
-    out = await runAgent(cli, buildPrompt(promptMeta, promptBody, cfg, b.note, limits, undefined, rules), cwd, workCfg, log, !!meta.gate_override,
+      return loadedRules(accountEnv(acct).CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR);
+    };
+    out = await runAgent(cli, buildPrompt(promptMeta, promptBody, cfg, b.note, limits, undefined, rules()), cwd, workCfg, log, !!meta.gate_override,
       { ...b.env, ...accountEnv(acct), ...taskTmpEnv(meta.id), NOOP_AGENT: agent });
     if (cancelled.has(meta.id)) { cancelled.delete(meta.id); return; } // the owner cancelled it while it ran
     if (out.includes(RUN_LIMIT)) {
@@ -313,7 +313,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
           checkpointAt: new Date(hardAt).toISOString(),
           hardAt: new Date(hardAt).toISOString(),
         };
-        const checkpointOut = await runAgent(cli, buildPrompt(promptMeta, checkpointBody, checkpointCfg, b.note, checkpointLimits, undefined, rules),
+        const checkpointOut = await runAgent(cli, buildPrompt(promptMeta, checkpointBody, checkpointCfg, b.note, checkpointLimits, undefined, rules()),
           cwd, checkpointCfg, checkpointLog, !!meta.gate_override, { ...b.env, ...accountEnv(acct), ...taskTmpEnv(meta.id), NOOP_AGENT: agent });
         if (cancelled.has(meta.id)) { cancelled.delete(meta.id); return; }
         const checkpoint = parseResult(checkpointOut);

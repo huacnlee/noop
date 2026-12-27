@@ -106,6 +106,13 @@ test("rules.md counts as loaded only when the run's CLAUDE.md imports it", () =>
   expect(loadedRules(join(d, "without"), file)).toBe("");
   expect(loadedRules(join(d, "empty"), file)).toBe(""); // an isolated account folder has no CLAUDE.md
   expect(loadedRules(join(d, "with"), join(d, "gone.md"))).toBe("");
+  // Claude does not follow these, so the prompt has to carry the rules
+  for (const line of ["@..\\\\rules.md", "@/no such/rules.md", "```\n@../rules.md\n```", "see @../rules.md later"]) {
+    writeFileSync(join(d, "without", "CLAUDE.md"), `# mine\n${line}\n`);
+    expect(loadedRules(join(d, "without"), file)).toBe("");
+  }
+  writeFileSync(join(d, "without", "CLAUDE.md"), "```\ncode\n```\n@../rules.md\r\n");
+  expect(loadedRules(join(d, "without"), file)).toBe("RULES BODY");
 });
 
 test("a file already loaded whole is named, a changed or missing one is still inlined", () => {
@@ -139,5 +146,6 @@ test("a remembered line carries the owner's date once", () => {
   expect(memoryLine("Tabs stay left.", "2026-12-27")).toBe("- Tabs stay left. _(owner, 2026-12-27, via chat)_\n");
   expect(memoryLine("- Tabs stay left. (owner, 2026-12-27, via chat, T-1)", "2026-12-27")).toBe("- Tabs stay left. (owner, 2026-12-27, via chat, T-1)\n");
   expect(memoryLine("标签靠左（老板 2026-12-27，nsh#1）", "2026-12-27")).toBe("- 标签靠左（老板 2026-12-27，nsh#1）\n");
+  expect(memoryLine("Tabs stay left. (owner, 2026-12-27, via chat (T-1))", "2026-12-27")).not.toContain("_(owner");
   expect(memoryLine("Replaces the rule of (owner, 2026-11-01)", "2026-12-27")).toContain("_(owner, 2026-12-27, via chat)_");
 });

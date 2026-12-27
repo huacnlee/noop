@@ -841,7 +841,7 @@ export function readAll(dir: string, tail = 12000, keep: string[] = [], loaded =
   const parts = files.map((p) => ({ name: basename(p), text: `### ${basename(p)}\n${readFileSync(p, "utf8").trim()}` }))
     .sort((a, b) => rank(a.name) - rank(b.name));
   const skipNote = (skipped.length ? `[not inlined (logs and archives): ${skipped.join(", ")}; read them in ${dir}]\n` : "")
-    + (known.length ? `[in force, already in your user instructions (~/.claude/CLAUDE.md imports them): ${known.join(", ")}; if you do not see them there, read them in ${dir} before you start]\n` : "");
+    + (known.length ? `[in force, already in your user instructions (~/.claude/CLAUDE.md imports rules.md, where each starts with its path in brackets): ${known.join(", ")}; if you do not see them there, read them in ${dir} before you start]\n` : "");
   const joined = parts.map((x) => x.text).join("\n\n");
   if (joined.length <= tail) return skipNote + joined;
   const cut = joined.length - tail;

@@ -174,7 +174,7 @@ export interface Model {
  *  as in "… (owner, 2026-12-10, via chat)"; adding the tag again had left 98 lines with it twice (T-17474). */
 export function memoryLine(text: string, day: string): string {
   const one = text.trim().replace(/\s*\n\s*/g, " ").replace(/^- /, "");
-  const tagged = new RegExp(`[（(][^（()）]*(?:owner|老板)[^（()）]*${day}[^（()）]*[)）]`).test(one);
+  const tagged = new RegExp(`[（(][^（()）]*(?:owner|老板)[^（()）]*${day}`).test(one);
   return `- ${one}${tagged ? "" : ` _(owner, ${day}, via chat)_`}\n`;
 }
 
