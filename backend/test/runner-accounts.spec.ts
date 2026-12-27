@@ -86,3 +86,44 @@ printf '\`\`\`json\\n{"verdict":"hold","answer":"A","reason":"fallback claude ra
     rmSync(bin, { recursive: true, force: true });
   }
 }, 120_000); // Let the child reach its 90 s timeout: 20 s was too short under self-update load, and its kill is not reported as a timeout.
+
+test.skipIf(process.platform === "win32")("inbox planning waits out cooldowns across ticks while a one-shot judge can still try", () => {
+  const bin = mkdtempSync(join(tmpdir(), "noop-bin-"));
+  try {
+    for (const cli of ["claude", "codex"]) {
+      writeFileSync(join(bin, cli), `#!/bin/sh
+cat >/dev/null
+echo '{"cli":"${cli}"}'
+`, { mode: 0o755 });
+    }
+    const proc = Bun.spawnSync([process.execPath, "--preload", "./test/preload.ts", "--eval", `
+      import assert from "node:assert/strict";
+      import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      import { ask, quickAsk } from "./src/runner";
+      import { HOME_DIR, P, ROOT } from "./src/core";
+      mkdirSync(ROOT, { recursive: true });
+      mkdirSync(join(HOME_DIR, "accounts"), { recursive: true });
+      const cfg = { accounts: ["claude", "codex"].map(cli => ({ cli, name: "test" })) };
+      const log = P("logs", "runs", "plan.log");
+      const cooling = { cooldown_until: new Date(Date.now() + 3600_000).toISOString() };
+      const state = join(HOME_DIR, "accounts", "state.json");
+      writeFileSync(state, JSON.stringify({ accounts: { "claude-test": cooling, "codex-test": cooling } }));
+      for (let i = 0; i < 2; i++) assert.equal(await quickAsk("plan", cfg, log), null);
+      assert.equal(existsSync(log), false);
+      assert.deepEqual(await ask("judge", cfg, P("logs", "runs", "judge.log")), { cli: "claude" });
+      writeFileSync(state, JSON.stringify({ accounts: { "claude-test": cooling } }));
+      assert.deepEqual(await quickAsk("plan", cfg, log), { cli: "codex" });
+    `], {
+      cwd: resolve(import.meta.dir, ".."),
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 90_000,
+    });
+    expect(proc.stderr.toString()).toBe("");
+    expect(proc.exitCode).toBe(0);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+}, 120_000);

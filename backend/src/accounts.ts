@@ -291,13 +291,14 @@ export function taskAccount(cfg: Cfg, meta: Record<string, string>, installed: (
   return pickAccount(cfg, wanted.filter(installed)) ?? failoverAccount(cfg, null, wanted, installed, failoverAllowed(meta, cfg));
 }
 
-/** Runs `attempt` on the CLI's usable accounts in order, the first configured one when none is usable. An attempt that
+/** Runs `attempt` on the CLI's usable accounts in order, optionally trying the first when all are parked. An attempt that
  *  hit a quota or login wall parks that account (as a task's would) and the next one is tried; any other miss stops,
  *  since another account would fail the same way. Used by one-shot calls (the judge) that have no task to requeue. */
-export async function onAccounts<T>(cfg: Cfg, cli: string, attempt: (a: Account) => Promise<{ result: T | null; output: string }>): Promise<T | null> {
+export async function onAccounts<T>(cfg: Cfg, cli: string, attempt: (a: Account) => Promise<{ result: T | null; output: string }>, { tryParked = true } = {}): Promise<T | null> {
   await sharedSecrets(cfg).catch(() => {}); // the shared setup-token decides the env; without it claude says "Not logged in"
   const list = accounts(cfg, cli);
   const tries = list.filter(usable);
+  if (!tries.length && !tryParked) return null;
   for (const a of tries.length ? tries : list.slice(0, 1)) {
     const { result, output } = await attempt(a);
     if (result !== null) return result;
@@ -475,7 +476,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     if (!st.needs_login) {
       st.login_tried = undefined;
       st.login_fails = undefined;
-      // Once per episode: with every account parked, onAccounts still retries the first one on each router and judge
+      // Once per episode: with every account parked, onAccounts still retries the first one on each judge
       // call, so journaling every refusal wrote this line ~1,400 times in a 25-hour outage and crowded every other
       // event out of the recent-journal block in agent prompts. Login attempts and their failures are journaled apart.
       journal(host, `🔑 ${key(a)} needs login`);

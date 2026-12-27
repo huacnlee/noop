@@ -613,9 +613,10 @@ export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promi
       log += `${r.cli}/${a.name} ${model}\n${out}${err ? `\n[stderr] ${err.slice(-1000)}` : ""}\n`;
       const m = [...out.matchAll(/```json\s*(\{[\s\S]*?\})\s*```/g)].pop() ?? out.match(/(\{[\s\S]*\})/);
       try { return { result: JSON.parse(m![1]), output: out }; } catch { return { result: null, output: `${out}\n${err}` }; }
-    });
+    }, { tryParked: false }); // The inbox retries every tick. Leave parked accounts alone until they recover.
     if (result) break;
   }
+  if (!log) return null;
   mkdirSync(P("logs", "runs"), { recursive: true });
   writeFileSync(logFile, log);
   return result;
