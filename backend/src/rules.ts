@@ -10,7 +10,8 @@
 //   - a memory file that outgrows FILE_BUDGET makes the primary host queue one compaction task (maybeCompactMemory):
 //     an agent merges duplicates and moves superseded entries verbatim to memory/archive/, with a diff in reports/.
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { DATA, HOME_DIR, MEMORY_LOGS, P, isMemoryArchive, list, newTask, readDoc, writeDoc } from "./core";
 
 export const RULES_FILE = join(HOME_DIR, "rules.md");
@@ -77,6 +78,17 @@ export function writeRules(): boolean {
   mkdirSync(HOME_DIR, { recursive: true });
   writeFileSync(RULES_FILE, body);
   return true;
+}
+
+/** rules.md as a Claude Code run with this config folder loads it, or "" when its CLAUDE.md does not import the file.
+ *  Every Claude task carried policies/ and memory/ twice, once here and once in its prompt: about 34k of the prompt's
+ *  characters (T-17474, 2026-12-27). An isolated account folder has no such CLAUDE.md, and gets them in the prompt. */
+export function loadedRules(configDir = join(homedir(), ".claude"), file = RULES_FILE): string {
+  try {
+    const imports = readFileSync(join(configDir, "CLAUDE.md"), "utf8").split("\n").filter((l) => l.startsWith("@")).map((l) => l.slice(1).trim());
+    const at = (p: string) => resolve(configDir, p.replace(/^~(?=[\\/])/, homedir()));
+    return imports.some((p) => at(p) === resolve(file)) ? readFileSync(file, "utf8") : "";
+  } catch { return ""; }
 }
 
 const OPEN = ["inbox", "proposed", "active", "waiting", "blocked"];
