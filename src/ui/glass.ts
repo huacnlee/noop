@@ -121,8 +121,12 @@ export function clearComposerGlass(cornerRadius: number, active = false): ViewSt
       borderRadius: cornerRadius,
       borderCurve: "circular",
       borderWidth: 0,
-      backgroundColor: "transparent",
-      boxShadow: "none",
+      // The tint alone leaves the text behind readable through the placeholder, so a wash goes over the material (iOS
+      // draws a view's background above its glass); the hairline keeps the capsule visible on a white page.
+      backgroundColor: active
+        ? (dark ? "rgba(24, 28, 36, 0.90)" : "rgba(255, 255, 255, 0.94)")
+        : (dark ? "rgba(22, 26, 34, 0.80)" : "rgba(255, 255, 255, 0.84)"),
+      boxShadow: dark ? "0 0 0 0.5px rgba(255,255,255,0.12)" : "0 0 0 0.5px rgba(15,23,42,0.12), 0 4px 16px rgba(15,23,42,0.08)",
       glassEffect: "regular",
       glassTintColor: active
         ? (dark ? "rgba(20, 24, 32, 0.84)" : "rgba(255, 255, 255, 0.88)")

@@ -16,7 +16,7 @@
  *   7. Balanced single-row bottom action bar with numbered shortcuts (`1 / 2 / 3`) that never wraps.
  */
 import type { InputRef, ViewStyle } from "nsh";
-import { cleanup, computed, effect, Image, keymap, List, openUrl, reduceMotion, Scroll, signal, Storage, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Image, keyboardFrame, keymap, List, openUrl, reduceMotion, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Dialog, Input as BaseInput, Menu, Submenu, TextView } from "nsh/base";
 import { parseHubMarkdown } from "../state/markdown";
 import type { HubEvent } from "../state/hub";
@@ -1697,7 +1697,7 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
               overflow: "hidden",
               paddingHorizontal: colPadX(),
               paddingTop: 16,
-              paddingBottom: 92,
+              paddingBottom: 92 + (touch ? safeArea().bottom : 0),
               gap: 16,
             }}
           >
@@ -2267,7 +2267,8 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
             right: 0,
             bottom: 0,
             paddingHorizontal: colPadX(),
-            paddingBottom: touch ? 12 : 16,
+            // clear of the home indicator, as the channel's composer
+            paddingBottom: touch ? (keyboardFrame().height > 0 ? 8 : Math.max(12, safeArea().bottom + 8)) : 16,
             paddingTop: 6,
             pointerEvents: "box-none",
           }}

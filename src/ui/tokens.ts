@@ -142,10 +142,8 @@ export const menuGlass = (tint: string, cornerRadius: number): ViewStyle => ({
 });
 
 /**
- * The floating surface of a message composer, which the conversation scrolls under. On iOS 26 it is the bare native
- * glass, as `menuGlass`: iOS draws a view's background over its glass (NSH #866), so any fill there veils the
- * material, and the glass draws its own edge, so it takes no hairline or shadow either. Earlier iOS keeps the blur
- * with a light tint; the desktops keep their tinted glass.
+ * The floating surface of a message composer, which the conversation scrolls under (`clearComposerGlass`): glass under a
+ * wash thick enough that the text behind never reads through the placeholder, with a hairline for the capsule's edge.
  */
 export const composerGlass = (active = false): ViewStyle => ({
   ...clearComposerGlass(corner.composer, active),

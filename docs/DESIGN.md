@@ -14,7 +14,8 @@ legible. When a change here and the code disagree, fix one of them in the same c
   there stays opaque.
 - No opaque fill may sit between the material and the content. On Windows the app root is transparent once signed in,
   and the pages that show the material (`seeThrough`: the channel, and the team settings on Windows) turn off
-  `NavPage`'s `contentBackground`, whose default fill is the window's color.
+  `NavPage`'s `contentBackground` on every desktop. Its default fill is the system window's color, not the theme's: on
+  macOS a neutral `#1e1e1e` in the dark appearance, lighter than the cards on it.
 - Opacity is decided by layers, and layers multiply. The window's tint (`colors.sidebar`) is the one strong layer;
   the chat pane over it adds only a thin layer of `colors.background`, so the sidebar and the pane read as equally
   see-through. Changing how transparent the window looks means changing the window's tint, not each surface.
@@ -25,11 +26,26 @@ legible. When a change here and the code disagree, fix one of them in the same c
   | Chat pane, over the tint | `colors.background` at 0.25 dark / 0.3 light |
   | Pane rim | `colors.text` at 0.12 dark / 0.08 light: kept firm so the pane's edge stays clear |
 
-  macOS draws Liquid Glass instead (clear glass for the pane) and keeps its own values.
+  macOS draws Liquid Glass instead (clear glass for the pane) and keeps its own values: the pane's wash is
+  `colors.background` at 0.6 dark / 0.7 light, so the channel reads as the same page as the opaque ones beside it.
+
+## Pages on phones
+
+- Every color of a page comes from `theme.json`. Never write a system grey (`#1c1c1e`, `#f2f2f2`) next to theme colors: the
+  palette has its own hue, and the two show as patches.
+- Depth goes one way: a card is always a step above its page (lighter in the dark appearance, white on a grey page in the
+  light one), never below it.
+- A page and its system header take one color (`pageColor`, passed as `headerStyle`), so no seam shows under the title.
+  Android's own header is a Material grey that is off the palette.
+- Settings pages use `groupedPage` / `groupedCard`. Rows of every kind (`SetRow`, `SettingsRow`, `SettingsChoices`) share
+  one side inset (16) and one label size (16).
+- A settings tile's icon says what the section is (people, a schedule, a key, a package). Two sections never share one glyph
+  unless they are the same kind of thing.
 
 ## Transparency is always frosted
 
-- Floating pills, notices over the timeline (`↓ N 条新消息`, `回到底部`, `已发送`) and the composer use **X-grade clear Liquid Glass** (`clearGlassPill` / `clearComposerGlass` in `src/ui/glass.ts`): on iOS 26+ and macOS 26+, `glassEffect: "clear interactive"` (pills) or `"clear"` (composer) with `backgroundColor: "transparent"`, `borderWidth: 0`, `boxShadow: "none"`, `borderCurve: "circular"`, and a calibrated `glassTintColor` — never an opaque fill over `"regular"`, which turns glass milky grey.
+- Floating pills and notices over the timeline (`↓ N 条新消息`, `回到底部`, `已发送`) use **X-grade clear Liquid Glass** (`clearGlassPill` in `src/ui/glass.ts`): on iOS 26+ and macOS 26+, `glassEffect: "clear interactive"` with `backgroundColor: "transparent"`, `borderWidth: 0`, `boxShadow: "none"`, `borderCurve: "circular"`, and a calibrated `glassTintColor` — never an opaque fill over `"regular"`, which turns glass milky grey.
+- What the user reads or types on (the composer, the phone's sidebar sheet) is `"regular"` glass or a blur under a wash of the theme's color at about 0.8: a tint alone leaves the text behind readable between the lines. The composer adds a hairline, without which it has no edge on a white page.
 - On earlier macOS/iOS, Web and Android 12+, floating surfaces fall back to `backdropFilter: "blur(24px) saturate(1.6)"` with a crisp specular rim. Only Linux and Android before 12 draw none, and there these surfaces stay opaque.
 - Desktop floating panes (`paneGlass`) use directional top/bottom specular light catch (`paneGlassEdge`) and adjacent split columns use a two-line bevel (`sidebarBevel`). Selected sidebar and list rows use `selectedGlass()` (`regular interactive` on macOS 26+, specular-lit layered pill elsewhere).
 - A popup's layer (menus, the account menu) does not see the window under it on Windows, so a blur there has nothing

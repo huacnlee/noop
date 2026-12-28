@@ -86,6 +86,7 @@ import {
   Icon,
   type IconName,
   isDark,
+  noBackdropBlur,
   paneGlassEdge,
   radius,
   scrollbarTheme,
@@ -802,9 +803,9 @@ const surfaceEdge = () => colors.line;
 const windowMaterial = hasWindow && (platform.os === "macos" || platform.os === "windows");
 /**
  * The chat as a floating pane on the window's glass (macOS, wide): inset from the window's top, right and bottom
- * edges (and its left with the sidebar folded) as far as the sidebar's header is from the top, with corners nested in the window's. Its fill is
- * none: the card is a pane of clear Liquid Glass, so the window's material (the desktop blurred through it) shows
- * through as it does under the sidebar; a faint hairline rim marks its edge.
+ * edges (and its left with the sidebar folded) as far as the sidebar's header is from the top, with corners nested in the window's. The
+ * card is a pane of clear Liquid Glass under a wash of the page's color: the window's material (the desktop blurred
+ * through it) still shows, and the channel reads as the same page as the opaque ones; a faint hairline rim marks its edge.
  */
 const paneGlass = (): ViewStyle => {
   const glass = platform.os === "macos";
@@ -815,7 +816,7 @@ const paneGlass = (): ViewStyle => {
     borderRadius: 12, borderTopLeftRadius: 12, borderBottomLeftRadius: 12, borderTopRightRadius: 12, borderBottomRightRadius: 12,
     borderCurve: "continuous",
     borderWidth: glass ? 0 : 1, borderLeftWidth: glass ? 0 : 1, borderColor: rim, borderLeftColor: rim,
-    ...(glass ? { backgroundColor: "transparent", glassEffect: "clear", boxShadow: paneGlassEdge() }
+    ...(glass ? { backgroundColor: alpha(colors.background, isDark() ? 0.6 : 0.7), glassEffect: "clear", boxShadow: paneGlassEdge() }
       : windowMaterial ? { backgroundColor: alpha(colors.background, isDark() ? 0.28 : 0.32) }
       : { backgroundColor: colors.background, boxShadow: paneGlassEdge() }),
   };
@@ -4446,19 +4447,19 @@ type Settings = ReturnType<typeof createSettings>;
 /** The sections of the wide settings page, in its sidebar's order. */
 const SETTINGS_TABS = () => [
   ["notify", L("Notifications", "通知"), "bell"],
-  ["members", L("Members", "成员"), "chat"],
-  ["routines", L("Routines", "例行任务"), "play"],
+  ["members", L("Members", "成员"), "users"],
+  ["routines", L("Routines", "例行任务"), "routine"],
   ["parallel", L("Parallelism", "并行"), "layers"],
   ["commands", L("Commands", "常用指令"), "terminal"],
   ["mcp", "MCP", "components"],
-  ["claude", L("AI accounts", "AI 账号"), "lock"],
-  ["slack", "Slack", "reply"],
+  ["claude", L("AI accounts", "AI 账号"), "key"],
+  ["slack", "Slack", "hash"],
   ["discord", "Discord", "chat"],
   ["github", "GitHub", "github"],
   ["storage", L("Storage", "存储"), "photos"],
-  ["version", L("Version", "版本"), "github"],
+  ["version", L("Version", "版本"), "package"],
   ["rules", L("Rules & memory", "规则与记忆"), "scroll"],
-  ["account", L("Account", "账号与连接"), "lock"],
+  ["account", L("Account", "账号与连接"), "user"],
 ] as const;
 type SettingsTab = ReturnType<typeof SETTINGS_TABS>[number][0];
 
@@ -4982,10 +4983,10 @@ function Section(props: { title?: string; hint?: string; testID?: string; glass?
       <If when={props.title}>
         <Text style={{ paddingHorizontal: 32, fontSize: 13, fontWeight: "500", color: colors.muted }}>{props.title}</Text>
       </If>
-      {/* iOS draws a grouped card with no edge, as the system's Settings; elsewhere a hairline, as the composer's. */}
+      {/* Phones draw a grouped card with no edge, as the system's Settings; elsewhere a hairline, as the composer's. */}
       <View style={{ marginHorizontal: 16, borderRadius: radius.card, borderCurve: "continuous", overflow: "hidden",
         ...(props.glass ? { backgroundColor: alpha(colors.text, fill.rest) }
-          : platform.os === "ios" ? { backgroundColor: colors.surface }
+          : touch ? { backgroundColor: groupedCard() }
           : { borderWidth: 0.5, borderColor: alpha(colors.text, 0.12), backgroundColor: colors.surface }) }}>{props.children}</View>
       <If when={props.hint}>
         <Text style={{ paddingHorizontal: 32, fontSize: 13, lineHeight: 18, color: colors.faint }}>{props.hint}</Text>
@@ -6108,9 +6109,9 @@ function SetRow(props: {
           style={{
             flexShrink: 1,
             flexGrow: props.badge ? 0 : 1,
-            fontSize: touch ? 15.5 : 13,
+            fontSize: touch ? 16 : 13,
             fontWeight: props.tone === "accent" ? "500" : "400",
-            textAlign: props.tone === "danger" && !props.trailing && !props.chevron ? "center" : "left",
+            textAlign: props.tone === "danger" && props.onPress && !props.trailing && !props.chevron ? "center" : "left",
             color: props.disabled ? colors.faint : props.tone === "danger" ? colors.danger : props.tone === "accent" ? colors.info : colors.text,
             numberOfLines: 1,
           }}
@@ -6779,10 +6780,20 @@ type Choice = { id: string; label: string; detail?: string; testID: string };
 /** Pick one of a few: a radio set of rows, the chosen one checked. */
 const Choices = SettingsChoices;
 
+/**
+ * The grouped pages of phones, as the system's Settings: cards one step above the page in both appearances. Both colors
+ * come from the theme, so a palette change moves the page, its header and its cards together.
+ */
+const groupedPage = () => (!touch || isDark() ? colors.background : token("muted"));
+const groupedCard = () => (isDark() ? colors.surface : colors.field);
+/** The routes drawn by `Grouped`, whose header takes the same color as the page under it. */
+const isGrouped = (r: Route) => touch && !(r.name === "team" && isWide()) && ["team", "settings", "notify", "member", "routine", "rules"].includes(r.name);
+const pageColor = (r: Route) => (isGrouped(r) ? groupedPage() : colors.background);
+
 /** A page of sections on the grouped background. */
 function Grouped(props: { testID?: string; settings?: Settings; children: JSX.Element }) {
   return (
-    <View style={{ flex: 1, backgroundColor: platform.os === "ios" ? (isDark() ? "#1c1c1e" : "#f2f2f2") : colors.background }}>
+    <View testID="grouped-page" style={{ flex: 1, backgroundColor: groupedPage() }}>
       <If when={props.settings}><SaveNote settings={props.settings!} /></If>
       <Scroll testID={props.testID} fadingEdgeLength={LIST_FADE} style={{ flex: 1 }}>
         <View style={{ width: "100%", maxWidth: 640, alignSelf: "center", gap: 24, paddingTop: 16, paddingBottom: Math.max(32, safeArea().bottom + 16) }}>{props.children}</View>
@@ -7426,6 +7437,10 @@ const CHANNEL: Route = { name: "channel" };
  */
 const drawerGlass = (): ViewStyle => ({
   ...(platform.os === "ios" ? menuGlass(colors.sidebar, corner.sheet) : glass(colors.sidebar, corner.sheet)),
+  // the conversation behind stays a blur of color, not lines of text between the rows (as the composer's glass)
+  ...(iosGlass ? { backgroundColor: alpha(colors.sidebar, 0.78) } : {}),
+  // Android's glass is a light frost in the dark appearance too: a blur under a nearly opaque tint keeps the sheet dark
+  ...(platform.os === "android" ? { glassEffect: undefined, backgroundColor: alpha(colors.sidebar, noBackdropBlur ? 1 : 0.92) } : {}),
   borderTopLeftRadius: 0,
   borderBottomLeftRadius: 0,
   borderWidth: 0,
@@ -8888,7 +8903,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         borderBottomWidth: 0.5,
         // In the floating pane a see-through hairline, as the pane's rim, so the glass shows through it too.
         borderBottomColor: floating() ? alpha(colors.text, isDark() ? 0.1 : 0.06) : surfaceEdge(),
-        backgroundColor: seeThrough(p.route) ? "transparent" : colors.background,
+        backgroundColor: seeThrough(p.route) ? "transparent" : pageColor(p.route),
       }}
     >
       <If when={!wide() && p.route === CHANNEL}>
@@ -9040,9 +9055,12 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             }
             headerRight={systemHeader && route === CHANNEL ? <View style={{ flexDirection: "row", alignItems: "center" }}><IconButton icon="sliders" label={L("Settings", "设置")} onPress={openTeam} testID="settings-top" /></View>
               : systemHeader && actsOf(route) ? <TaskActButtons acts={actsOf(route)!} /> : undefined}
-            // Windows: the page's own opaque fill (the window's color) would hide the Acrylic under the floating pane.
-            contentBackground={!(platform.os === "windows" && seeThrough(route))}
-            style={{ backgroundColor: seeThrough(route) ? "transparent" : colors.background }}
+            // the page's own opaque fill is the system window's color (macOS's neutral #1e1e1e when dark), not the theme's: it
+            // would hide the pane's material and sit lighter than the cards on it
+            contentBackground={!seeThrough(route)}
+            style={{ backgroundColor: seeThrough(route) ? "transparent" : pageColor(route) }}
+            // phones: the system header in the page's color (Android's own is a Material grey, off the theme)
+            headerStyle={systemHeader ? { backgroundColor: pageColor(route), color: colors.text, tintColor: colors.text } : undefined}
           >
             {content(route)}
           </NavPage>

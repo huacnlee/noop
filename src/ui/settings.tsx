@@ -14,6 +14,11 @@ import { Icon, type IconName } from "./icons";
 import { alpha, colors, isDark } from "./theme";
 import { corner, duration, touch } from "./tokens";
 
+/** A row's side inset: on a touch screen the one of the phone's `SetRow`, so both kinds of row line up on a page. */
+const rowInset = touch ? 16 : 12;
+/** A row's label, the same size in every kind of settings row. */
+const rowFont = touch ? 16 : 13;
+
 /** Subtle inset hairline between rows inside a settings card. */
 export const cardEdge = () => alpha(colors.text, isDark() ? 0.08 : 0.07);
 
@@ -25,7 +30,7 @@ export const cardFill = () => (isDark() ? "rgba(255,255,255,0.05)" : "rgba(0,0,0
  */
 export function SettingsGroup(props: { title: string; subtitle?: string; hint?: string; aside?: JSX.Element; testID?: string; children: JSX.Element }) {
   const title = () => (
-    <View style={{ paddingHorizontal: 12, gap: 2 }}>
+    <View style={{ paddingHorizontal: rowInset, gap: 2 }}>
       <Text role="header" style={{ fontSize: touch ? 14 : 13, fontWeight: "600", color: colors.text }}>
         {props.title}
       </Text>
@@ -53,7 +58,7 @@ export function SettingsGroup(props: { title: string; subtitle?: string; hint?: 
         {props.children}
       </View>
       {props.hint ? (
-        <Text style={{ paddingHorizontal: 12, fontSize: touch ? 12 : 11.5, lineHeight: touch ? 17 : 16, color: colors.muted }}>
+        <Text style={{ paddingHorizontal: rowInset, fontSize: touch ? 12 : 11.5, lineHeight: touch ? 17 : 16, color: colors.muted }}>
           {props.hint}
         </Text>
       ) : null}
@@ -88,7 +93,7 @@ export function SettingsRow(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
-        paddingHorizontal: 12,
+        paddingHorizontal: rowInset,
         paddingVertical: touch ? 10 : 8,
         opacity: props.disabled ? 0.45 : 1,
         cursor: "default",
@@ -98,11 +103,11 @@ export function SettingsRow(props: {
       }}
     >
       <If when={!props.first}>
-        <View style={{ position: "absolute", top: 0, left: 12, right: 12, height: 0.5, backgroundColor: cardEdge() }} />
+        <View style={{ position: "absolute", top: 0, left: rowInset, right: rowInset, height: 0.5, backgroundColor: cardEdge() }} />
       </If>
       <If when={props.leading}>{props.leading}</If>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text style={{ fontSize: touch ? 15 : 13, fontWeight: "400", color: colors.text, numberOfLines: 2 }}>{props.label}</Text>
+        <Text style={{ fontSize: rowFont, fontWeight: "400", color: colors.text, numberOfLines: 2 }}>{props.label}</Text>
         <If when={props.description}>
           <Text style={{ fontSize: touch ? 12.5 : 11.5, lineHeight: touch ? 17 : 15.5, color: colors.muted, numberOfLines: 3 }}>{props.description}</Text>
         </If>
@@ -248,7 +253,7 @@ export function SettingsItem(props: { first?: boolean; testID?: string; style?: 
       style={{
         minHeight: touch ? 46 : 39,
         gap: 10,
-        paddingHorizontal: 12,
+        paddingHorizontal: rowInset,
         paddingVertical: touch ? 10 : 8,
         cursor: "default",
         transitionProperty: "background-color",
@@ -257,7 +262,7 @@ export function SettingsItem(props: { first?: boolean; testID?: string; style?: 
       }}
     >
       <If when={!props.first}>
-        <View style={{ position: "absolute", top: 0, left: 12, right: 12, height: 0.5, backgroundColor: cardEdge() }} />
+        <View style={{ position: "absolute", top: 0, left: rowInset, right: rowInset, height: 0.5, backgroundColor: cardEdge() }} />
       </If>
       {props.children}
     </View>
@@ -287,7 +292,7 @@ export function SettingsChoices(props: { label: string; choices: SettingsChoice[
               flexDirection: "row",
               alignItems: "center",
               gap: 12,
-              paddingHorizontal: 12,
+              paddingHorizontal: rowInset,
               paddingVertical: 8,
               cursor: "default",
               transitionProperty: "background-color",
@@ -295,10 +300,10 @@ export function SettingsChoices(props: { label: string; choices: SettingsChoice[
             }}
           >
             <If when={i() > 0}>
-              <View style={{ position: "absolute", top: 0, left: 12, right: 12, height: 0.5, backgroundColor: cardEdge() }} />
+              <View style={{ position: "absolute", top: 0, left: rowInset, right: rowInset, height: 0.5, backgroundColor: cardEdge() }} />
             </If>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ fontSize: touch ? 15 : 13, color: colors.text }}>{c().label}</Text>
+              <Text style={{ fontSize: rowFont, color: colors.text }}>{c().label}</Text>
               <If when={c().detail}>
                 <Text style={{ fontSize: touch ? 12.5 : 11.5, color: colors.muted }}>{c().detail}</Text>
               </If>
