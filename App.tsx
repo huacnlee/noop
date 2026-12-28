@@ -3415,7 +3415,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
   const m = touch
     ? { row: 52, padX: 16, gap: 12, icon: 20, label: 16, value: 14, avatar: 44, name: 20, mail: 14, seg: 44, segH: 44, sepX: 12 }
     // desktops: the shared menu row's measures (`menuRow`)
-    : { row: menuRow.height, padX: menuRow.padX, gap: menuRow.gap, icon: menuRow.icon, label: menuRow.label.fontSize, value: font.xs, avatar: 30, name: font.sm, mail: font.xs, seg: 28, segH: 22, sepX: menuRow.padX };
+    : { row: menuRow.height, padX: menuRow.padX, gap: menuRow.gap, icon: menuRow.icon, label: menuRow.label.fontSize, value: font.xs, avatar: 30, name: font.sm, mail: font.xs, seg: 26, segH: 22, sepX: menuRow.padX };
   const sheet = (): ViewStyle => ({ left: 12, right: 12, bottom: Math.max(12, safeArea().bottom), padding: 12 });
   const surface = (): ViewStyle => touch
     // Android: opaque, as the sheet sits over the sidebar's own rows.
@@ -3457,6 +3457,8 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
   const menuLabel = () => L("Account menu", "用户菜单");
   /** The menu is open: its trigger keeps its hover fill meanwhile, so the bar reads as the one the menu belongs to. */
   const menuShown = signal(false);
+  /** Exact laid-out width of the sidebar trigger so the popup aligns cleanly with the sidebar's edges. */
+  const triggerWidth = signal(220);
   const triggerStyle = (): ViewStyle => ({ ...(menuShown() ? hovered() : {}), width: "100%", flexDirection: "row", alignItems: "center", gap: 8, minHeight: touch ? 44 : 36, paddingLeft: 10, paddingRight: 10, borderRadius: radius.control, borderCurve: "continuous" });
   const triggerContent = () => <>
     <Text testID="user-account" style={{ flex: 1, fontSize: 13, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{account() || L("Account", "账户")}</Text>
@@ -3548,13 +3550,20 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
       popupStartingStyle={touch ? undefined : menuEnter("top")}
       backdropClass="bg-scrim"
       trigger={
-        <View role="button" testID="user-menu" accessibilityLabel={menuLabel()} hoverStyle={hovered()} style={triggerStyle()}>
+        <View
+          role="button"
+          testID="user-menu"
+          accessibilityLabel={menuLabel()}
+          hoverStyle={hovered()}
+          onLayout={({ bounds }) => { if (bounds.size.width > 0) triggerWidth.set(Math.round(bounds.size.width)); }}
+          style={triggerStyle()}
+        >
           {triggerContent()}
         </View>
       }
     >
-      <View>
-      <View style={{ ...(touch ? {} : { minWidth: 254 }), flexDirection: "row", alignItems: "center", gap: touch ? 12 : 10, paddingHorizontal: m.padX, paddingTop: touch ? 12 : 6, paddingBottom: touch ? 24 : 7 }}>
+      <View style={touch ? undefined : { width: Math.max(180, triggerWidth() - 10) }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: touch ? 12 : 10, paddingHorizontal: m.padX, paddingTop: touch ? 12 : 6, paddingBottom: touch ? 24 : 7 }}>
         <View style={{ flex: 1, minWidth: 0, gap: touch ? 4 : 1 }}>
           <Text style={{ fontSize: m.name, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{account() || L("Account", "账户")}</Text>
           <If when={revealed() && email()}>
