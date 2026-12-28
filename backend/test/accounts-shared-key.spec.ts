@@ -55,6 +55,20 @@ test("a limit on one shared API key does not outlive the key", async () => {
   expect(usable(api)).toBe(true);
 });
 
+test("a restart keeps a limit: shared keys not fetched yet are unknown, not changed (T-17686)", async () => {
+  const api = { cli: "claude", name: "shared-sub", dir: "", auth: "api" as const };
+  await share({ ANTHROPIC_API_KEY: "k1" });
+  park({ cooldown_until: new Date(Date.now() + 3600_000).toISOString(), key: sharedKeyId(api) });
+  _resetSecretCache(); // a new process: the daemon after an update, or any `noop` command
+  expect(usable(api)).toBe(false);
+  await sharedSecrets(cfg, (async () => new Response("", { status: 503 })) as any); // the hub does not answer
+  expect(usable(api)).toBe(false);
+  await share({ ANTHROPIC_API_KEY: "k1" });
+  expect(usable(api)).toBe(false);
+  await share({ ANTHROPIC_API_KEY: "k2" });
+  expect(usable(api)).toBe(true);
+});
+
 test("the fingerprint never carries the secret", () => {
   const a = { cli: "claude", name: "x", dir: "" };
   const id = sharedKeyId(a, { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-secret" });
