@@ -367,41 +367,86 @@ function createHub(cfg: Config) {
   let retry: ReturnType<typeof setTimeout> | undefined;
   let prsRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   const detailInflight = new Set<string>();
-  const optimisticMerged = new Map<string, number>();
+  const pendingPrOps = signal<Record<string, { kind: "merge" | "override"; at: number; opId?: string }>>({});
+  const prOpSettled = signal<{ prId: string; kind: "merge" | "override"; ok: boolean; message: string; at: number } | null>(null);
   let failures = 0;
   let lastFrame = 0;
 
-  function applyPrs(next: PrSnapshot) {
+  function applyPrs(next: PrSnapshot, fromServer = true) {
     if (prsRefreshTimer) { clearTimeout(prsRefreshTimer); prsRefreshTimer = undefined; }
-    const nowMs = Date.now();
-    // Reconcile optimistic merges: if primary reported an error for a merge op, restore the PR; if primary removed it, clear guard.
-    for (const [id, at] of [...optimisticMerged]) {
-      const failed = (next.ops ?? []).some((o) => o.prId === id && o.kind === "merge" && o.state === "error" && (Date.parse(o.at) || 0) >= at - 5_000);
-      const gone = !next.items.some((x) => x.id === id);
-      if (failed || gone || nowMs - at > 45_000) optimisticMerged.delete(id);
+    if (fromServer) {
+      const pending = untracked(pendingPrOps);
+      const ids = Object.keys(pending);
+      if (ids.length) {
+        const nowMs = Date.now();
+        let changed = false;
+        const remaining: Record<string, { kind: "merge" | "override"; at: number; opId?: string }> = { ...pending };
+        for (const id of ids) {
+          const entry = pending[id];
+          const op = (next.ops ?? []).find((o) =>
+            o.prId === id && o.kind === entry.kind
+            && (entry.opId ? o.id === entry.opId : (Date.parse(o.at) || 0) >= entry.at - 5_000),
+          );
+          const gone = !next.items.some((x) => x.id === id);
+          if (op?.state === "error") {
+            delete remaining[id];
+            changed = true;
+            prOpSettled.set({ prId: id, kind: entry.kind, ok: false, message: op.message || L("Operation failed.", "操作失败。"), at: nowMs });
+          } else if (op?.state === "done" || (entry.kind === "merge" && gone)) {
+            delete remaining[id];
+            changed = true;
+            prOpSettled.set({
+              prId: id,
+              kind: entry.kind,
+              ok: true,
+              message: op?.message || (entry.kind === "merge" ? L(`Merged ${id}`, `已合并 ${id}`) : L(`Updated ${id}`, `已更新 ${id}`)),
+              at: nowMs,
+            });
+          } else if (nowMs - entry.at > 90_000) {
+            delete remaining[id];
+            changed = true;
+            prOpSettled.set({
+              prId: id,
+              kind: entry.kind,
+              ok: false,
+              message: entry.kind === "merge"
+                ? L(`Merge timed out for ${id}. Check host status or refresh.`, `${id} 合并超时，请检查主机状态或刷新确认。`)
+                : L(`Review update timed out for ${id}. Check host status or refresh.`, `${id} 状态改判超时，请检查主机状态或刷新确认。`),
+              at: nowMs,
+            });
+          }
+        }
+        if (changed) pendingPrOps.set(remaining);
+      }
     }
-    const filtered: PrSnapshot = optimisticMerged.size
-      ? { ...next, items: next.items.filter((x) => !optimisticMerged.has(x.id)) }
-      : next;
-    prs.set(filtered);
+    prs.set(next);
     if (!isDemo(cfg.url)) {
       try {
-        void Storage.setItem(prsCacheKey, JSON.stringify({ ...filtered, refreshing: false }));
+        void Storage.setItem(prsCacheKey, JSON.stringify({ ...next, refreshing: false }));
       } catch {
         /* ignore quota / storage errors */
       }
     }
   }
 
-  function removePrOptimistic(prId: string) {
-    optimisticMerged.set(prId, Date.now());
-    const cur = untracked(prs);
-    applyPrs({ ...cur, items: cur.items.filter((x) => x.id !== prId) });
+  function markPrOpPending(prId: string, kind: "merge" | "override", opId?: string) {
+    const cur = untracked(pendingPrOps);
+    const prev = cur[prId];
+    const at = prev && prev.kind === kind ? prev.at : Date.now();
+    pendingPrOps.set({ ...cur, [prId]: { kind, at, ...(opId ? { opId } : prev?.kind === kind && prev.opId ? { opId: prev.opId } : {}) } });
+  }
+
+  function clearPrOpPending(prId: string) {
+    const cur = untracked(pendingPrOps);
+    if (!(prId in cur)) return;
+    const next = { ...cur };
+    delete next[prId];
+    pendingPrOps.set(next);
   }
 
   function patchPrOptimistic(prId: string, patch: Partial<PrSnapshot["items"][number]>) {
     const cur = untracked(prs);
-    applyPrs({ ...cur, items: cur.items.map((x) => (x.id === prId ? { ...x, ...patch } : x)) });
+    applyPrs({ ...cur, items: cur.items.map((x) => (x.id === prId ? { ...x, ...patch } : x)) }, false);
   }
 
   // Local-first offline cache: hydrate immediately on startup before the network answers
@@ -689,7 +734,7 @@ function createHub(cfg: Config) {
     if (prsRefreshTimer) clearTimeout(prsRefreshTimer);
     socket?.close();
   };
-  return { events, status, prs, loadPrs, refreshPrs, loadPrDetail, setPrRepos, removePrOptimistic, patchPrOptimistic, conn, blockedIp, loaded, send, settings, api, logout, dispose, cfg };
+  return { events, status, prs, pendingPrOps, prOpSettled, loadPrs, refreshPrs, loadPrDetail, setPrRepos, markPrOpPending, clearPrOpPending, patchPrOptimistic, conn, blockedIp, loaded, send, settings, api, logout, dispose, cfg };
 }
 type Hub = ReturnType<typeof createHub>;
 
@@ -8900,9 +8945,13 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             events: hub.events,
             api: hub.api,
             onRefresh: hub.refreshPrs,
+            onLoadPrs: hub.loadPrs,
             onLoadDetail: hub.loadPrDetail,
             onSendToTask: (taskId, text) => hub.send(text, taskId, [], true).then(() => {}),
-            onRemovePrOptimistic: hub.removePrOptimistic,
+            pendingPrOps: hub.pendingPrOps,
+            prOpSettled: hub.prOpSettled,
+            onMarkPrOpPending: hub.markPrOpPending,
+            onClearPrOpPending: hub.clearPrOpPending,
             onPatchPrOptimistic: hub.patchPrOptimistic,
             onOpenTask: openTask,
             onOpenDocFile: (path) => nav.push({ name: "doc", path }),

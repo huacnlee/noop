@@ -82,14 +82,26 @@ export function startCloudBridge(cfg: Cfg) {
   const saveCursor = () => { try { writeFileSync(cursorFile, JSON.stringify({ url: base(cfg), after, seen: seen.slice(-500) })); } catch {} };
   let after = sameHub ? Number(saved.after) || 0 : 0, n = 0, busy = false, lastStatus = "", lastShape = "", lastPush = 0, lastSlack = "", lastPrs = "";
   let watchers = 1; // owner clients connected (the Worker reports it); until it says otherwise, assume someone looks
+  let prsPushing = false, prsAgain = false, prsForce = false;
   const pushPrs = async (force = false) => {
-    const snap = getPrSnapshot();
-    const raw = JSON.stringify(snap);
-    if (!force && raw === lastPrs) return;
-    const r = await call(cfg, "/api/host/prs", { method: "PUT", body: raw });
-    if (r) lastPrs = raw;
+    if (force) prsForce = true;
+    if (prsPushing) { prsAgain = true; return; }
+    prsPushing = true;
+    try {
+      do {
+        prsAgain = false;
+        const must = prsForce; prsForce = false;
+        const snap = getPrSnapshot();
+        const raw = JSON.stringify(snap);
+        if (!must && raw === lastPrs) continue;
+        const r = await call(cfg, "/api/host/prs", { method: "PUT", body: raw });
+        if (r) lastPrs = raw;
+      } while (prsAgain);
+    } finally {
+      prsPushing = false;
+    }
   };
-  onPrsChanged(() => { if (watchers > 0) void pushPrs(); });
+  onPrsChanged(() => { void pushPrs(); });
   // push the dashboard at once when its shape changes (an answered decision must leave "待你决定" at once); live agent
   // activity alone is pushed at most once a minute and only while an owner client is open; an unchanged dashboard
   // every ~15 min (Cloudflare free plan: backend/cloud/src/budget.ts)
@@ -150,20 +162,30 @@ export function startCloudBridge(cfg: Cfg) {
       await refreshPrSnapshot(loadConfig(), { force: it.force === true, repo: typeof it.repo === "string" ? it.repo : undefined }).catch((e) => console.error(`pr refresh: ${e}`));
       await pushPrs(true);
     } else if (it.type === "pr_detail") {
-      await hydratePrDetail(loadConfig(), String(it.repo ?? ""), Number(it.number)).catch((e) => console.error(`pr detail: ${e}`));
-      await pushPrs(true);
+      after = it.seq; saveCursor();
+      void hydratePrDetail(loadConfig(), String(it.repo ?? ""), Number(it.number))
+        .catch((e) => console.error(`pr detail: ${e}`))
+        .finally(() => { void pushPrs(true); });
+      return;
     } else if (it.type === "pr_merge") {
-      await ownerMergePr(loadConfig(), it, { onNotice: (text) => appendEvent({ from: "hub", kind: "notice", text }) }).catch((e) => console.error(`pr merge: ${e}`));
-      await pushPrs(true);
-      await pushStatus(true);
+      // Advance cursor and run concurrently so a slow chat turn or repo refresh never delays an owner's PR merge.
+      after = it.seq; saveCursor();
+      void ownerMergePr(loadConfig(), it)
+        .catch((e) => console.error(`pr merge: ${e}`))
+        .finally(async () => { await pushPrs(true); await pushStatus(true); });
+      return;
     } else if (it.type === "pr_title") {
-      await ownerEditPrTitle(loadConfig(), it).catch((e) => console.error(`pr title: ${e}`));
-      await pushPrs(true);
-      await pushStatus(true);
+      after = it.seq; saveCursor();
+      void ownerEditPrTitle(loadConfig(), it)
+        .catch((e) => console.error(`pr title: ${e}`))
+        .finally(async () => { await pushPrs(true); await pushStatus(true); });
+      return;
     } else if (it.type === "pr_override") {
-      await ownerOverridePr(loadConfig(), it).catch((e) => console.error(`pr override: ${e}`));
-      await pushPrs(true);
-      await pushStatus(true);
+      after = it.seq; saveCursor();
+      void ownerOverridePr(loadConfig(), it)
+        .catch((e) => console.error(`pr override: ${e}`))
+        .finally(async () => { await pushPrs(true); await pushStatus(true); });
+      return;
     } else if (it.type === "pr_action") {
       await dispatchPrAction(loadConfig(), it).catch((e) => console.error(`pr action: ${e}`));
       await pushPrs(true);

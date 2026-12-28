@@ -37,18 +37,21 @@ export function createSettingsToast() {
   };
 }
 
-/** Nex-inspired Liquid Glass toast notification: airy frosted glass with specular rim, semantic icon, and quiet dismiss. */
+/** Liquid Glass capsule toast notification: hugs content naturally on desktop, top pill banner on mobile. */
 export function SettingsToast(props: { state: ReturnType<typeof createSettingsToast> }) {
   return (
     <Overlay
       style={mobile
         ? { pointerEvents: "box-none", left: 0, right: 0, top: 0, paddingTop: safeArea().top + 8, paddingHorizontal: 14, alignItems: "center" }
-        : { pointerEvents: "box-none", right: 0, bottom: 0, padding: 14, alignItems: "flex-end" }}
+        : { pointerEvents: "box-none", right: 0, bottom: 0, paddingRight: 18, paddingBottom: 18, alignItems: "flex-end" }}
     >
       <ToastStack
         closeOnEscape={!mobile}
         placement={mobile ? "topCenter" : "bottomRight"}
-        style={{ width: mobile ? "100%" : undefined, minWidth: mobile ? undefined : 176, maxWidth: mobile ? 400 : 340 }}
+        style={{
+          alignItems: mobile ? "center" : "flex-end",
+          maxWidth: mobile ? 380 : 360,
+        }}
         motion={reduceMotion() ? { duration: 0 } : undefined}
         onExpandedChange={({ expanded }) => props.state.expanded.set(expanded)}
         onCancel={props.state.dismiss}
@@ -65,17 +68,19 @@ export function SettingsToast(props: { state: ReturnType<typeof createSettingsTo
               endingClass={mobile ? "opacity-0 -translate-y-3" : "opacity-0"}
               swipingClass="transition-none"
               style={{
-                ...toastGlassSurface(mobile ? 18 : 12),
+                ...toastGlassSurface(mobile ? 20 : 18),
+                alignSelf: mobile ? "center" : "flex-end",
+                maxWidth: mobile ? 360 : 340,
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 9,
+                gap: 8,
                 paddingLeft: 13,
                 paddingRight: mobile ? 14 : 8,
-                paddingVertical: mobile ? 11 : 7,
+                paddingVertical: mobile ? 10 : 6,
               }}
             >
-              <Icon name="check-circle" size={16} tint={colors.up} />
-              <Text style={{ flex: 1, minWidth: 0, fontSize: mobile ? 14.5 : 13, fontWeight: "500", color: colors.text }}>
+              <Icon name="check-circle" size={15} tint={colors.up} />
+              <Text style={{ flexShrink: 1, minWidth: 0, fontSize: mobile ? 14 : 13, lineHeight: mobile ? 19 : 18, fontWeight: "500", color: colors.text, numberOfLines: 2 }}>
                 {String(entry().value)}
               </Text>
               <If when={!mobile}>

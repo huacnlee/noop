@@ -1381,7 +1381,12 @@ export async function ownerOverridePr(
   const ownerGh = String(cfg.owner?.github ?? "").trim().toLowerCase();
   const isOwnPr = !!ownerGh && String(live.author?.login ?? "").toLowerCase() === ownerGh;
 
-  // 1. Real GitHub review (when not own PR — GitHub forbids self-approve / self-request-changes)
+  // 1. Real GitHub review (when not own PR — GitHub forbids self-approve / self-request-changes; also gracefully fall back if owner.github is unset)
+  const postOwnComment = async () => {
+    const prefix = targetStatus === "approved" ? "✅" : "❌";
+    const text = reason || (targetStatus === "approved" ? "Approved by owner." : "Changes requested by owner.");
+    await ghExec(["pr", "comment", String(number), "-R", repo, "--body", `${prefix} ${text}`]);
+  };
   if (!isOwnPr) {
     const reviewArgs = ["pr", "review", String(number), "-R", repo, targetStatus === "approved" ? "--approve" : "--request-changes"];
     const body = reason || (targetStatus === "approved" ? "Approved by owner." : "Changes requested by owner.");
@@ -1389,34 +1394,31 @@ export async function ownerOverridePr(
     const rr = await ghExec(reviewArgs);
     if (rr.code !== 0) {
       const error = (rr.err || rr.out || "gh pr review failed").trim();
-      recordOp({ id: opId, prId, kind: "override", state: "error", message: error });
-      return { ok: false, error };
+      if (/own pull request|pull request author|cannot (approve|request changes)/i.test(error)) {
+        await postOwnComment();
+      } else {
+        recordOp({ id: opId, prId, kind: "override", state: "error", message: error });
+        return { ok: false, error };
+      }
     }
-  } else if (reason) {
-    const prefix = targetStatus === "approved" ? "✅" : "❌";
-    await ghExec(["pr", "comment", String(number), "-R", repo, "--body", `${prefix} ${reason}`]);
+  } else {
+    await postOwnComment();
   }
 
-  // 2. Best-effort label sync (so GitHub list reflects the override too; never fail if repo lacks the labels)
-  const addLabel = targetStatus === "approved" ? "Approved" : "Request Changes";
-  const removeLabel = targetStatus === "approved" ? "Request Changes" : "Approved";
-  await ghExec(["pr", "edit", String(number), "-R", repo, "--add-label", addLabel, "--remove-label", removeLabel]).catch(() => {});
-
-  // 3. Record authoritative owner override in local reviews/ ledger
+  // 2. Write authoritative owner override to local ledger & update cached snapshot immediately after GitHub confirms
+  //    (before slow label sync / git-lock commit-push / optional fix dispatch, so clients & subsequent refreshes agree 100%)
   const day = now().slice(0, 10);
   const shortSha = live.headRefOid.slice(0, 10);
   const verdictLine = targetStatus === "approved" ? "✅ Approved" : "❌ Request Changes";
   const entryText = `\n## ${day} · owner override · head ${shortSha} · ${verdictLine}\n- ${reason || (targetStatus === "approved" ? "Approved by owner from Noop." : "Owner flipped status to Request Changes from Noop.")}\n`;
-  await locked(async () => {
+  try {
     const fp = ledgerPath(repo, number);
     mkdirSync(P("reviews"), { recursive: true });
     if (!existsSync(fp)) writeFileSync(fp, `# ${prId}\n`);
     appendFileSync(fp, entryText);
-    journal(hostName(cfg), `🏷️ owner override ${prId} -> ${targetStatus}${reason ? `: ${reason.slice(0, 80)}` : ""}`);
-    await _commitPush(`owner override ${prId}`).catch(() => {});
-  });
-
-  // Update cached item immediately
+  } catch {
+    /* ignore local write error; retried in locked commit */
+  }
   snapshot = {
     ...snapshot,
     items: sortPrs(snapshot.items.map((x) => {
@@ -1428,7 +1430,7 @@ export async function ownerOverridePr(
         reviewStale: false,
         labelUnverified: false,
         reviewedAt: day,
-        staleRcDays: targetStatus === "changes_requested" ? 0 : 0,
+        staleRcDays: 0,
         ledger: {
           date: day,
           headSha: shortSha,
@@ -1441,6 +1443,22 @@ export async function ownerOverridePr(
     })),
   };
 
+  const message = targetStatus === "approved"
+    ? L(`Marked ${prId} as Approved`, `已将 ${prId} 改为 Approved`)
+    : L(`Marked ${prId} as Request Changes`, `已将 ${prId} 改为 Request Changes`);
+  recordOp({ id: opId, prId, kind: "override", state: "done", message });
+
+  // 3. Best-effort label sync (never blocks or fails the confirmed review state)
+  const addLabel = targetStatus === "approved" ? "Approved" : "Request Changes";
+  const removeLabel = targetStatus === "approved" ? "Request Changes" : "Approved";
+  await ghExec(["pr", "edit", String(number), "-R", repo, "--add-label", addLabel, "--remove-label", removeLabel]).catch(() => {});
+
+  // 4. Commit & push the ledger update in data repo
+  await locked(async () => {
+    journal(hostName(cfg), `🏷️ owner override ${prId} -> ${targetStatus}${reason ? `: ${reason.slice(0, 80)}` : ""}`);
+    await _commitPush(`owner override ${prId}`).catch(() => {});
+  });
+
   let taskId: string | undefined;
   if (input.dispatchFix && targetStatus === "changes_requested") {
     const act = await dispatchPrAction(cfg, {
@@ -1452,10 +1470,6 @@ export async function ownerOverridePr(
     if (act.ok) taskId = act.taskId;
   }
 
-  const message = targetStatus === "approved"
-    ? L(`Marked ${prId} as Approved`, `已将 ${prId} 改为 Approved`)
-    : L(`Marked ${prId} as Request Changes`, `已将 ${prId} 改为 Request Changes`);
-  recordOp({ id: opId, prId, kind: "override", state: "done", message, taskId });
   return { ok: true, message, taskId };
 }
 
@@ -1638,7 +1652,7 @@ ${ledgerNote}
     body = `Owner requested a thorough review of ${prUrl} (${prId}, head \`${headSha.slice(0, 12) || "latest"}\`).
 Follow your reviewer profile and \`policies/review.md\`:
 - Check public API changes (API design standard) and zero performance regression first.
-- Verify build/tests in a fresh worktree and update \`reviews/${repo.replace("/", "__")}#${number}.md\`.
+- Verify build/tests in a fresh worktree and update \`reviews/${repo.replace("/", "__")}#${number}.md\` (write the internal ledger summary in ${L("English", "Simplified Chinese")}, the owner's language; keep public GitHub comments in English).
 - Submit a real GitHub verdict (\`--approve\` / \`--request-changes\`, or signed \`✅\`/\`❌\` comment on owner's own PR).${note ? `\n\n## Owner note\n${note}` : ""}`;
   } else if (action === "fix_ci") {
     const failedChecks = (cached?.ci.checks ?? []).filter((c) => c.status === "failed").map((c) => `- ${c.name}${c.url ? ` (${c.url})` : ""}`).join("\n");

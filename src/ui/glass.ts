@@ -248,37 +248,36 @@ export function selectedGlass(): ViewStyle {
  * Nex-style Liquid Glass toast surface (`PanelFrame elevation="toast"`):
  * Clearer frosted Liquid Glass wash with specular top/bottom rim and soft floating shadow — never a heavy opaque grey slab.
  */
-export function toastGlassSurface(radius = 12): ViewStyle {
+export function toastGlassSurface(radius = 18): ViewStyle {
   const dark = isDark();
+  const curve = radius >= 999 ? "circular" : "continuous";
   if (isLiquidIos) {
     return {
       borderRadius: radius,
-      borderCurve: "continuous",
+      borderCurve: curve,
       borderWidth: 0,
       backgroundColor: "transparent",
       boxShadow: "none",
-      glassEffect: "clear",
-      glassTintColor: dark ? "rgba(12, 16, 22, 0.52)" : "rgba(255, 255, 255, 0.36)",
+      glassEffect: "regular",
+      glassTintColor: dark ? "rgba(18, 22, 28, 0.46)" : "rgba(255, 255, 255, 0.36)",
     };
   }
   if (isLiquidMac) {
     return {
       borderRadius: radius,
-      borderCurve: "continuous",
+      borderCurve: curve,
       borderWidth: 0,
-      glassEffect: "regular",
-      glassTintColor: dark ? "rgba(18, 22, 29, 0.44)" : "rgba(255, 255, 255, 0.42)",
-      backdropFilter: "blur(28px) saturate(1.7)",
-      backgroundColor: dark ? "rgba(20, 24, 31, 0.52)" : "rgba(255, 255, 255, 0.58)",
-      boxShadow: dark
-        ? "inset 0 1px 0 rgba(255,255,255,0.14), inset 0 -1px 0 rgba(255,255,255,0.08), 0 0 0 0.5px rgba(0,0,0,0.45), 0 8px 24px rgba(0,0,0,0.34)"
-        : "inset 0 1px 0 rgba(255,255,255,0.90), 0 0 0 0.5px rgba(0,0,0,0.10), 0 8px 24px rgba(15,23,42,0.10)",
+      backgroundColor: "transparent",
+      boxShadow: "none",
+      glassEffect: "regular interactive",
+      glassTintColor: dark ? "rgba(24, 28, 36, 0.42)" : "rgba(255, 255, 255, 0.34)",
+      backdropFilter: "blur(24px) saturate(1.6)",
     };
   }
   if (noBackdropBlur) {
     return {
       borderRadius: radius,
-      borderCurve: "continuous",
+      borderCurve: curve,
       borderWidth: 1,
       borderColor: colors.border,
       backgroundColor: colors.popover,
@@ -287,7 +286,7 @@ export function toastGlassSurface(radius = 12): ViewStyle {
   }
   return {
     borderRadius: radius,
-    borderCurve: "continuous",
+    borderCurve: curve,
     borderWidth: 0,
     backdropFilter: "blur(24px) saturate(1.6)",
     backgroundColor: dark ? "rgba(20, 24, 31, 0.80)" : "rgba(255, 255, 255, 0.84)",
