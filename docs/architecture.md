@@ -66,6 +66,7 @@ Three old server paths stay as stubs, because installed copies use them (`backen
 | `backend/src/gates.ts`, `backend/src/github.ts` | hard gates, GitHub quota etiquette |
 | `backend/src/accounts.ts` | multiple AI accounts, quota cooldown, remote login links |
 | `backend/src/resources.ts` | resource governor and disk cleanup |
+| `backend/src/bench.ts` | `noop bench -- <cmd>`: one measurement at a time per host with the other agents paused; `[host] bench_tasks` in `config.local.toml` sets how many benchmark tasks run side by side (default 1) |
 | `backend/src/priority.ts` | macOS: agents on all cores where `[host] unattended = true` in `config.local.toml`, else Background like the daemon |
 | `backend/src/notify.ts`, `backend/src/server.ts`, `backend/src/cloud.ts` | events, local API, Worker bridge and deploy |
 | `backend/src/medic.ts` | AI self-repair for install/update/daemon failures |
