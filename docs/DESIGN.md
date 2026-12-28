@@ -41,6 +41,8 @@ legible. When a change here and the code disagree, fix one of them in the same c
   one side inset (16) and one label size (16).
 - A settings tile's icon says what the section is (people, a schedule, a key, a package). Two sections never share one glyph
   unless they are the same kind of thing.
+- A phone's browser is a phone: what depends on fingers reads `touch` (`tokens.ts`), not `platform.os`, which is `web`
+  there. Its sheets are nearly opaque, as Android's: the dimmed page behind turns a light glass sheet grey.
 
 ## Transparency is always frosted
 
@@ -52,6 +54,8 @@ legible. When a change here and the code disagree, fix one of them in the same c
   to blur. Popups stay all but opaque (0.96) on Windows; the blur is kept for when the runtime draws it.
 - Surfaces that lie directly on the system material (the window tint, the chat pane) need no blur of their own: the
   material is already blurred.
+- A card on Windows' see-through pane is a wash (`cardFill`), not a thinned `card` color: the pane is already near that
+  color, and a thinned fill disappears into it.
 
 ## Edges and fades
 
