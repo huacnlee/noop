@@ -76,6 +76,8 @@ export function SettingsRow(props: {
   control?: JSX.Element;
   leading?: JSX.Element;
   first?: boolean;
+  /** The control under the label rather than beside it, for one too wide to leave the label room. */
+  stacked?: boolean;
   disabled?: boolean;
   onPress?: () => void;
   testID?: string;
@@ -90,9 +92,9 @@ export function SettingsRow(props: {
       activeStyle={props.onPress && !props.disabled ? { backgroundColor: colors.glassPressed } : undefined}
       style={{
         minHeight: touch ? (props.description ? 54 : 46) : props.description ? 46 : 39,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
+        flexDirection: props.stacked ? "column" : "row",
+        alignItems: props.stacked ? "stretch" : "center",
+        gap: props.stacked ? 8 : 12,
         paddingHorizontal: rowInset,
         paddingVertical: touch ? 10 : 8,
         opacity: props.disabled ? 0.45 : 1,
@@ -106,7 +108,7 @@ export function SettingsRow(props: {
         <View style={{ position: "absolute", top: 0, left: rowInset, right: rowInset, height: 0.5, backgroundColor: cardEdge() }} />
       </If>
       <If when={props.leading}>{props.leading}</If>
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <View style={{ flex: props.stacked ? undefined : 1, minWidth: 0, gap: 2 }}>
         <Text style={{ fontSize: rowFont, fontWeight: "400", color: colors.text, numberOfLines: 2 }}>{props.label}</Text>
         <If when={props.description}>
           <Text style={{ fontSize: touch ? 12.5 : 11.5, lineHeight: touch ? 17 : 15.5, color: colors.muted, numberOfLines: 3 }}>{props.description}</Text>

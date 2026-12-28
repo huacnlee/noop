@@ -1922,6 +1922,9 @@ const isWide = () => {
   return width >= WIDE || (touch && width >= ROOMY && height >= ROOMY);
 };
 
+/** The room the PR page needs for its list (336) beside a detail that still reads; under it, one at a time (an iPad upright). */
+const PRS_BOTH = 336 + 320;
+
 function persona(from: string): { tint: string; mark: string } {
   const id = from.split("@")[0].toLowerCase();
   let h = 0;
@@ -4288,6 +4291,7 @@ function NotifySettings(props: { push: Push; view: SettingsView | null; save: (p
         >
           <SettingsRow
             first
+            stacked={touch}
             label={L("Schedule", "免打扰窗口")}
             control={
               <Segmented<string>
@@ -8948,7 +8952,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "tasks": return <TaskHistory hub={hub} wide={wide()} onTask={openTask} />;
       case "prs": return (
         <PrsPage
-          wide={wide()}
+          wide={wide() && chatRoom() >= PRS_BOTH}
           bridge={{
             prs: hub.prs,
             configuredRepos: () => {

@@ -77,4 +77,19 @@ describe("demo in the app", () => {
     await app.type("id:code", "DEMO2026");
     await app.waitFor("id:composer");
   });
+
+  test("an iPad upright shows the PR list or one PR, and both side by side once turned", async () => {
+    const storage = { "hub.url": "http://demo", "hub.token": "demo", "hub.email": "demo@noop.dev", "hub.notifyAsked": "1" };
+    const app = await open("../App.tsx", { network: {}, storage, width: 744, height: 1133, platform: "ios" });
+    await app.waitFor("id:composer");
+    await app.press("id:sidebar-prs");
+    await app.waitFor("id:pr-row-longbridge-nsh-8625");
+    expect(app.shows("id:pr-detail-scroll")).toBe(false);
+    await app.press("id:pr-row-longbridge-nsh-8625");
+    await app.waitFor("id:pr-detail-scroll");
+    expect(app.shows("id:pr-row-longbridge-nsh-8625")).toBe(false);
+    await app.setViewport(1133, 744);
+    await app.waitFor("id:pr-row-longbridge-nsh-8625");
+    expect(app.shows("id:pr-detail-scroll")).toBe(true);
+  });
 });
