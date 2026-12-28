@@ -54,8 +54,9 @@ legible. When a change here and the code disagree, fix one of them in the same c
   to blur. Popups stay all but opaque (0.96) on Windows; the blur is kept for when the runtime draws it.
 - Surfaces that lie directly on the system material (the window tint, the chat pane) need no blur of their own: the
   material is already blurred.
-- A card on Windows' see-through pane is a wash (`cardFill`), not a thinned `card` color: the pane is already near that
-  color, and a thinned fill disappears into it.
+- A card on the see-through chat pane (macOS, Windows) is a wash (`cardFill`), not the `card` color, opaque or thinned:
+  the pane is already near that color, so on macOS an opaque card came out darker than the pane in the dark appearance,
+  and a thinned one disappears into it.
 
 ## Edges and fades
 
