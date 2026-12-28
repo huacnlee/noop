@@ -2731,6 +2731,17 @@ describe("phones", () => {
   });
 
   for (const platform of ["ios", "android"] as const) {
+    test(`${platform}: the settings page and its header take one theme color, in both appearances`, async () => {
+      const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, platform, network: settingsServer([]) });
+      await app.waitFor("id:composer");
+      await app.press("id:settings-top");
+      await app.waitFor("id:phone-settings");
+      for (const [scheme, page] of [["dark", "#0a0c10ff"], ["light", "#f2f4f7ff"]] as const) {
+        await app.setColorScheme(scheme);
+        await app.waitUntil(() => app.viewStyle("id:grouped-page")?.backgroundColor === page);
+        expect(app.viewStyle("id:page-team")?.backgroundColor).toBe(page);
+      }
+    });
     test(`${platform}: settings is an index whose rows push section pages; back returns to the channel`, async () => {
       const puts: unknown[] = [];
       const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, platform, network: settingsServer(puts) });

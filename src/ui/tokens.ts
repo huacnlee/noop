@@ -117,13 +117,6 @@ export const glass = (tint: string, cornerRadius: number): ViewStyle => ({
     : { backgroundColor: alpha(tint, 0.55), glassEffect: "regular" as const, backdropFilter: "blur(20px)" }),
 });
 
-/**
- * A card that lies on Windows' see-through window (a decision in the timeline, nothing scrolling under it): its fill
- * thinned so the Acrylic shows through, as the pane it sits in does. No blur of its own: the material under it is
- * already blurred. Elsewhere the fill as given.
- */
-export const seeThrough = (fill: string): string => (platform.os === "windows" ? alpha(fill, 0.55) : fill);
-
 /** iOS 26 and later draw Liquid Glass; earlier iOS falls back to a blur. */
 export const iosGlass = platform.os === "ios" && Number.parseFloat(platform.version) >= 26;
 
@@ -142,10 +135,8 @@ export const menuGlass = (tint: string, cornerRadius: number): ViewStyle => ({
 });
 
 /**
- * The floating surface of a message composer, which the conversation scrolls under. On iOS 26 it is the bare native
- * glass, as `menuGlass`: iOS draws a view's background over its glass (NSH #866), so any fill there veils the
- * material, and the glass draws its own edge, so it takes no hairline or shadow either. Earlier iOS keeps the blur
- * with a light tint; the desktops keep their tinted glass.
+ * The floating surface of a message composer, which the conversation scrolls under (`clearComposerGlass`): glass under a
+ * wash thick enough that the text behind never reads through the placeholder, with a hairline for the capsule's edge.
  */
 export const composerGlass = (active = false): ViewStyle => ({
   ...clearComposerGlass(corner.composer, active),

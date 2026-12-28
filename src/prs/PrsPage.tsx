@@ -16,7 +16,7 @@
  *   7. Balanced single-row bottom action bar with numbered shortcuts (`1 / 2 / 3`) that never wraps.
  */
 import type { InputRef, ViewStyle } from "nsh";
-import { cleanup, computed, effect, Image, keymap, List, openUrl, reduceMotion, Scroll, signal, Storage, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Image, keyboardFrame, keymap, List, openUrl, reduceMotion, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Dialog, Input as BaseInput, Menu, Submenu, TextView } from "nsh/base";
 import { parseHubMarkdown } from "../state/markdown";
 import type { HubEvent } from "../state/hub";
@@ -309,15 +309,30 @@ const LAST_FILTER_KEY = "noop.prs.lastFilter";
 const VALID_FILTERS = new Set<PrFilter>(["ready", "conflicts", "stale_rc", "pending"]);
 let rememberedRepo = "";
 let rememberedFilter: PrFilter = "ready";
+/** What was typed for each PR and not sent: kept as its page closes, or as the detail moves beside the list. */
+const drafts = new Map<string, string>();
+/** The last merge or override result told in a toast: the list and a PR's own page may both be mounted. */
+let toastedAt = 0;
 
-export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId?: string | null; onSelect?: (id: string | null) => void }) {
+/**
+ * The list with the selected PR beside it (`wide`), the list by itself, or one PR by itself (`alone`), as the page the
+ * list opens where there is no room for both. The app owns the selection: with the list by itself, it opens that page.
+ */
+export function PrsPage(props: {
+  bridge: PrsHubBridge;
+  wide: boolean;
+  alone?: boolean;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+  /** The PR shown by itself is no longer there (merged, closed). */
+  onGone?: () => void;
+}) {
   const b = props.bridge;
   const filter = signal<PrFilter>(rememberedFilter);
   const savedRepo = signal<string>(rememberedRepo);
   const query = signal("");
   const searchOpen = signal(false);
   let searchRef: InputRef | undefined;
-  const selectedId = signal<string | null>(props.selectedId ?? null);
   const detailTab = signal<"overview" | "chat" | "details">("overview");
   const descExpanded = signal(false);
   const descHeight = signal(0);
@@ -406,8 +421,7 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
     savedRepo.set(repo);
     void Storage.setItem(LAST_REPO_KEY, repo).catch(() => {});
     // Reset selection so the newly picked project selects its top PR cleanly
-    selectedId.set(null);
-    props.onSelect?.(null);
+    props.onSelect(null);
   };
 
   // Lazy per-repo sync: only fetch the currently selected repo if not synced yet (never burst all 8 repos!)
@@ -440,13 +454,33 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
 
   // Preserve selection by domain ID across filter/refresh; auto-select first on wide desktop
   const current = computed<PrItem | null>(() => {
+    const id = props.selectedId;
+    // by itself, a PR stays open when its state moves it to another filter
+    if (props.alone) return snap().items.find((p) => p.id === id) ?? null;
+    if (!props.wide) return null;
     const list = filtered();
-    const id = selectedId();
     if (id) {
       const hit = list.find((p) => p.id === id);
       if (hit) return hit;
     }
-    return props.wide ? (list[0] ?? null) : null;
+    return list[0] ?? null;
+  });
+
+  // The room beside the list is gone (an iPad turned, a window narrowed): the PR picked there, if it is the one showing,
+  // opens as its own page.
+  let beside: string | null = null;
+  effect(() => {
+    if (props.wide) { beside = current()?.id ?? null; return; }
+    const id = beside;
+    beside = null;
+    if (id) untracked(() => { if (id === props.selectedId) props.onSelect(id); });
+  });
+
+  let shown = false;
+  effect(() => {
+    if (!props.alone) return;
+    if (current()) shown = true;
+    else if (shown) { shown = false; untracked(() => props.onGone?.()); }
   });
 
   // Auto-exit zoom if there is no PR selected (e.g. after merging the last item in a filter)
@@ -465,7 +499,8 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
   let lastPrId = "";
   effect(() => {
     const pr = current();
-    if (!pr) return;
+    // the list by itself: the PR's own page has it, so what is kept here is out of date once it is back beside the list
+    if (!pr) { if (!props.wide) lastPrId = ""; return; }
     if (pr.id !== lastPrId) {
       lastPrId = pr.id;
       detailTab.set("overview");
@@ -474,7 +509,7 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
       ciExpanded.set(true);
       roundsExpanded.set(false);
       feedback.set(null);
-      composerText.set("");
+      composerText.set(drafts.get(pr.id) ?? "");
       activeChatTaskId.set(null);
       localChat.set([]);
       const pref = snap().defaultMergeMethod ?? "squash";
@@ -516,9 +551,10 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
     });
   });
 
-  const pickPr = (id: string | null) => {
-    selectedId.set(id);
-    props.onSelect?.(id);
+  const setDraft = (id: string, text: string) => {
+    if (text) drafts.set(id, text);
+    else drafts.delete(id);
+    if (untracked(current)?.id === id) composerText.set(text);
   };
 
   function openMergeConfirm(pr: PrItem) {
@@ -533,12 +569,13 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
   }
 
   // Surface real GitHub merge / override completion & failure toasts strictly when the server confirms it
-  let lastSettledAt = 0;
+  let lastSettledAt = untracked(() => b.prOpSettled?.()?.at ?? 0);
   effect(() => {
     const s = b.prOpSettled?.();
-    if (!s || s.at <= lastSettledAt) return;
+    if (!s) return;
+    if (s.at > toastedAt) { toastedAt = s.at; b.onToast?.(s.message); }
+    if (s.at <= lastSettledAt) return;
     lastSettledAt = s.at;
-    b.onToast?.(s.message);
     if (!s.ok && current()?.id === s.prId) {
       feedback.set({ tone: "danger", text: s.message });
     }
@@ -642,7 +679,7 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
   async function sendComposer(pr: PrItem) {
     const text = untracked(composerText).trim();
     if (!text || untracked(composerSending)) return;
-    composerText.set("");
+    setDraft(pr.id, "");
     composerSending.set(true);
     feedback.set(null);
     detailTab.set("chat");
@@ -675,7 +712,7 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
           note: text,
         });
         if (!r.ok) {
-          composerText.set(text);
+          setDraft(pr.id, text);
           localChat.update((arr) => arr.filter((x) => x.id !== tempId));
           feedback.set({ tone: "danger", text: String(r.data.error ?? L("Failed to dispatch instruction.", "派发指令失败。")) });
           return;
@@ -687,7 +724,7 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
         }
       }
     } catch (e) {
-      composerText.set(text);
+      setDraft(pr.id, text);
       localChat.update((arr) => arr.filter((x) => x.id !== tempId));
       feedback.set({ tone: "danger", text: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -749,7 +786,7 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
       const cur = untracked(current);
       const idx = cur ? list.findIndex((x) => x.id === cur.id) : -1;
       const next = list[Math.max(0, Math.min(list.length - 1, idx < 0 ? 0 : idx + delta))];
-      if (next) pickPr(next.id);
+      if (next) props.onSelect(next.id);
     };
     const act = (slot: 1 | 2 | 3) => {
       if (untracked(mergeConfirmOpen) || untracked(editTitleOpen) || untracked(overrideOpen)) return;
@@ -815,7 +852,7 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
         testID={`pr-row-${pr().repo.replace("/", "-")}-${pr().number}`}
         accessibilityLabel={`${pr().repo}#${pr().number} ${cleanTitle(pr().title)}`}
         accessibilityState={{ selected: isSel() }}
-        onPress={() => pickPr(pr().id)}
+        onPress={() => props.onSelect(pr().id)}
         hoverStyle={isSel() ? undefined : { backgroundColor: alpha(colors.text, isDark() ? 0.045 : 0.03) }}
         activeStyle={{ backgroundColor: alpha(colors.text, isDark() ? 0.12 : 0.085) }}
         focusStyle={focusRing()}
@@ -1542,7 +1579,7 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
     const stepPr = (delta: number) => {
       const list = filtered();
       const next = list[prIndex() + delta];
-      if (next) pickPr(next.id);
+      if (next) props.onSelect(next.id);
     };
 
     return (
@@ -1617,14 +1654,6 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
               gap: 10,
             }}
           >
-            {/* Mobile back bar */}
-            <If when={!props.wide}>
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                <Button size="sm" variant="ghost" icon="back" label={L("Pull Requests", "返回列表")} onPress={() => pickPr(null)} />
-                <Button size="sm" variant="ghost" icon="external-link" label="GitHub" onPress={() => void openUrl(pr().url).catch(() => {})} />
-              </View>
-            </If>
-
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, paddingRight: props.wide ? (zoomed() && filtered().length > 1 ? 124 : 64) : 0 }}>
               <GithubAvatar login={pr().author} avatarUrl={pr().authorAvatar} size={18} />
               <Text style={{ fontSize: 13, fontWeight: "500", color: colors.muted, flexShrink: 0 }}>{pr().author}</Text>
@@ -1632,6 +1661,11 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 1, minWidth: 0, numberOfLines: 1 }}>{`${pr().repo} #${pr().number}`}</Text>
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>·</Text>
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>{agoPhrase(pr().updatedAt)}</Text>
+              <If when={!props.wide}>
+                <View style={{ marginLeft: "auto", flexShrink: 0 }}>
+                  <IconButton testID="pr-open-github" icon="external-link" size="sm" label={L("Open on GitHub", "在 GitHub 中打开")} onPress={() => void openUrl(pr().url).catch(() => {})} />
+                </View>
+              </If>
             </View>
 
             <Text
@@ -1697,7 +1731,7 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
               overflow: "hidden",
               paddingHorizontal: colPadX(),
               paddingTop: 16,
-              paddingBottom: 92,
+              paddingBottom: 92 + (touch ? safeArea().bottom : 0),
               gap: 16,
             }}
           >
@@ -2267,7 +2301,8 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
             right: 0,
             bottom: 0,
             paddingHorizontal: colPadX(),
-            paddingBottom: touch ? 12 : 16,
+            // clear of the home indicator, as the channel's composer
+            paddingBottom: touch ? (keyboardFrame().height > 0 ? 8 : Math.max(12, safeArea().bottom + 8)) : 16,
             paddingTop: 6,
             pointerEvents: "box-none",
           }}
@@ -2294,7 +2329,7 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
               value={composerText()}
               onFocus={() => composerFocused.set(true)}
               onBlur={() => composerFocused.set(false)}
-              onChange={({ value }) => composerText.set(value)}
+              onChange={({ value }) => setDraft(pr().id, value)}
               submitBehavior={touch ? "newline" : "submit"}
               onSubmit={() => void sendComposer(pr())}
               placeholder={
@@ -2632,12 +2667,12 @@ export function PrsPage(props: { bridge: PrsHubBridge; wide: boolean; selectedId
     </View>
   );
 
-  // Desktop wide: side-by-side list + decision detail (or zoomed full-width detail). Mobile/narrow: list OR detail.
+  // Wide: side-by-side list + decision detail (or zoomed full-width detail). Else the list, or one PR, by itself.
   return (
     <View testID="prs-page" style={{ flex: 1, flexDirection: "row", minWidth: 0 }}>
-      <If when={(!props.wide && !current()) || (props.wide && !detailZoomed())}>{listColumn()}</If>
-      <If when={props.wide || !!current()}>
-        <If when={!!current()} else={emptyDetail()}>
+      <If when={!props.alone && !zoomed()}>{listColumn()}</If>
+      <If when={props.wide || props.alone}>
+        <If when={!!current()} else={props.alone ? undefined : emptyDetail()}>
           <Each of={current() ? [current()!] : []} key={(p) => p.id}>
             {(p) => detailPane(p)}
           </Each>

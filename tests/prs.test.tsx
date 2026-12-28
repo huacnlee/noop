@@ -202,4 +202,40 @@ describe("Pull Requests workspace in the app", () => {
     await app.drag("id:pr-desc-text", { x: -120, y: 0 });
     expect(app.layout("id:pr-desc-text")!.x).toBe(descBox.x);
   });
+
+  for (const platform of ["ios", "android"] as const) {
+    test(`${platform}: a PR is a page over the list, so back returns to the list, then to the chat`, async () => {
+      const app = await open("../App.tsx", { network: {}, width: 390, height: 844, platform });
+      await app.waitFor("id:try-demo");
+      await app.press("id:try-demo");
+      await app.waitFor("label:Menu");
+      await app.press("label:Menu");
+      await app.waitFor("id:sidebar-prs");
+      await app.press("id:sidebar-prs");
+      await app.waitFor("id:prs-filter-conflicts");
+      await app.press("id:prs-filter-conflicts");
+      await app.waitFor("id:pr-row-longbridge-nsh-8631");
+      await app.press("id:pr-row-longbridge-nsh-8631");
+      await app.waitFor("id:pr-detail-title");
+      expect(app.shows("id:pr-open-github")).toBe(true);
+      await app.back();
+      await app.waitFor("id:pr-row-longbridge-nsh-8631");
+      expect(app.shows("id:pr-detail-title")).toBe(false);
+
+      // a merged PR closes its page
+      await app.press("id:prs-filter-ready");
+      await app.waitFor("id:pr-row-longbridge-nsh-8625");
+      await app.press("id:pr-row-longbridge-nsh-8625");
+      await app.waitFor("id:pr-merge-btn");
+      await app.press("id:pr-merge-btn");
+      await app.waitFor("id:pr-merge-confirm-btn");
+      await app.press("id:pr-merge-confirm-btn");
+      await app.waitFor("id:prs-list-column");
+      expect(app.shows("id:pr-row-longbridge-nsh-8625")).toBe(false);
+
+      await app.back();
+      await app.waitFor("id:composer");
+      expect(app.shows("id:prs-list-column")).toBe(false);
+    });
+  }
 });

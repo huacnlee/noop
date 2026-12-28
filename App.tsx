@@ -4,6 +4,7 @@
 // sidebar + toolbar layout; sized up for reading a chat all day (16 pt text, 40 pt controls).
 import { composerBeam } from "./src/ui/composer-beam";
 import { L, lang, LANG_KEY, LANGS } from "./src/state/i18n";
+import { followLang } from "./src/state/interface-locale";
 
 /** A sender's name in the current language (agents localized, others without the @host). */
 const displayName = (from: string): string => agentDisplayName(from, lang() === "zh");
@@ -74,7 +75,7 @@ import { setupAppMenu, type MenuChat } from "./src/state/app-menu";
 import { createTimelineWindow } from "./src/state/timeline";
 import { ShellUpdate } from "./src/overlays/shell-update";
 import { CHECK_EVERY_MS, createUpdates, shellLine, type ShellInfo, type ShellUpdateState, type UpdateState } from "./src/state/update";
-import { PrsPage } from "./src/prs/PrsPage";
+import { PrsPage, type PrsHubBridge } from "./src/prs/PrsPage";
 import { prCounts, type PrSnapshot } from "./src/state/prs";
 import {
   alpha,
@@ -86,6 +87,7 @@ import {
   Icon,
   type IconName,
   isDark,
+  noBackdropBlur,
   paneGlassEdge,
   radius,
   scrollbarTheme,
@@ -99,7 +101,7 @@ import {
   composerGlass,
   corner,
   controlFont,
-  seeThrough,
+  cardFill,
   edge,
   fill,
   menuGlass,
@@ -802,9 +804,9 @@ const surfaceEdge = () => colors.line;
 const windowMaterial = hasWindow && (platform.os === "macos" || platform.os === "windows");
 /**
  * The chat as a floating pane on the window's glass (macOS, wide): inset from the window's top, right and bottom
- * edges (and its left with the sidebar folded) as far as the sidebar's header is from the top, with corners nested in the window's. Its fill is
- * none: the card is a pane of clear Liquid Glass, so the window's material (the desktop blurred through it) shows
- * through as it does under the sidebar; a faint hairline rim marks its edge.
+ * edges (and its left with the sidebar folded) as far as the sidebar's header is from the top, with corners nested in the window's. The
+ * card is a pane of clear Liquid Glass under a wash of the page's color: the window's material (the desktop blurred
+ * through it) still shows, and the channel reads as the same page as the opaque ones; a faint hairline rim marks its edge.
  */
 const paneGlass = (): ViewStyle => {
   const glass = platform.os === "macos";
@@ -815,7 +817,7 @@ const paneGlass = (): ViewStyle => {
     borderRadius: 12, borderTopLeftRadius: 12, borderBottomLeftRadius: 12, borderTopRightRadius: 12, borderBottomRightRadius: 12,
     borderCurve: "continuous",
     borderWidth: glass ? 0 : 1, borderLeftWidth: glass ? 0 : 1, borderColor: rim, borderLeftColor: rim,
-    ...(glass ? { backgroundColor: "transparent", glassEffect: "clear", boxShadow: paneGlassEdge() }
+    ...(glass ? { backgroundColor: alpha(colors.background, isDark() ? 0.6 : 0.7), glassEffect: "clear", boxShadow: paneGlassEdge() }
       : windowMaterial ? { backgroundColor: alpha(colors.background, isDark() ? 0.28 : 0.32) }
       : { backgroundColor: colors.background, boxShadow: paneGlassEdge() }),
   };
@@ -1405,7 +1407,6 @@ function ImagePager(props: { urls: string[]; /** The file names to save the imag
   // the viewer stays mounted between openings: follow the image the caller last pressed
   effect(() => index.set(props.start()));
   const many = props.urls.length > 1;
-  const touch = platform.os === "ios" || platform.os === "android";
   // NSH's looping Carousel opens blank on Android: the slides are placed for a scroll offset of 0 while the
   // content rests on the first slide's middle-period offset, until a swipe moves it. Page without the loop there.
   const loops = many && platform.os !== "android";
@@ -1921,6 +1922,9 @@ const isWide = () => {
   return width >= WIDE || (touch && width >= ROOMY && height >= ROOMY);
 };
 
+/** The room the PR page needs for its list (336) beside a detail that still reads; under it, one at a time (an iPad upright). */
+const PRS_BOTH = 336 + 320;
+
 function persona(from: string): { tint: string; mark: string } {
   const id = from.split("@")[0].toLowerCase();
   let h = 0;
@@ -2324,10 +2328,12 @@ function Message(props: {
         </View>
         {ask ? (
           <View
+            testID={`ask-card-${e.ref}`}
             style={{
               marginTop: 6,
               borderRadius: radius.card,
-              backgroundColor: seeThrough(colors.surface),
+              // the see-through pane is near the card's own color (macOS, Windows), so there the card is a wash over it
+              backgroundColor: windowMaterial ? cardFill() : colors.surface,
               opacity: 1,
               overflow: "hidden",
               transitionProperty: "opacity",
@@ -3600,8 +3606,9 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
   const email = signal("");
   void Storage.getItem(KEYS.email).then((e) => email.set(isDemo(props.hub.cfg.url) ? DEMO_EMAIL : e ?? ""));
   const account = () => email().split("@")[0] ?? "";
-  // A pointer gets a compact popup at the trigger; a finger gets the sheet at the bottom with rows it can hit.
-  const touch = platform.os === "ios" || platform.os === "android";
+  // A pointer gets a compact popup at the trigger; a finger gets the sheet at the bottom with rows it can hit. A phone's
+  // browser counts too; a tablet's keeps the popup, as `Menu` makes no sheet of a window that wide.
+  const touch = platform.os === "ios" || platform.os === "android" || platform.idiom === "phone";
   /** iOS shows the system's own pull-down menu (`MenuButton`'s UIMenu) instead of the drawn one below. */
   const ios = platform.os === "ios";
   const m = touch
@@ -3610,7 +3617,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
     : { row: menuRow.height, padX: menuRow.padX, gap: menuRow.gap, icon: menuRow.icon, label: menuRow.label.fontSize, value: font.xs, avatar: 30, name: font.sm, mail: font.xs, seg: 26, segH: 22, sepX: menuRow.padX };
   const sheet = (): ViewStyle => ({ left: 12, right: 12, bottom: Math.max(12, safeArea().bottom), padding: 12 });
   const surface = (): ViewStyle => touch
-    // Android: opaque, as the sheet sits over the sidebar's own rows.
+    // Android and phone browsers: opaque, as the sheet sits over the sidebar's own rows.
     ? { backgroundColor: colors.raised, borderRadius: corner.sheet, borderCurve: "continuous", boxShadow: "0 10px 40px rgba(0,0,0,0.18)", ...sheet() }
     // No minWidth here: the language submenu takes this same style and should fit its rows; the menu gets its width from its header.
     // Windows: a popup's layer does not see the window under it, so its blur has nothing to blur; it stays all but opaque.
@@ -3619,7 +3626,7 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
   const label = (text: string) => <Text style={{ flex: 1, minWidth: 0, fontSize: m.label, color: colors.text, ...(touch ? {} : { numberOfLines: 1 }) }}>{text}</Text>;
   const lead = (name: IconName) => <Icon name={name} size={m.icon} tint={colors.muted} />;
   const sep = () => <MenuSep />;
-  /** A group of rows on Android's sheet. */
+  /** A group of rows on the drawn sheet. */
   const group = () => colors.surface;
   /** The current appearance's segment: a raised field (iOS shows the system menu's checks instead). */
   const selectedSegment = (): ViewStyle => ({ backgroundColor: colors.field, boxShadow: "0 1px 2px rgba(0,0,0,0.14)" });
@@ -3685,6 +3692,9 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
           grabber
           accessibilityLabel={menuLabel()}
         >
+          {/* The sheet's glass alone leaves the page behind readable between the rows: a wash over it, as the drawer's. It
+              goes on under the home indicator, below the dialog's content; the sheet clips it. */}
+          <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: -80, backgroundColor: alpha(colors.popover, 0.92), pointerEvents: "none" }} />
           <View testID="user-sheet" onLayout={({ bounds }) => height.set(Math.ceil(bounds.size.height))} style={{ paddingTop: 28, paddingBottom: 4 }}>
             <If when={page() === "language"} else={
               <View style={{ gap: 16 }}>
@@ -4287,6 +4297,7 @@ function NotifySettings(props: { push: Push; view: SettingsView | null; save: (p
         >
           <SettingsRow
             first
+            stacked={touch}
             label={L("Schedule", "免打扰窗口")}
             control={
               <Segmented<string>
@@ -4446,19 +4457,19 @@ type Settings = ReturnType<typeof createSettings>;
 /** The sections of the wide settings page, in its sidebar's order. */
 const SETTINGS_TABS = () => [
   ["notify", L("Notifications", "通知"), "bell"],
-  ["members", L("Members", "成员"), "chat"],
-  ["routines", L("Routines", "例行任务"), "play"],
+  ["members", L("Members", "成员"), "users"],
+  ["routines", L("Routines", "例行任务"), "routine"],
   ["parallel", L("Parallelism", "并行"), "layers"],
   ["commands", L("Commands", "常用指令"), "terminal"],
   ["mcp", "MCP", "components"],
-  ["claude", L("AI accounts", "AI 账号"), "lock"],
-  ["slack", "Slack", "reply"],
+  ["claude", L("AI accounts", "AI 账号"), "key"],
+  ["slack", "Slack", "hash"],
   ["discord", "Discord", "chat"],
   ["github", "GitHub", "github"],
   ["storage", L("Storage", "存储"), "photos"],
-  ["version", L("Version", "版本"), "github"],
+  ["version", L("Version", "版本"), "package"],
   ["rules", L("Rules & memory", "规则与记忆"), "scroll"],
-  ["account", L("Account", "账号与连接"), "lock"],
+  ["account", L("Account", "账号与连接"), "user"],
 ] as const;
 type SettingsTab = ReturnType<typeof SETTINGS_TABS>[number][0];
 
@@ -4982,10 +4993,10 @@ function Section(props: { title?: string; hint?: string; testID?: string; glass?
       <If when={props.title}>
         <Text style={{ paddingHorizontal: 32, fontSize: 13, fontWeight: "500", color: colors.muted }}>{props.title}</Text>
       </If>
-      {/* iOS draws a grouped card with no edge, as the system's Settings; elsewhere a hairline, as the composer's. */}
+      {/* Phones draw a grouped card with no edge, as the system's Settings; elsewhere a hairline, as the composer's. */}
       <View style={{ marginHorizontal: 16, borderRadius: radius.card, borderCurve: "continuous", overflow: "hidden",
         ...(props.glass ? { backgroundColor: alpha(colors.text, fill.rest) }
-          : platform.os === "ios" ? { backgroundColor: colors.surface }
+          : touch ? { backgroundColor: groupedCard() }
           : { borderWidth: 0.5, borderColor: alpha(colors.text, 0.12), backgroundColor: colors.surface }) }}>{props.children}</View>
       <If when={props.hint}>
         <Text style={{ paddingHorizontal: 32, fontSize: 13, lineHeight: 18, color: colors.faint }}>{props.hint}</Text>
@@ -6108,9 +6119,9 @@ function SetRow(props: {
           style={{
             flexShrink: 1,
             flexGrow: props.badge ? 0 : 1,
-            fontSize: touch ? 15.5 : 13,
+            fontSize: touch ? 16 : 13,
             fontWeight: props.tone === "accent" ? "500" : "400",
-            textAlign: props.tone === "danger" && !props.trailing && !props.chevron ? "center" : "left",
+            textAlign: props.tone === "danger" && props.onPress && !props.trailing && !props.chevron ? "center" : "left",
             color: props.disabled ? colors.faint : props.tone === "danger" ? colors.danger : props.tone === "accent" ? colors.info : colors.text,
             numberOfLines: 1,
           }}
@@ -6125,7 +6136,7 @@ function SetRow(props: {
         {props.below}
       </View>
       <If when={props.value}>
-        <Text style={{ flexShrink: 1, fontSize: 15, color: props.glass ? alpha(colors.text, 0.85) : colors.faint, numberOfLines: 1 }}>{props.value}</Text>
+        <Text style={{ flexShrink: 1, fontSize: touch ? 15 : 13, color: props.glass ? alpha(colors.text, 0.85) : colors.faint, numberOfLines: 1 }}>{props.value}</Text>
       </If>
       {props.trailing}
       <If when={props.chevron}>
@@ -6779,10 +6790,20 @@ type Choice = { id: string; label: string; detail?: string; testID: string };
 /** Pick one of a few: a radio set of rows, the chosen one checked. */
 const Choices = SettingsChoices;
 
+/**
+ * The grouped pages of phones, as the system's Settings: cards one step above the page in both appearances. Both colors
+ * come from the theme, so a palette change moves the page, its header and its cards together.
+ */
+const groupedPage = () => (!touch || isDark() ? colors.background : token("muted"));
+const groupedCard = () => (isDark() ? colors.surface : colors.field);
+/** The routes drawn by `Grouped`, whose header takes the same color as the page under it. */
+const isGrouped = (r: Route) => touch && !(r.name === "team" && isWide()) && ["team", "settings", "notify", "member", "routine", "rules"].includes(r.name);
+const pageColor = (r: Route) => (isGrouped(r) ? groupedPage() : colors.background);
+
 /** A page of sections on the grouped background. */
 function Grouped(props: { testID?: string; settings?: Settings; children: JSX.Element }) {
   return (
-    <View style={{ flex: 1, backgroundColor: platform.os === "ios" ? (isDark() ? "#1c1c1e" : "#f2f2f2") : colors.background }}>
+    <View testID="grouped-page" style={{ flex: 1, backgroundColor: groupedPage() }}>
       <If when={props.settings}><SaveNote settings={props.settings!} /></If>
       <Scroll testID={props.testID} fadingEdgeLength={LIST_FADE} style={{ flex: 1 }}>
         <View style={{ width: "100%", maxWidth: 640, alignSelf: "center", gap: 24, paddingTop: 16, paddingBottom: Math.max(32, safeArea().bottom + 16) }}>{props.children}</View>
@@ -7415,17 +7436,23 @@ type Route =
   | { name: "rules" }
   | { name: "tasks" }
   | { name: "prs" }
+  | { name: "pr"; id: string }
   | { name: "reports" }
   | { name: "doc"; path: string };
 const CHANNEL: Route = { name: "channel" };
 
 /**
- * The phone sidebar's sheet: Liquid Glass, as the macOS sidebar. iOS 26 takes the bare material (`menuGlass`); Android 12+
- * and earlier iOS a tinted blur; where nothing is drawn behind (Android before 12) it stays the opaque sidebar color.
+ * The phone sidebar's sheet: Liquid Glass, as the macOS sidebar. iOS 26 takes the bare material (`menuGlass`); Android 12+,
+ * phone browsers and earlier iOS a tinted blur; where nothing is drawn behind (Android before 12) it stays the opaque sidebar color.
  * Only the edge away from the screen's side is rounded.
  */
 const drawerGlass = (): ViewStyle => ({
   ...(platform.os === "ios" ? menuGlass(colors.sidebar, corner.sheet) : glass(colors.sidebar, corner.sheet)),
+  // the conversation behind stays a blur of color, not lines of text between the rows (as the composer's glass)
+  ...(iosGlass ? { backgroundColor: alpha(colors.sidebar, 0.78) } : {}),
+  // Android's glass is a light frost in the dark appearance too, and in a phone's browser the dimmed page behind turns a
+  // light sheet grey: a blur under a nearly opaque tint keeps the sheet the sidebar's color
+  ...(platform.os !== "ios" ? { glassEffect: undefined, backgroundColor: alpha(colors.sidebar, noBackdropBlur ? 1 : 0.92) } : {}),
   borderTopLeftRadius: 0,
   borderBottomLeftRadius: 0,
   borderWidth: 0,
@@ -7547,7 +7574,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   /** A task: from a machine's page it goes on top (back returns to the machine), else in place. */
   const openTask = (id: string) => {
     const t = untracked(top);
-    if (t.name === "host" || t.name === "tasks" || t.name === "prs" || t.name === "reports" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
+    if (t.name === "host" || t.name === "tasks" || t.name === "prs" || t.name === "pr" || t.name === "reports" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
     else show({ name: "task", id });
   };
   taskLink = openTask;
@@ -7613,6 +7640,25 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const readerWide = signal(false);
   /** The width beside the navigation sidebar: the page's room. */
   const chatRoom = () => windowSize().width - (wide() && sidebarOpen() ? size.sidebar : 0);
+  /** The PR page shows its list and the selected PR side by side; without the room, a PR is a page of its own over the list. */
+  const prsBoth = computed(() => wide() && chatRoom() >= PRS_BOTH);
+  const prId = signal<string | null>(null);
+  const openPrs = () => { prId.set(null); show({ name: "prs" }); };
+  const selectPr = (id: string | null) => {
+    if (!id || untracked(prsBoth)) { prId.set(id); return; }
+    const t = untracked(top);
+    // the page's shortcuts also reach it under a task or a report, which stays on top
+    if (t.name !== "prs" && t.name !== "pr") return;
+    prId.set(id);
+    if (t.name === "prs") nav.push({ name: "pr", id });
+    else if (t.id !== id) nav.replace({ name: "pr", id });
+  };
+  // An iPad turned, a window widened: the open PR moves beside the list (`PrsPage` opens its page the other way).
+  effect(() => {
+    if (!prsBoth()) return;
+    const routes = untracked(nav.routes);
+    if (routes.some((r) => r.name === "pr")) nav.setRoutes(routes.filter((r) => r.name !== "pr"));
+  });
   /**
    * macOS, wide: the chat floats as a pane of clear Liquid Glass inset from the window's edges, on the window's glass (the
    * sidebar material), with no fill of its own, a faint hairline rim drawing its edge, and no shadow (a shadow under a
@@ -8295,7 +8341,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   });
   keymap.bind("mod+,", openTeam, { when: "always" });
   keymap.bind("mod+b", () => setSidebarOpen(!untracked(sidebarOpen)), { when: "always" });
-  keymap.bind("mod+shift+p", () => show({ name: "prs" }), { when: "always" });
+  keymap.bind("mod+shift+p", openPrs, { when: "always" });
   keymap.bind("mod+shift+l", toggleTheme, { when: "always" });
   keymap.bind(
     {
@@ -8352,8 +8398,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       onMachine={openHost}
       onSettings={openTeam}
       onRules={() => openRules()}
-      prs={() => top().name === "prs"}
-      onPrs={() => show({ name: "prs" })}
+      prs={() => top().name === "prs" || top().name === "pr"}
+      onPrs={openPrs}
       tasks={() => top().name === "tasks"}
       onTasks={() => show({ name: "tasks" })}
       reports={() => top().name === "reports"}
@@ -8828,6 +8874,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "task": return L(`Task ${r.id}`, `任务 ${r.id}`);
       case "tasks": return L("All tasks", "全部任务");
       case "prs": return "Pull Requests";
+      case "pr": return r.id.slice(r.id.lastIndexOf("/") + 1).replace("#", " #");
       case "reports": return L("Reports", "报告");
       case "host": return L(`Machine ${r.host}`, `机器 ${r.host}`);
       case "notify": return L("Notifications", "通知");
@@ -8888,7 +8935,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         borderBottomWidth: 0.5,
         // In the floating pane a see-through hairline, as the pane's rim, so the glass shows through it too.
         borderBottomColor: floating() ? alpha(colors.text, isDark() ? 0.1 : 0.06) : surfaceEdge(),
-        backgroundColor: seeThrough(p.route) ? "transparent" : colors.background,
+        backgroundColor: seeThrough(p.route) ? "transparent" : pageColor(p.route),
       }}
     >
       <If when={!wide() && p.route === CHANNEL}>
@@ -8926,6 +8973,38 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       </If>
     </View>
   );
+  const prBridge: PrsHubBridge = {
+    prs: hub.prs,
+    configuredRepos: () => {
+      const cur = (settings.view()?.current as Record<string, unknown> | undefined)?.github as { repos?: string[] } | undefined;
+      const eff = settings.view()?.effective?.github;
+      const list = Array.isArray(cur?.repos) ? cur!.repos : Array.isArray(eff?.repos) ? eff!.repos : [];
+      return [...new Set(list.map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
+    },
+    events: hub.events,
+    api: hub.api,
+    onRefresh: hub.refreshPrs,
+    onLoadPrs: hub.loadPrs,
+    onLoadDetail: hub.loadPrDetail,
+    onSendToTask: (taskId, text) => hub.send(text, taskId, [], true).then(() => {}),
+    pendingPrOps: hub.pendingPrOps,
+    prOpSettled: hub.prOpSettled,
+    onMarkPrOpPending: hub.markPrOpPending,
+    onClearPrOpPending: hub.clearPrOpPending,
+    onPatchPrOptimistic: hub.patchPrOptimistic,
+    onOpenTask: openTask,
+    onOpenDocFile: (path) => nav.push({ name: "doc", path }),
+    onOpenMediaDoc: (path, name) => reading.set({ src: mediaUrl(hub.cfg.url, hub.cfg.token, path), name, at: readerAt() }),
+    onOpenDecision: (id) => { nav.popToRoot(); pick(id); },
+    onOpenGithubSettings: () => {
+      if (wide()) {
+        settings.tab.set("github");
+        if (hasWindow && untracked(settingsOpen)) Window.get("settings")?.focus();
+        else settingsOpen.set(true);
+      } else nav.push({ name: "settings", section: "github" });
+    },
+    onToast: settings.toast.show,
+  };
   const content = (r: Route) => {
     switch (r.name) {
       case "channel": return channelPage();
@@ -8933,41 +9012,13 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "tasks": return <TaskHistory hub={hub} wide={wide()} onTask={openTask} />;
       case "prs": return (
         <PrsPage
-          wide={wide()}
-          bridge={{
-            prs: hub.prs,
-            configuredRepos: () => {
-              const cur = (settings.view()?.current as Record<string, unknown> | undefined)?.github as { repos?: string[] } | undefined;
-              const eff = settings.view()?.effective?.github;
-              const list = Array.isArray(cur?.repos) ? cur!.repos : Array.isArray(eff?.repos) ? eff!.repos : [];
-              return [...new Set(list.map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
-            },
-            events: hub.events,
-            api: hub.api,
-            onRefresh: hub.refreshPrs,
-            onLoadPrs: hub.loadPrs,
-            onLoadDetail: hub.loadPrDetail,
-            onSendToTask: (taskId, text) => hub.send(text, taskId, [], true).then(() => {}),
-            pendingPrOps: hub.pendingPrOps,
-            prOpSettled: hub.prOpSettled,
-            onMarkPrOpPending: hub.markPrOpPending,
-            onClearPrOpPending: hub.clearPrOpPending,
-            onPatchPrOptimistic: hub.patchPrOptimistic,
-            onOpenTask: openTask,
-            onOpenDocFile: (path) => nav.push({ name: "doc", path }),
-            onOpenMediaDoc: (path, name) => reading.set({ src: mediaUrl(hub.cfg.url, hub.cfg.token, path), name, at: readerAt() }),
-            onOpenDecision: (id) => { nav.popToRoot(); pick(id); },
-            onOpenGithubSettings: () => {
-              if (wide()) {
-                settings.tab.set("github");
-                if (hasWindow && untracked(settingsOpen)) Window.get("settings")?.focus();
-                else settingsOpen.set(true);
-              } else nav.push({ name: "settings", section: "github" });
-            },
-            onToast: settings.toast.show,
-          }}
+          wide={prsBoth()}
+          bridge={prBridge}
+          selectedId={prId()}
+          onSelect={selectPr}
         />
       );
+      case "pr": return <PrsPage alone wide={false} bridge={prBridge} selectedId={r.id} onSelect={selectPr} onGone={() => nav.remove(r)} />;
       case "reports": return <ReportsPage docs={allReports()} wide={wide()} width={chatRoom()} onOpen={(d) => reading.set({ src: d.src, name: d.name, at: readerAt() })} />;
       case "host": return <MachineDetail hub={hub} host={r.host} wide={wide()} onTask={openTask} />;
       case "team":
@@ -9040,9 +9091,12 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             }
             headerRight={systemHeader && route === CHANNEL ? <View style={{ flexDirection: "row", alignItems: "center" }}><IconButton icon="sliders" label={L("Settings", "设置")} onPress={openTeam} testID="settings-top" /></View>
               : systemHeader && actsOf(route) ? <TaskActButtons acts={actsOf(route)!} /> : undefined}
-            // Windows: the page's own opaque fill (the window's color) would hide the Acrylic under the floating pane.
-            contentBackground={!(platform.os === "windows" && seeThrough(route))}
-            style={{ backgroundColor: seeThrough(route) ? "transparent" : colors.background }}
+            // the page's own opaque fill is the system window's color (macOS's neutral #1e1e1e when dark), not the theme's: it
+            // would hide the pane's material and sit lighter than the cards on it
+            contentBackground={!seeThrough(route)}
+            style={{ backgroundColor: seeThrough(route) ? "transparent" : pageColor(route) }}
+            // phones: the system header in the page's color (Android's own is a Material grey, off the theme)
+            headerStyle={systemHeader ? { backgroundColor: pageColor(route), color: colors.text, tintColor: colors.text } : undefined}
           >
             {content(route)}
           </NavPage>
@@ -9672,6 +9726,7 @@ function App() {
     keepMainWindow();
   }
   Scrollbar.setTheme(scrollbarTheme);
+  followLang();
   watchUpdates();
   const trayChat = signal<TrayChat | null>(null);
   setupTray(trayChat);
