@@ -1662,8 +1662,8 @@ export function PrsPage(props: {
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>·</Text>
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>{agoPhrase(pr().updatedAt)}</Text>
               <If when={!props.wide}>
-                <View style={{ flex: 1, alignItems: "flex-end" }}>
-                  <Button testID="pr-open-github" size="sm" variant="ghost" icon="external-link" label="GitHub" onPress={() => void openUrl(pr().url).catch(() => {})} />
+                <View style={{ marginLeft: "auto", flexShrink: 0 }}>
+                  <IconButton testID="pr-open-github" icon="external-link" size="sm" label={L("Open on GitHub", "在 GitHub 中打开")} onPress={() => void openUrl(pr().url).catch(() => {})} />
                 </View>
               </If>
             </View>
