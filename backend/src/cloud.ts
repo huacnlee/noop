@@ -17,6 +17,7 @@ import { ensureWebClient } from "./webclient";
 import { checkSlack, slackStatus } from "./slack";
 import { discordStatus } from "./discord";
 import { type Event, MEDIA, appendEvent, applyOp, handleOwnerMessage, saveSettings, setMirror, settingsView, status, cancelTask, setHostAuth, updateFleet } from "./server";
+import { dispatchPrAction, getPrSnapshot, onPrsChanged, ownerMergePr, ownerOverridePr, refreshPrSnapshot, shouldAutoRefreshPrs } from "./prs";
 
 const base = (cfg: Cfg) => String(cfg.cloud?.url ?? "").replace(/\/$/, "");
 const headers = (cfg: Cfg) => ({ Authorization: `Bearer ${cfg.server?.token}`, "Content-Type": "application/json" });
@@ -79,8 +80,16 @@ export function startCloudBridge(cfg: Cfg) {
   const sameHub = saved.url === base(cfg);
   const seen: string[] = Array.isArray(saved.seen) ? saved.seen : [];
   const saveCursor = () => { try { writeFileSync(cursorFile, JSON.stringify({ url: base(cfg), after, seen: seen.slice(-500) })); } catch {} };
-  let after = sameHub ? Number(saved.after) || 0 : 0, n = 0, busy = false, lastStatus = "", lastShape = "", lastPush = 0, lastSlack = "";
+  let after = sameHub ? Number(saved.after) || 0 : 0, n = 0, busy = false, lastStatus = "", lastShape = "", lastPush = 0, lastSlack = "", lastPrs = "";
   let watchers = 1; // owner clients connected (the Worker reports it); until it says otherwise, assume someone looks
+  const pushPrs = async (force = false) => {
+    const snap = getPrSnapshot();
+    const raw = JSON.stringify(snap);
+    if (!force && raw === lastPrs) return;
+    const r = await call(cfg, "/api/host/prs", { method: "PUT", body: raw });
+    if (r) lastPrs = raw;
+  };
+  onPrsChanged(() => { if (watchers > 0) void pushPrs(); });
   // push the dashboard at once when its shape changes (an answered decision must leave "待你决定" at once); live agent
   // activity alone is pushed at most once a minute and only while an owner client is open; an unchanged dashboard
   // every ~15 min (Cloudflare free plan: backend/cloud/src/budget.ts)
@@ -102,6 +111,8 @@ export function startCloudBridge(cfg: Cfg) {
       const sk = JSON.stringify([slackStatus(), discordStatus()]);
       await pushStatus(n++ % 300 === 0 || sk !== lastSlack); // a forced re-push every ~15 min; the Worker skips unchanged writes
       lastSlack = sk;
+      // Keep PR snapshot fresh only while an owner client is watching (0 requests/day when nobody is looking)
+      if (watchers > 0 && shouldAutoRefreshPrs()) void refreshPrSnapshot(loadConfig()).then(() => pushPrs()).catch(() => {});
       if (!live && Date.now() - lastDrain > 60_000) void drain(); // no socket: poll the inbox once a minute
     } catch (err) { console.error(`cloud bridge: ${err}`); }
     busy = false;
@@ -135,6 +146,21 @@ export function startCloudBridge(cfg: Cfg) {
       await updateFleet();
     } else if (it.type === "slack_check") { // Settings → Slack → Check: the result rides on the Slack status, pushed when it changes
       await checkSlack(loadConfig()).catch((e) => console.error(`slack check: ${e}`));
+    } else if (it.type === "pr_refresh") {
+      await refreshPrSnapshot(loadConfig(), { force: it.force === true }).catch((e) => console.error(`pr refresh: ${e}`));
+      await pushPrs(true);
+    } else if (it.type === "pr_merge") {
+      await ownerMergePr(loadConfig(), it, { onNotice: (text) => appendEvent({ from: "hub", kind: "notice", text }) }).catch((e) => console.error(`pr merge: ${e}`));
+      await pushPrs(true);
+      await pushStatus(true);
+    } else if (it.type === "pr_override") {
+      await ownerOverridePr(loadConfig(), it).catch((e) => console.error(`pr override: ${e}`));
+      await pushPrs(true);
+      await pushStatus(true);
+    } else if (it.type === "pr_action") {
+      await dispatchPrAction(loadConfig(), it).catch((e) => console.error(`pr action: ${e}`));
+      await pushPrs(true);
+      await pushStatus(true);
     } else if (it.type === "settings") {
       await saveSettings(it.patch);
       await call(cfg, "/api/host/state", { method: "PUT", body: JSON.stringify({ settings: settingsView() }) });

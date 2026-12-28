@@ -31,6 +31,17 @@ import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
 import { checkSlack, OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
 import { DISCORD_PERMISSIONS, discordRules, discordStatus } from "./discord";
 import { type McpServer, mcpProblem, mcpServers } from "../../src/state/mcp-servers";
+import {
+  configuredPrRepos,
+  defaultMergeMethodOf,
+  dispatchPrAction,
+  getPrSnapshot,
+  githubSettingsPatch,
+  onPrsChanged,
+  ownerMergePr,
+  ownerOverridePr,
+  refreshPrSnapshot,
+} from "./prs";
 
 export type Event = {
   id: string; ts: string; from: string; kind: "notice" | "decision" | "menu" | "proposals" | "login" | "owner" | "system";
@@ -56,6 +67,13 @@ const sockets = new Set<Sock>();
 const STATUS_PUSH_MS = 5_000;
 let statusPushed = "";
 let statusTimer: ReturnType<typeof setInterval> | null = null;
+function pushPrs() {
+  const watching = [...sockets].filter((ws) => ws.data?.status);
+  if (!watching.length) return;
+  const s = JSON.stringify({ $prs: getPrSnapshot() });
+  for (const ws of watching) try { ws.send(s); } catch {}
+}
+onPrsChanged(() => pushPrs());
 function pushStatus(force = false) {
   const watching = [...sockets].filter((ws) => ws.data?.status);
   if (!watching.length) {
@@ -266,7 +284,7 @@ export function status() {
 }
 
 // ---------------------------------------------------------------- settings (UI-adjustable, shared via data repo)
-const SETTABLE = ["clis", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack", "discord", "claude_accounts"]; // claude_accounts: { <account>: { label, priority, enabled } }; whitelisted (fleet: only host_priority and host_tags; slack: only its rules, never a token) top-level keys
+const SETTABLE = ["clis", "autonomy", "routines", "host", "idle", "judge", "resources", "notify_prefs", "commands", "media_days", "mcp_servers", "fleet", "slack", "discord", "claude_accounts", "github"]; // claude_accounts: { <account>: { label, priority, enabled } }; whitelisted (fleet: only host_priority and host_tags; slack: only its rules, never a token; github: repos & default_merge_method) top-level keys
 
 /** What an agent is for, from its profile's first line: "# Name (中文名) — what it does". */
 /** Chinese titles and one-liners for the built-in roles (a profile's own Chinese "(标题)" and text still win where present). */
@@ -352,6 +370,7 @@ export function settingsView() {
       discord: { ...discordStatus(), rules: discordRules(cfg.discord ?? {}, true), permissions: DISCORD_PERMISSIONS },
       hosts: knownHosts().map((host) => ({ host, priority: hostPriority(cfg, host), primary: host === primaryHost(cfg), tags: ownerTags(cfg, host), caps: beatCaps(host) })),
       tag_glossary: TAG_GLOSSARY,
+      github: { repos: configuredPrRepos(cfg), default_merge_method: defaultMergeMethodOf(cfg) },
     },
     options: { clis: [["claude"], ["codex", "claude"], ["claude", "codex"], ["codex"]], autonomy: ["onboarding", "assisted", "autonomous"] },
   };
@@ -404,6 +423,7 @@ export async function saveSettings(patch: Record<string, unknown>) {
   if ("slack" in clean) clean.slack = slackRules(clean.slack);
   if ("discord" in clean) clean.discord = discordRules(clean.discord); // rules only; the bot token is a shared key
   if ("claude_accounts" in clean) clean.claude_accounts = accountPrefsPatch(clean.claude_accounts);
+  if ("github" in clean) clean.github = githubSettingsPatch(clean.github);
   if ("mcp_servers" in clean) {
     // the whole list replaces the saved one. The app checks each entry first; here an entry that still fails
     // (a literal secret above all: the data repo syncs through the cloud) is left out rather than failing the save,
@@ -629,6 +649,28 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
       }
       if (url.pathname === "/api/feed") return json({ events: feed(url.searchParams.get("since") ?? undefined) });
       if (url.pathname === "/api/status") return json(status());
+      if (url.pathname === "/api/prs" && req.method === "GET") return json(getPrSnapshot());
+      if (url.pathname === "/api/prs/refresh" && req.method === "POST") {
+        const b = (await req.json().catch(() => ({}))) as { force?: boolean };
+        return json(await refreshPrSnapshot(loadConfig(), { force: b.force === true }));
+      }
+      if (url.pathname === "/api/prs/merge" && req.method === "POST") {
+        const b = (await req.json().catch(() => ({}))) as any;
+        const r = await ownerMergePr(loadConfig(), b, { onNotice: (text) => { appendEvent({ from: "hub", kind: "notice", text }); pushStatus(true); } });
+        return r.ok ? json(r) : json(r, 400);
+      }
+      if (url.pathname === "/api/prs/override" && req.method === "POST") {
+        const b = (await req.json().catch(() => ({}))) as any;
+        const r = await ownerOverridePr(loadConfig(), b);
+        if (r.ok) pushStatus(true);
+        return r.ok ? json(r) : json(r, 400);
+      }
+      if (url.pathname === "/api/prs/action" && req.method === "POST") {
+        const b = (await req.json().catch(() => ({}))) as any;
+        const r = await dispatchPrAction(loadConfig(), b);
+        if (r.ok) pushStatus(true);
+        return r.ok ? json(r) : json(r, 400);
+      }
       if (url.pathname === "/api/files/list" && req.method === "GET") {
         const files = listDataFiles(url.searchParams.get("prefix") ?? "");
         return files ? json({ files }) : json({ error: "prefix not readable" }, 403);
@@ -733,6 +775,7 @@ export function startServer(cfg: Cfg, onOwnerTask: OwnerTask) {
         sockets.add(ws);
         if (!ws.data?.status) return;
         pushStatus(true); // the dashboard as of now (even unchanged), then on every change while this client watches
+        if (getPrSnapshot().updatedAt) try { ws.send(JSON.stringify({ $prs: getPrSnapshot() })); } catch {}
         statusTimer ??= setInterval(pushStatus, STATUS_PUSH_MS);
       },
       close(ws) { sockets.delete(ws); pushStatus(); }, // the last watcher leaving also stops the timer

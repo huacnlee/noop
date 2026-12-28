@@ -9,12 +9,21 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  CircleCheck,
+  CircleX,
+  Clock,
   Component,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileText,
+  Gauge,
+  GitBranch,
+  GitMerge,
+  GitPullRequest,
+  GitPullRequestDraft,
   Globe,
   Image,
   TableOfContents,
@@ -26,6 +35,7 @@ import {
   Maximize2,
   Menu,
   MessageCircle,
+  MessageSquare,
   Mic,
   Minimize2,
   Minus,
@@ -35,17 +45,22 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   Reply,
   Replace,
   ScrollText,
   Search,
   Settings,
+  ShieldAlert,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Sun,
   SunMoon,
   Terminal,
   Trash,
+  TriangleAlert,
+  Wrench,
   X,
   ZoomIn,
   ZoomOut,
@@ -107,13 +122,32 @@ const ICONS = {
   "maximize": Maximize2,
   "minimize": Minimize2,
   "github": GITHUB,
+  "git-pr": GitPullRequest,
+  "git-pr-draft": GitPullRequestDraft,
+  "git-merge": GitMerge,
+  "git-branch": GitBranch,
+  "check-circle": CircleCheck,
+  "x-circle": CircleX,
+  "clock": Clock,
+  "alert-triangle": TriangleAlert,
+  "shield-alert": ShieldAlert,
+  "gauge": Gauge,
+  "external-link": ExternalLink,
+  "refresh": RefreshCw,
+  "sparkles": Sparkles,
+  "wrench": Wrench,
+  "message-square": MessageSquare,
 } satisfies Record<string, string>;
 
 export type IconName = keyof typeof ICONS;
 
-/** An icon in `tint`; `weight` is its stroke in Lucide's 24-unit box (2 by default). */
+/** Adaptive Lucide stroke weight (Nex convention): slightly heavier at small sizes so glyphs match SF Symbols optical weight. */
+const strokeFor = (size: number): number => (size <= 12 ? 2.25 : size <= 15 ? 2.0 : 1.75);
+
+/** An icon in `tint`; `weight` overrides the adaptive optical stroke width. */
 export function Icon(props: { name: IconName; size?: number; tint: string; weight?: number }) {
+  const sz = () => props.size ?? 20;
   // The icon draws in the text color, which any element takes.
   const style = (): TextStyle => ({ pointerEvents: "none", color: props.tint });
-  return <SetIcon icon={ICONS[props.name]} size={props.size ?? 20} strokeWidth={props.weight} style={style()} />;
+  return <SetIcon icon={ICONS[props.name]} size={sz()} strokeWidth={props.weight ?? strokeFor(sz())} style={style()} />;
 }
