@@ -655,7 +655,8 @@ export async function retryLogins(cfg: Cfg) {
   for (const cli of ["claude", "codex"]) for (const a of accounts(cfg, cli)) {
     const st = s.accounts[key(a)];
     if (!st?.needs_login || pending.size || !Bun.which(cli)) continue;
-    if (sharedKeyId(a)) continue; // a shared token is replaced in Settings → Keys, a login here cannot
+    // a shared token is replaced in Settings → Keys, a login here cannot; `st.key` says it ran on one while they are not read yet
+    if (sharedKeyId(a) || (st.key && !secretsLoaded())) continue;
 
     if (usesGateway(a)) {
       // A gateway account signs in with its gateway token; setup-token can never finish. Clear a stale flag

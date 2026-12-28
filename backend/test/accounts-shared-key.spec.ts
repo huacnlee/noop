@@ -1,11 +1,11 @@
 // A subscription parked for login stayed parked after the owner shared a setup-token in Settings → Keys: the shared token
 // never touches .credentials.json, so huacnlee-omarchy-lb ran without its subscription for a day and chat reported
 // "No Claude account available" as soon as the API key hit its limit (T-12665, 2026-12-02).
-import { beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { accounts, pendingLoginIds, reportFailure, sharedKeyId, usable } from "../src/accounts";
+import { accounts, pendingLoginIds, reportFailure, retryLogins, sharedKeyId, usable } from "../src/accounts";
 import { HOME_DIR, P } from "../src/core";
 import { _resetSecretCache, sharedSecrets } from "../src/secrets";
 
@@ -67,6 +67,20 @@ test("a restart keeps a limit: shared keys not fetched yet are unknown, not chan
   expect(usable(api)).toBe(false);
   await share({ ANTHROPIC_API_KEY: "k2" });
   expect(usable(api)).toBe(true);
+});
+
+test("a restart sends no login link for an account parked on a shared token", async () => {
+  const [a] = accounts(cfg, "claude");
+  await share({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-old" });
+  park({ needs_login: true, key: sharedKeyId(a) });
+  const which = spyOn(Bun, "which").mockImplementation((cli) => cli === "claude" ? "/fake/claude" : null);
+  const spawn = spyOn(Bun, "spawn").mockImplementation(() => { throw new Error("no login may start"); });
+  try {
+    await retryLogins(cfg);
+    _resetSecretCache();
+    await retryLogins(cfg);
+    expect(spawn).not.toHaveBeenCalled();
+  } finally { which.mockRestore(); spawn.mockRestore(); }
 });
 
 test("the fingerprint never carries the secret", () => {
