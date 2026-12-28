@@ -74,7 +74,7 @@ import { setupAppMenu, type MenuChat } from "./src/state/app-menu";
 import { createTimelineWindow } from "./src/state/timeline";
 import { ShellUpdate } from "./src/overlays/shell-update";
 import { CHECK_EVERY_MS, createUpdates, shellLine, type ShellInfo, type ShellUpdateState, type UpdateState } from "./src/state/update";
-import { PrsPage } from "./src/prs/PrsPage";
+import { PrsPage, type PrsHubBridge } from "./src/prs/PrsPage";
 import { prCounts, type PrSnapshot } from "./src/state/prs";
 import {
   alpha,
@@ -3689,6 +3689,9 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
           grabber
           accessibilityLabel={menuLabel()}
         >
+          {/* The sheet's glass alone leaves the page behind readable between the rows: a wash over it, as the drawer's. It
+              goes on under the home indicator, below the dialog's content; the sheet clips it. */}
+          <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: -80, backgroundColor: alpha(colors.popover, 0.92), pointerEvents: "none" }} />
           <View testID="user-sheet" onLayout={({ bounds }) => height.set(Math.ceil(bounds.size.height))} style={{ paddingTop: 28, paddingBottom: 4 }}>
             <If when={page() === "language"} else={
               <View style={{ gap: 16 }}>
@@ -7430,6 +7433,7 @@ type Route =
   | { name: "rules" }
   | { name: "tasks" }
   | { name: "prs" }
+  | { name: "pr"; id: string }
   | { name: "reports" }
   | { name: "doc"; path: string };
 const CHANNEL: Route = { name: "channel" };
@@ -7566,7 +7570,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   /** A task: from a machine's page it goes on top (back returns to the machine), else in place. */
   const openTask = (id: string) => {
     const t = untracked(top);
-    if (t.name === "host" || t.name === "tasks" || t.name === "prs" || t.name === "reports" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
+    if (t.name === "host" || t.name === "tasks" || t.name === "prs" || t.name === "pr" || t.name === "reports" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
     else show({ name: "task", id });
   };
   taskLink = openTask;
@@ -7632,6 +7636,25 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const readerWide = signal(false);
   /** The width beside the navigation sidebar: the page's room. */
   const chatRoom = () => windowSize().width - (wide() && sidebarOpen() ? size.sidebar : 0);
+  /** The PR page shows its list and the selected PR side by side; without the room, a PR is a page of its own over the list. */
+  const prsBoth = computed(() => wide() && chatRoom() >= PRS_BOTH);
+  const prId = signal<string | null>(null);
+  const openPrs = () => { prId.set(null); show({ name: "prs" }); };
+  const selectPr = (id: string | null) => {
+    if (!id || untracked(prsBoth)) { prId.set(id); return; }
+    const t = untracked(top);
+    // the page's shortcuts also reach it under a task or a report, which stays on top
+    if (t.name !== "prs" && t.name !== "pr") return;
+    prId.set(id);
+    if (t.name === "prs") nav.push({ name: "pr", id });
+    else if (t.id !== id) nav.replace({ name: "pr", id });
+  };
+  // An iPad turned, a window widened: the open PR moves beside the list (`PrsPage` opens its page the other way).
+  effect(() => {
+    if (!prsBoth()) return;
+    const routes = untracked(nav.routes);
+    if (routes.some((r) => r.name === "pr")) nav.setRoutes(routes.filter((r) => r.name !== "pr"));
+  });
   /**
    * macOS, wide: the chat floats as a pane of clear Liquid Glass inset from the window's edges, on the window's glass (the
    * sidebar material), with no fill of its own, a faint hairline rim drawing its edge, and no shadow (a shadow under a
@@ -8314,7 +8337,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   });
   keymap.bind("mod+,", openTeam, { when: "always" });
   keymap.bind("mod+b", () => setSidebarOpen(!untracked(sidebarOpen)), { when: "always" });
-  keymap.bind("mod+shift+p", () => show({ name: "prs" }), { when: "always" });
+  keymap.bind("mod+shift+p", openPrs, { when: "always" });
   keymap.bind("mod+shift+l", toggleTheme, { when: "always" });
   keymap.bind(
     {
@@ -8371,8 +8394,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       onMachine={openHost}
       onSettings={openTeam}
       onRules={() => openRules()}
-      prs={() => top().name === "prs"}
-      onPrs={() => show({ name: "prs" })}
+      prs={() => top().name === "prs" || top().name === "pr"}
+      onPrs={openPrs}
       tasks={() => top().name === "tasks"}
       onTasks={() => show({ name: "tasks" })}
       reports={() => top().name === "reports"}
@@ -8847,6 +8870,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "task": return L(`Task ${r.id}`, `任务 ${r.id}`);
       case "tasks": return L("All tasks", "全部任务");
       case "prs": return "Pull Requests";
+      case "pr": return r.id.slice(r.id.lastIndexOf("/") + 1).replace("#", " #");
       case "reports": return L("Reports", "报告");
       case "host": return L(`Machine ${r.host}`, `机器 ${r.host}`);
       case "notify": return L("Notifications", "通知");
@@ -8945,6 +8969,38 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       </If>
     </View>
   );
+  const prBridge: PrsHubBridge = {
+    prs: hub.prs,
+    configuredRepos: () => {
+      const cur = (settings.view()?.current as Record<string, unknown> | undefined)?.github as { repos?: string[] } | undefined;
+      const eff = settings.view()?.effective?.github;
+      const list = Array.isArray(cur?.repos) ? cur!.repos : Array.isArray(eff?.repos) ? eff!.repos : [];
+      return [...new Set(list.map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
+    },
+    events: hub.events,
+    api: hub.api,
+    onRefresh: hub.refreshPrs,
+    onLoadPrs: hub.loadPrs,
+    onLoadDetail: hub.loadPrDetail,
+    onSendToTask: (taskId, text) => hub.send(text, taskId, [], true).then(() => {}),
+    pendingPrOps: hub.pendingPrOps,
+    prOpSettled: hub.prOpSettled,
+    onMarkPrOpPending: hub.markPrOpPending,
+    onClearPrOpPending: hub.clearPrOpPending,
+    onPatchPrOptimistic: hub.patchPrOptimistic,
+    onOpenTask: openTask,
+    onOpenDocFile: (path) => nav.push({ name: "doc", path }),
+    onOpenMediaDoc: (path, name) => reading.set({ src: mediaUrl(hub.cfg.url, hub.cfg.token, path), name, at: readerAt() }),
+    onOpenDecision: (id) => { nav.popToRoot(); pick(id); },
+    onOpenGithubSettings: () => {
+      if (wide()) {
+        settings.tab.set("github");
+        if (hasWindow && untracked(settingsOpen)) Window.get("settings")?.focus();
+        else settingsOpen.set(true);
+      } else nav.push({ name: "settings", section: "github" });
+    },
+    onToast: settings.toast.show,
+  };
   const content = (r: Route) => {
     switch (r.name) {
       case "channel": return channelPage();
@@ -8952,41 +9008,13 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "tasks": return <TaskHistory hub={hub} wide={wide()} onTask={openTask} />;
       case "prs": return (
         <PrsPage
-          wide={wide() && chatRoom() >= PRS_BOTH}
-          bridge={{
-            prs: hub.prs,
-            configuredRepos: () => {
-              const cur = (settings.view()?.current as Record<string, unknown> | undefined)?.github as { repos?: string[] } | undefined;
-              const eff = settings.view()?.effective?.github;
-              const list = Array.isArray(cur?.repos) ? cur!.repos : Array.isArray(eff?.repos) ? eff!.repos : [];
-              return [...new Set(list.map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
-            },
-            events: hub.events,
-            api: hub.api,
-            onRefresh: hub.refreshPrs,
-            onLoadPrs: hub.loadPrs,
-            onLoadDetail: hub.loadPrDetail,
-            onSendToTask: (taskId, text) => hub.send(text, taskId, [], true).then(() => {}),
-            pendingPrOps: hub.pendingPrOps,
-            prOpSettled: hub.prOpSettled,
-            onMarkPrOpPending: hub.markPrOpPending,
-            onClearPrOpPending: hub.clearPrOpPending,
-            onPatchPrOptimistic: hub.patchPrOptimistic,
-            onOpenTask: openTask,
-            onOpenDocFile: (path) => nav.push({ name: "doc", path }),
-            onOpenMediaDoc: (path, name) => reading.set({ src: mediaUrl(hub.cfg.url, hub.cfg.token, path), name, at: readerAt() }),
-            onOpenDecision: (id) => { nav.popToRoot(); pick(id); },
-            onOpenGithubSettings: () => {
-              if (wide()) {
-                settings.tab.set("github");
-                if (hasWindow && untracked(settingsOpen)) Window.get("settings")?.focus();
-                else settingsOpen.set(true);
-              } else nav.push({ name: "settings", section: "github" });
-            },
-            onToast: settings.toast.show,
-          }}
+          wide={prsBoth()}
+          bridge={prBridge}
+          selectedId={prId()}
+          onSelect={selectPr}
         />
       );
+      case "pr": return <PrsPage alone wide={false} bridge={prBridge} selectedId={r.id} onSelect={selectPr} onGone={() => nav.remove(r)} />;
       case "reports": return <ReportsPage docs={allReports()} wide={wide()} width={chatRoom()} onOpen={(d) => reading.set({ src: d.src, name: d.name, at: readerAt() })} />;
       case "host": return <MachineDetail hub={hub} host={r.host} wide={wide()} onTask={openTask} />;
       case "team":

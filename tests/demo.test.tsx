@@ -88,8 +88,62 @@ describe("demo in the app", () => {
     await app.press("id:pr-row-longbridge-nsh-8625");
     await app.waitFor("id:pr-detail-scroll");
     expect(app.shows("id:pr-row-longbridge-nsh-8625")).toBe(false);
+    await app.type("id:pr-composer-input", "Check the side panel too");
     await app.setViewport(1133, 744);
     await app.waitFor("id:pr-row-longbridge-nsh-8625");
     expect(app.shows("id:pr-detail-scroll")).toBe(true);
+    expect(app.shows("Check the side panel too")).toBe(true);
+    // turned back, the PR is a page over the list again, with what was typed
+    await app.setViewport(744, 1133);
+    await app.waitUntil(() => !app.shows("id:pr-row-longbridge-nsh-8625"));
+    expect(app.shows("Check the side panel too")).toBe(true);
+    // what changes in the draft while upright is what shows beside the list
+    await app.type("id:pr-composer-input", "Check the top panel");
+    await app.setViewport(1133, 744);
+    await app.waitFor("id:pr-row-longbridge-nsh-8625");
+    expect(app.shows("text:/top panel/")).toBe(true);
+    await app.setViewport(744, 1133);
+    await app.waitUntil(() => !app.shows("id:pr-row-longbridge-nsh-8625"));
+    await app.back();
+    await app.waitFor("id:pr-row-longbridge-nsh-8625");
+    expect(app.shows("id:pr-detail-scroll")).toBe(false);
+
+    // a PR merged beside the list is not opened by turning upright
+    await app.setViewport(1133, 744);
+    await app.waitFor("id:pr-merge-btn");
+    await app.press("id:pr-merge-btn");
+    await app.waitFor("id:pr-merge-confirm-btn");
+    await app.press("id:pr-merge-confirm-btn");
+    await app.waitUntil(() => !app.shows("id:pr-row-longbridge-nsh-8625"));
+    await app.setViewport(744, 1133);
+    await app.waitFor("id:prs-list-column");
+    await app.wait(300);
+    expect(app.shows("id:prs-list-column")).toBe(true);
+  });
+
+  test("in a narrow desktop window the PR shortcuts leave a task opened from a PR alone", async () => {
+    const storage = { "hub.url": "http://demo", "hub.token": "demo", "hub.email": "demo@noop.dev", "hub.notifyAsked": "1" };
+    const app = await open("../App.tsx", { network: {}, storage, width: 860, height: 800, platform: "macos" });
+    await app.waitFor("id:composer");
+    await app.press("id:sidebar-prs");
+    await app.waitFor("id:prs-filter-pending");
+    await app.press("id:prs-filter-pending");
+    await app.waitFor("id:pr-row-longbridge-nsh-8559");
+    await app.keyboard.press("alt+j");
+    await app.waitFor("id:page-pr");
+    await app.press("label:Back to Pull Requests");
+    await app.waitFor("id:prs-filter-ready");
+    await app.press("id:prs-filter-ready");
+    await app.waitFor("id:pr-row-longbridge-nsh-8625");
+    await app.press("id:pr-row-longbridge-nsh-8625");
+    await app.waitFor("id:pr-tab-details");
+    await app.press("id:pr-tab-details");
+    await app.waitFor("id:pr-linked-task-T-0116");
+    await app.press("id:pr-linked-task-T-0116");
+    await app.waitFor("id:page-task");
+    await app.keyboard.press("alt+j");
+    await app.wait(300);
+    expect(app.shows("id:page-pr")).toBe(false);
+    expect(app.shows("id:page-task")).toBe(true);
   });
 });
