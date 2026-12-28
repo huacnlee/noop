@@ -603,8 +603,10 @@ function repairJson(json: string): string {
 const ROUTERS = [{ cli: "claude", model: "claude-haiku-5-5" }, { cli: "codex", model: "gpt-6-luna" }];
 
 /** One quick structured call for routing (the fastest model available); null when none answered.
- * Uses `onAccounts` so shared keys (Settings → Claude) and account failover apply here just as in chat and judge. */
-export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promise<any> {
+ * Uses `onAccounts` so shared keys (Settings → Claude) and account failover apply here just as in chat and judge.
+ * `onFail` sees each failed attempt's output: the planner runs every tick, often while no task can start, so a network
+ *  the model API refuses has to be reported from here too or a whole outage passes without a word (2026-12-27: 30 hours). */
+export async function quickAsk(prompt: string, cfg: Cfg, logFile: string, onFail?: (output: string) => void): Promise<any> {
   const own = cfg.router?.cli === "claude" || cfg.router?.cli === "codex" ? [{ cli: String(cfg.router.cli), model: String(cfg.router.model ?? "") }] : [];
   let log = "";
   let result: any = null;
@@ -625,7 +627,7 @@ export async function quickAsk(prompt: string, cfg: Cfg, logFile: string): Promi
       clearTimeout(timer);
       log += `${r.cli}/${a.name} ${model}\n${out}${err ? `\n[stderr] ${err.slice(-1000)}` : ""}\n`;
       const m = [...out.matchAll(/```json\s*(\{[\s\S]*?\})\s*```/g)].pop() ?? out.match(/(\{[\s\S]*\})/);
-      try { return { result: JSON.parse(m![1]), output: out }; } catch { return { result: null, output: `${out}\n${err}` }; }
+      try { return { result: JSON.parse(m![1]), output: out }; } catch { onFail?.(`${out}\n${err}`); return { result: null, output: `${out}\n${err}` }; }
     }, { tryParked: false }); // The inbox retries every tick. Leave parked accounts alone until they recover.
     if (result) break;
   }
