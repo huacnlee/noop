@@ -70,6 +70,8 @@ test("a restart keeps a limit: shared keys not fetched yet are unknown, not chan
 });
 
 test("a restart sends no login link for an account parked on a shared token", async () => {
+  // auth is explicit: a shell with gateway variables would otherwise make it a gateway account, which never gets a link
+  const cfg = { accounts: [{ cli: "claude", name: "shared-sub", dir: join(dir, "shared-sub"), auth: "oauth" }], server: { token: "t" }, cloud: { url: "http://hub.test" } } as any;
   const [a] = accounts(cfg, "claude");
   await share({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-old" });
   park({ needs_login: true, key: sharedKeyId(a) });
