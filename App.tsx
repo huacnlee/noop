@@ -3,7 +3,8 @@
 // gallery's), its shared UI layer (nsh-gallery-ui: palette, icons, tooltips, scroll bars), its
 // sidebar + toolbar layout; sized up for reading a chat all day (16 pt text, 40 pt controls).
 import { composerBeam } from "./src/ui/composer-beam";
-import { followLang, L, lang, LANG_KEY, LANGS } from "./src/state/i18n";
+import { L, lang, LANG_KEY, LANGS } from "./src/state/i18n";
+import { followLang } from "./src/state/interface-locale";
 
 /** A sender's name in the current language (agents localized, others without the @host). */
 const displayName = (from: string): string => agentDisplayName(from, lang() === "zh");

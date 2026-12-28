@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { interfaceLocale } from "../src/state/i18n";
+import { interfaceLocale } from "../src/state/interface-locale";
 
 test("the system is told the interface is Chinese only when the device is not", () => {
   expect(interfaceLocale("zh", "en-US")).toBe("zh-CN");
