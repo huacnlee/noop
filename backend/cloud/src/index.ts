@@ -958,14 +958,15 @@ export class Hub extends DurableObject<Env> {
     }
     if (p === "/api/prs/action" && m === "POST") {
       if (who === "machine") return json({ error: "forbidden" }, 403);
-      const b = (await req.json().catch(() => ({}))) as { repo?: unknown; number?: unknown; action?: unknown; note?: unknown };
+      const b = (await req.json().catch(() => ({}))) as { repo?: unknown; number?: unknown; action?: unknown; note?: unknown; headSha?: unknown };
       const repo = String(b.repo ?? "").trim().toLowerCase(), number = Number(b.number);
       const allowed = new Set(["resolve_conflict", "resolve_conflict_and_merge", "followup_stale", "review", "fix_ci", "cancel_merge", "custom"]);
       const action = typeof b.action === "string" && allowed.has(b.action) ? b.action : "";
       if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isInteger(number) || number <= 0 || !action)
         return json({ error: "repo, number and action required" }, 400);
       const opId = `action:${action}:${repo}#${number}:${Date.now()}`;
-      this.toInbox({ type: "pr_action", repo, number, action, note: typeof b.note === "string" ? b.note.slice(0, 1200) : "", opId });
+      this.toInbox({ type: "pr_action", repo, number, action, note: typeof b.note === "string" ? b.note.slice(0, 1200) : "",
+        ...(typeof b.headSha === "string" && /^[0-9a-f]{40}$/i.test(b.headSha) ? { headSha: b.headSha } : {}), opId });
       return json({ ok: true, queued: true, opId });
     }
 

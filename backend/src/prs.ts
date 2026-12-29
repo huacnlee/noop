@@ -8,7 +8,7 @@
 // - Token-saving agent dispatch for conflicts (zero-token git merge-tree preflight + T-16383 hold-until-merged),
 //   stale Request Changes (>7d follow-up / close evaluation), review, and CI fixes.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type {
   PrActionKind,
@@ -36,7 +36,7 @@ import {
   resetMergeQueueForTest, retryDelayMs,
 } from "./merge-queue";
 import { mergeCardPrs } from "./waits";
-import { localCheckout } from "./workspaces";
+import { localCheckout, workspaceRoot } from "./workspaces";
 
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
 const MERGE_METHODS = new Set<PrMergeMethod>(["squash", "merge", "rebase"]);
@@ -47,18 +47,26 @@ const MAX_OPS = 20;
 export type GhRunner = (args: string[]) => Promise<{ code: number; out: string; err: string }>;
 export type GitRunner = (cwd: string, args: string[]) => Promise<{ code: number; out: string; err: string }>;
 
-async function defaultGh(args: string[]): Promise<{ code: number; out: string; err: string }> {
-  if (!Bun.which("gh")) return { code: 127, out: "", err: "gh CLI not found" };
-  const p = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe" });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  return { code: await p.exited, out, err };
+/** Runs a command that may talk to the network. It always answers: one stalled connection must not stop what waits behind it. */
+export async function runBounded(cmd: string[], ms: number, cwd?: string): Promise<{ code: number; out: string; err: string }> {
+  const p = Bun.spawn(cmd, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<{ code: number; out: string; err: string }>((done) => {
+    timer = setTimeout(() => {
+      p.kill(); // a helper it started may hold the pipes open, so their end is not waited for
+      done({ code: 124, out: "", err: `${cmd.slice(0, 3).join(" ")} timed out after ${ms / 1000} s` });
+    }, ms);
+  });
+  const ended = Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]).then(([out, err, code]) => ({ code, out, err }));
+  try { return await Promise.race([ended, late]); } finally { clearTimeout(timer); }
 }
 
-async function defaultGit(cwd: string, args: string[]): Promise<{ code: number; out: string; err: string }> {
-  const p = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  return { code: await p.exited, out, err };
+async function defaultGh(args: string[]): Promise<{ code: number; out: string; err: string }> {
+  if (!Bun.which("gh")) return { code: 127, out: "", err: "gh CLI not found" };
+  return runBounded(["gh", ...args], args[0] === "repo" ? 15 * 60_000 : 2 * 60_000);
 }
+
+const defaultGit = (cwd: string, args: string[]) => runBounded(["git", ...args], 5 * 60_000, cwd);
 
 let ghExec: GhRunner = defaultGh;
 let gitExec: GitRunner = defaultGit;
@@ -1258,6 +1266,35 @@ export function withdrawMergeCardsForPr(repo: string, number: number): string[] 
 
 type MergeResult = { ok: true; message: string; withdrawnCards: string[]; waiting?: boolean } | { ok: false; error: string };
 
+/** What the owner had before them at the press. What comes after it (another base branch, a review) they have not seen. */
+function pressOf(id: string, opId = ""): Pick<MergeEntry, "requestedAt" | "baseRef" | "ledgerSeen"> {
+  const at = Number(opId.match(/:(\d{13})$/)?.[1]); // the press itself: the message can reach this machine much later
+  const baseRef = getPrSnapshot().items.find((x) => x.id === id)?.baseRef;
+  return {
+    requestedAt: at && at < Date.now() ? new Date(at).toISOString() : now(),
+    ...(baseRef ? { baseRef } : {}),
+    ledgerSeen: ledgerRejection(id) ?? "",
+  };
+}
+
+/** The review ledger's last verdict when it is Request Changes, as a key; null otherwise. The only place such a review
+ *  shows on the owner's own PRs, where GitHub refuses a formal one. */
+function ledgerRejection(id: string): string | null {
+  const [repo, number] = id.split("#");
+  const file = ledgerPath(repo, Number(number));
+  if (!existsSync(file)) return null;
+  const e = parseReviewLedger(readFileSync(file, "utf8"), "").entry;
+  return e?.verdict === "changes_requested" ? [e.date, e.headSha, e.round, e.taskId, e.summary].join("|") : null;
+}
+
+type LiveReview = { author?: { login?: string } | null; state?: string; submittedAt?: string | null };
+/** Someone requested changes after `since` and has not approved since. */
+function rejectedAfter(reviews: LiveReview[], since: string): boolean {
+  const at = (r: LiveReview) => Date.parse(r.submittedAt ?? "") || 0;
+  return reviews.some((r) => r.state === "CHANGES_REQUESTED" && at(r) > Date.parse(since)
+    && !reviews.some((o) => o.state === "APPROVED" && o.author?.login === r.author?.login && at(o) > at(r)));
+}
+
 /** The owner pressed Merge. The request is kept until the PR is merged; `waiting` means it is not merged yet. */
 export async function ownerMergePr(cfg: Cfg, input: MergePrInput): Promise<MergeResult> {
   const repo = String(input.repo ?? "").trim().toLowerCase();
@@ -1269,13 +1306,14 @@ export async function ownerMergePr(cfg: Cfg, input: MergePrInput): Promise<Merge
   const id = `${repo}#${number}`;
   const opId = input.opId || `merge:${id}:${Date.now()}`;
   putMergeEntry({
+    ...pressOf(id, opId),
     id, repo, number, headSha,
     method: MERGE_METHODS.has(input.method as PrMergeMethod) ? (input.method as PrMergeMethod) : defaultMergeMethodOf(cfg),
     ...(typeof input.subject === "string" ? { subject: input.subject.trim().slice(0, 256) } : {}),
     ...(typeof input.body === "string" ? { body: input.body.trim().slice(0, 8000) } : {}),
     ...(typeof input.title === "string" ? { title: input.title.trim().slice(0, 256) } : {}),
     ...(input.deleteBranch ? { deleteBranch: true } : {}),
-    requestedAt: now(), state: "merging", note: L("Merging…", "正在合并…"), nextAt: 0, tries: 0, errors: 0, rounds: 0,
+    state: "merging", note: L("Merging…", "正在合并…"), nextAt: 0, tries: 0, errors: 0, rounds: 0,
   });
   recordOp({ id: opId, prId: id, kind: "merge", state: "running", message: L("Merging…", "正在合并…") });
   const r = await stepMerge(cfg, id);
@@ -1293,13 +1331,15 @@ export function cancelMergeRequest(id: string): boolean {
 // One at a time per repository: every merge moves the base branch, and GitHub refuses a second one that is under way
 // ("Base branch was modified"), which is how several quick presses used to fail.
 const mergeChains = new Map<string, Promise<unknown>>();
+const stepping = new Set<string>(); // requests being tried or in line: the timer leaves them alone
 function stepMerge(cfg: Cfg, id: string, hooks: { onNotice?: (text: string) => void } = {}): Promise<MergeResult> {
   const repo = id.split("#")[0];
+  stepping.add(id);
   const run = (mergeChains.get(repo) ?? Promise.resolve()).then(() => tryMerge(cfg, id, hooks)).catch((e): MergeResult => {
     console.error(`merge ${id}: ${e}`);
     const entry = mergeEntry(id);
     return entry && entry.state !== "held" ? later(entry, "merging", L("Merge failed, trying again shortly", "合并出错，稍后自动重试")) : { ok: false, error: String(e) };
-  });
+  }).finally(() => stepping.delete(id));
   mergeChains.set(repo, run);
   return run;
 }
@@ -1347,8 +1387,24 @@ function mergeTask(id: string): { state: "open" | "done" | "canceled" | "failed"
   if (!existsSync(file)) {
     return { state: existsSync(P("tasks", "rejected", `${id}.md`)) ? "canceled" : existsSync(P("tasks", "failed", `${id}.md`)) ? "failed" : "missing" };
   }
-  const lastRun = readDoc(file).body.split(/\n## Run /).at(-1) ?? "";
+  const lastRun = readDoc(file).body.split(/\n## Run /).slice(1).at(-1) ?? ""; // never the task text, which quotes the PR
   return { state: "done", head: lastRun.match(/merge-head:\s*`?([0-9a-f]{40})\b/i)?.[1] };
+}
+
+/** Where the commits of a PR are compared: the owner's checkout, else a clone without file contents kept for this only.
+ *  null when neither is there; asked again at the next try. */
+async function compareCheckout(repo: string, cfg: Cfg): Promise<string | null> {
+  const own = localCheckout(repo, cfg);
+  if (existsSync(join(own, ".git"))) return own;
+  const dir = join(workspaceRoot(cfg), "pr-compare", repo.replace("/", "-"));
+  if (existsSync(join(dir, ".git"))) return dir;
+  const half = `${dir}.part`; // a clone cut off by a restart must not pass for a whole one
+  rmSync(half, { recursive: true, force: true });
+  mkdirSync(join(dir, ".."), { recursive: true });
+  const r = await ghExec(["repo", "clone", repo, half, "--", "--quiet", "--no-checkout", "--filter=blob:none"]);
+  if (r.code !== 0 || !existsSync(join(half, ".git"))) { console.error(`merge: clone ${repo}: ${r.err.trim().slice(0, 200)}`); return null; }
+  renameSync(half, dir);
+  return dir;
 }
 
 async function tryMerge(cfg: Cfg, id: string, hooks: { onNotice?: (text: string) => void }): Promise<MergeResult> {
@@ -1378,9 +1434,9 @@ async function tryMerge(cfg: Cfg, id: string, hooks: { onNotice?: (text: string)
   };
 
   // Live preflight check (does NOT block on pending/failing CI per owner's workflow)
-  const view = await ghExec(["pr", "view", String(number), "-R", repo, "--json", "state,isDraft,mergeable,headRefOid,title,baseRefName,reviewDecision"]);
+  const view = await ghExec(["pr", "view", String(number), "-R", repo, "--json", "state,isDraft,mergeable,headRefOid,title,baseRefName,reviews"]);
   if (view.code !== 0) return refused((view.err || view.out).trim());
-  let live: { state: string; isDraft: boolean; mergeable: string; headRefOid: string; title?: string; baseRefName?: string; reviewDecision?: string | null };
+  let live: { state: string; isDraft: boolean; mergeable: string; headRefOid: string; title?: string; baseRefName?: string; reviews?: LiveReview[] };
   try { live = JSON.parse(view.out); } catch { return refused("could not parse the PR state: timeout"); }
   if (live.state === "MERGED") return merged(cfg, entry, live, hooks); // by hand, or our own merge whose answer was lost
   if (live.state !== "OPEN") {
@@ -1391,21 +1447,25 @@ async function tryMerge(cfg: Cfg, id: string, hooks: { onNotice?: (text: string)
   }
   if (entry.ended) return hold(entry, entry.ended, hooks);
   if (live.isDraft) return hold(entry, L("The PR is a draft. Mark it ready for review, then merge again.", "该 PR 是草稿（Draft），请先转为 Ready 再合并。"), hooks);
-  const rejected = live.reviewDecision === "CHANGES_REQUESTED";
-  if (entry.overReview === undefined) {
-    const next = advance(entry, { overReview: rejected });
+  const baseRef = live.baseRefName || "main";
+  if (!entry.baseRef) {
+    const next = advance(entry, { baseRef });
     if (!next) return superseded(id);
     entry = next;
-  } else if (rejected && !entry.overReview) {
+  } else if (entry.baseRef !== baseRef) {
+    return hold(entry, L(`The PR now goes into ${baseRef}, not ${entry.baseRef}. Look at it, then merge again.`, `该 PR 的目标分支从 ${entry.baseRef} 改成了 ${baseRef}，请看过后再点一次合并。`), hooks);
+  }
+  const ledger = ledgerRejection(id);
+  if (rejectedAfter(live.reviews ?? [], entry.requestedAt) || (ledger && ledger !== entry.ledgerSeen)) {
     return hold(entry, L("A review requested changes after you pressed Merge.", "你点合并之后，有评审要求修改。"), hooks);
   }
 
   // Is this still the PR the owner approved?
   let handResolved = false;
   if (!shaMatches(entry.headSha, live.headRefOid)) {
-    const checkout = localCheckout(repo, cfg);
-    const since = (approved: string) => existsSync(join(checkout, ".git"))
-      ? headChange((args) => gitExec(checkout, args), number, live.baseRefName || "main", approved, live.headRefOid)
+    const checkout = await compareCheckout(repo, cfg);
+    const since = (approved: string) => checkout
+      ? headChange((args) => gitExec(checkout, args), number, baseRef, approved, live.headRefOid)
       : Promise.resolve("unknown" as const);
     let change = await since(entry.headSha);
     if (change === "resolved" && entry.handover && (entry.handover === live.headRefOid || (await since(entry.handover)) === "base-only")) change = "base-only";
@@ -1445,11 +1505,16 @@ async function tryMerge(cfg: Cfg, id: string, hooks: { onNotice?: (text: string)
   }
 
   const subject = entry.subject ?? "";
-  const updatedTitle = entry.title || (subject ? subject.replace(new RegExp(`\\s*\\(#${number}\\)\\s*$`), "").trim() : "");
+  const updatedTitle = entry.titled ? "" : entry.title || (subject ? subject.replace(new RegExp(`\\s*\\(#${number}\\)\\s*$`), "").trim() : "");
   if (updatedTitle && updatedTitle !== (live.title ?? "").trim()) {
     const patch = await ghExec(["api", "-X", "PATCH", `repos/${repo}/pulls/${number}`, "-f", `title=${updatedTitle}`]);
     if (patch.code !== 0) return refused(`Failed to update PR title before merge: ${(patch.err || patch.out).trim()}`);
     live.title = updatedTitle;
+  }
+  if (!entry.titled) {
+    const next = advance(entry, { titled: true });
+    if (!next) return superseded(id);
+    entry = next;
   }
 
   const args = ["pr", "merge", String(number), "-R", repo, `--${entry.method}`, "--match-head-commit", live.headRefOid];
@@ -1482,17 +1547,14 @@ async function merged(cfg: Cfg, entry: MergeEntry, live: { headRefOid: string; t
 
 /** Takes up every merge request whose time has come. Costs nothing while there are none. */
 export async function runMergeQueue(cfg: Cfg, hooks: { onNotice?: (text: string) => void } = {}, at = Date.now()): Promise<void> {
-  const due = mergeEntries().filter((e) => e.state !== "held" && e.nextAt <= at && !(e.taskId && mergeTask(e.taskId).state === "open"));
+  const due = mergeEntries().filter((e) => e.state !== "held" && e.nextAt <= at && !stepping.has(e.id) && !(e.taskId && mergeTask(e.taskId).state === "open"));
   await Promise.all(due.map((e) => stepMerge(cfg, e.id, hooks)));
 }
 
-let queueBusy = false;
 /** Primary only. Requests saved before a restart go on from here. */
 export function startMergeQueue(hooks: { onNotice?: (text: string) => void }) {
   setInterval(() => {
-    if (queueBusy || !mergeEntries().length) return;
-    queueBusy = true;
-    void runMergeQueue(loadConfig(), hooks).catch((e) => console.error(`merge queue: ${e}`)).finally(() => { queueBusy = false; });
+    if (mergeEntries().length) void runMergeQueue(loadConfig(), hooks).catch((e) => console.error(`merge queue: ${e}`));
   }, 5_000);
 }
 
@@ -1726,23 +1788,27 @@ export type DispatchPrActionInput = {
   action: PrActionKind;
   note?: string;
   opId?: string;
+  /** The commit the owner had before them. Older apps do not send it. */
+  headSha?: string;
 };
 
 /** What the owner chose on a PR. "Resolve & merge" is a press of Merge too: the queue merges what the agent hands over. */
 export async function dispatchPrAction(cfg: Cfg, input: DispatchPrActionInput): ReturnType<typeof dispatchPrTask> {
   const id = `${String(input.repo ?? "").trim().toLowerCase()}#${Number(input.number)}`;
   if (input.action !== "resolve_conflict_and_merge") return dispatchPrTask(cfg, input);
-  const pr = getPrSnapshot().items.find((x) => x.id === id), seen = pr?.headSha;
+  const pr = getPrSnapshot().items.find((x) => x.id === id);
+  const seen = /^[0-9a-f]{40}$/i.test(String(input.headSha ?? "")) ? String(input.headSha) : pr?.headSha;
   if (!seen) return { ok: false, error: L("Refresh the pull requests first.", "请先刷新 PR 列表。") };
   const note = [`The owner approved commit ${seen}. If the PR's head is another commit when you start, and more than merges of the base branch came on top, stop: hand over no merge-head and say what was pushed.`, input.note].filter(Boolean).join("\n\n");
+  const press = pressOf(id, input.opId);
   const r = await dispatchPrTask(cfg, { ...input, note });
   if (r.ok) {
-    const [repo] = id.split("#"), before = mergeEntry(id);
+    const [repo] = id.split("#"), before = mergeEntry(id), usual = defaultMergeMethodOf(cfg);
     putMergeEntry({
-      method: defaultMergeMethodOf(cfg),
-      ...(before ? { method: before.method, subject: before.subject, body: before.body, title: before.title, deleteBranch: before.deleteBranch } : {}),
-      overReview: pr!.reviewStatus === "changes_requested",
-      id, repo, number: Number(input.number), headSha: seen, requestedAt: now(), state: "resolving",
+      ...press,
+      method: !pr?.allowedMethods?.length || pr.allowedMethods.includes(usual) ? usual : pr.allowedMethods[0],
+      ...(before ? { method: before.method, subject: before.subject, body: before.body, title: before.title, titled: before.titled, deleteBranch: before.deleteBranch } : {}),
+      id, repo, number: Number(input.number), headSha: seen, state: "resolving",
       note: L("An agent is resolving the conflicts", "Agent 正在解决冲突"), nextAt: 0, tries: 0, errors: 0, rounds: 1, taskId: r.taskId,
     });
     notifyPrListeners(false);

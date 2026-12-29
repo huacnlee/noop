@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { filterPrs, prCounts } from "../../src/state/prs";
 import { P, list, readDoc, writeDoc } from "../src/core";
 import { classifyRefusal, headChange, mergeEntries, mergeEntry } from "../src/merge-queue";
-import { dispatchPrAction, getPrSnapshot, ownerMergePr, ownerOverridePr, refreshPrSnapshot, resetPrCacheForTest, runMergeQueue, setPrRunners } from "../src/prs";
+import { dispatchPrAction, getPrSnapshot, ownerMergePr, ownerOverridePr, refreshPrSnapshot, resetPrCacheForTest, runBounded, runMergeQueue, setPrRunners } from "../src/prs";
 
 const work = mkdtempSync(join(tmpdir(), "noop-mq-")); // a checkout of the repo, for its place only: git is faked below
 Bun.spawnSync(["git", "init", "-q", join(work, "nsh")]);
@@ -14,7 +14,7 @@ afterAll(() => rmSync(work, { recursive: true, force: true }));
 const cfg = { resources: { work_dirs: [work] } };
 const HEAD = "a".repeat(40), NEXT = "b".repeat(40), REPO = "longbridge/nsh";
 const LATER = () => Date.now() + 86_400_000;
-type Live = { state: string; mergeable: string; headRefOid: string; isDraft?: boolean; reviewDecision?: string };
+type Live = { state: string; mergeable: string; headRefOid: string; isDraft?: boolean; title?: string; baseRefName?: string; reviews?: { state: string; submittedAt: string; author: { login: string } }[] };
 let live: Live;
 let refusals: string[]; // answers of the next `gh pr merge` calls; empty = it works
 let merges: string[][];
@@ -216,16 +216,118 @@ describe("a merge the owner asked for", () => {
   });
 
   test("changes requested after the press stop it; a review the owner merged over does not", async () => {
-    refusals = ["HTTP 502"];
-    await ownerMergePr(cfg, input());
-    live.reviewDecision = "CHANGES_REQUESTED";
-    await runMergeQueue(cfg, {}, LATER());
-    expect(mergeEntry(`${REPO}#1`)?.state).toBe("held");
+    const no = (submittedAt: string, login = "bob") => ({ state: "CHANGES_REQUESTED", submittedAt, author: { login } });
+    live.reviews = [no("2020-01-01T00:00:00Z")];
     refusals = ["HTTP 502"];
     await ownerMergePr(cfg, input(2));
     await runMergeQueue(cfg, {}, LATER());
     expect(merges.at(-1)).toContain("2");
     expect(mergeEntry(`${REPO}#2`)).toBeUndefined();
+    // a second reviewer, after the press
+    refusals = ["HTTP 502"];
+    await ownerMergePr(cfg, input());
+    live.reviews = [no("2020-01-01T00:00:00Z"), no("2099-01-01T00:00:00Z", "carol")];
+    await runMergeQueue(cfg, {}, LATER());
+    expect(mergeEntry(`${REPO}#1`)?.state).toBe("held");
+    expect(merges.length).toBe(3);
+    // carol approved in the end: nothing is left to look at
+    live.reviews.push({ state: "APPROVED", submittedAt: "2099-01-02T00:00:00Z", author: { login: "carol" } });
+    await ownerMergePr(cfg, input(3));
+    expect(mergeEntry(`${REPO}#3`)).toBeUndefined();
+  });
+
+  test("a review that came in before GitHub could be asked for the first time still counts as after the press", async () => {
+    live.reviews = [{ state: "CHANGES_REQUESTED", submittedAt: new Date(Date.now() - 30_000).toISOString(), author: { login: "bob" } }];
+    const r = await ownerMergePr(cfg, { ...input(), opId: `merge:${REPO}#1:${Date.now() - 60_000}` }); // reached this machine a minute late
+    expect(r.ok).toBe(false);
+    expect(merges).toEqual([]);
+  });
+
+  test("a Request Changes in the review ledger after the press stops it: the owner's own PRs have it nowhere else", async () => {
+    const file = P("reviews", "longbridge__nsh#1.md");
+    mkdirSync(P("reviews"), { recursive: true });
+    const round = (n: number, verdict: string) => `## 2026-12-29 · T-0001 · round ${n} · head ${HEAD.slice(0, 9)} · ${verdict}\n- Important: it leaks\n\n`;
+    try {
+      writeFileSync(file, round(1, "❌ Request Changes"));
+      refusals = ["HTTP 502"];
+      await ownerMergePr(cfg, input()); // over round 1
+      await runMergeQueue(cfg, {}, LATER());
+      expect(merges.length).toBe(2);
+      refusals = ["HTTP 502"];
+      await ownerMergePr(cfg, input());
+      writeFileSync(file, round(1, "❌ Request Changes") + round(2, "❌ Request Changes"));
+      await runMergeQueue(cfg, {}, LATER());
+      expect(mergeEntry(`${REPO}#1`)?.state).toBe("held");
+      expect(merges.length).toBe(3);
+    } finally { rmSync(file, { force: true }); }
+  });
+
+  test("another base branch is another PR: it stops, also when the head only took in that branch", async () => {
+    live.baseRefName = "release"; refusals = ["HTTP 502"];
+    await ownerMergePr(cfg, input());
+    live = { ...live, baseRefName: "someones-branch", headRefOid: NEXT }; pushed = "base-only";
+    await runMergeQueue(cfg, {}, LATER());
+    expect(mergeEntry(`${REPO}#1`)).toMatchObject({ state: "held", headSha: HEAD });
+    expect(merges.length).toBe(1);
+  });
+
+  test("a title edited while it waits stays", async () => {
+    const patched: string[] = [];
+    let ready = false;
+    setPrRunners({ gh: async (args) => {
+      if (args[1] === "view") return { code: 0, out: JSON.stringify({ isDraft: false, title: "Old", baseRefName: "main", ...live }), err: "" };
+      if (args.includes("PATCH")) patched.push(args.at(-1)!);
+      if (args[1] === "merge" && !ready) return { code: 1, out: "", err: "HTTP 502" };
+      return { code: 0, out: "{}", err: "" };
+    } });
+    await ownerMergePr(cfg, input());
+    ready = true; live.title = "Edited meanwhile";
+    await runMergeQueue(cfg, {}, LATER());
+    expect(patched).toEqual(["title=Fix it"]);
+    expect(mergeEntries()).toEqual([]);
+  });
+
+  test("a repository without a checkout on this machine is cloned once to compare commits", async () => {
+    const clones: string[][] = [], cwds = new Set<string>();
+    setPrRunners({
+      gh: async (args) => {
+        if (args[0] === "repo") { clones.push(args); mkdirSync(join(args[3], ".git"), { recursive: true }); return { code: 0, out: "", err: "" }; }
+        return { code: 0, out: args[1] === "view" ? JSON.stringify({ isDraft: false, title: "Fix it", baseRefName: "main", ...live, headRefOid: NEXT }) : "{}", err: "" };
+      },
+      git: async (cwd, args) => {
+        cwds.add(cwd);
+        const [own, base, tree] = ["1", "2", "3"].map((c) => c.repeat(40));
+        return { code: 0, out: args[0] === "rev-list" ? `${NEXT} ${own} ${base}\n` : args[0] === "rev-parse" || args[0] === "merge-tree" ? tree : "", err: "" };
+      },
+    });
+    const there = { resources: { work_dirs: [work], workspace_dir: join(work, "ws") } };
+    for (const n of [1, 2]) expect(await ownerMergePr(there, input(n, { repo: "raisl/rails" }))).toMatchObject({ ok: true });
+    expect(mergeEntries()).toEqual([]);
+    expect(clones.length).toBe(1);
+    expect([...cwds]).toEqual([join(work, "ws", "pr-compare", "raisl-rails")]);
+  });
+
+  test("a stuck repository does not keep another one waiting", async () => {
+    let release = () => {};
+    const stuck = new Promise<void>((r) => { release = r; });
+    const merged: string[] = [];
+    let first = true;
+    setPrRunners({ gh: async (args) => {
+      const repo = args[args.indexOf("-R") + 1];
+      if (args[1] === "view") {
+        if (repo === "a/stuck") await stuck;
+        return { code: 0, out: JSON.stringify({ isDraft: false, title: "Fix it", baseRefName: "main", ...live }), err: "" };
+      }
+      if (args[1] === "merge") { if (first) { first = false; return { code: 1, out: "", err: "HTTP 502" }; } merged.push(repo); }
+      return { code: 0, out: "", err: "" };
+    } });
+    await ownerMergePr(cfg, input(1, { repo: "b/fine" }));
+    const hanging = ownerMergePr(cfg, input(1, { repo: "a/stuck" }));
+    await runMergeQueue(cfg, {}, LATER());
+    expect(merged).toEqual(["b/fine"]);
+    release();
+    await hanging;
+    expect(merged).toEqual(["b/fine", "a/stuck"]);
   });
 
   test("an unknown refusal is held after three tries, a PR merged by hand is settled", async () => {
@@ -269,6 +371,13 @@ describe("a merge the owner asked for", () => {
     await runMergeQueue(cfg, {}, LATER());
     expect(filterPrs(getPrSnapshot().items, { filter: "ready" }).length).toBe(1);
   });
+});
+
+test("a command that hangs still answers, as something to try again", async () => {
+  const r = await runBounded(["sh", "-c", "sleep 20 & wait"], 200);
+  expect(r.code).toBe(124);
+  expect(classifyRefusal(r.err)).toBe("temporary");
+  expect(await runBounded(["sh", "-c", "echo hi; exit 3"], 5_000)).toMatchObject({ code: 3, out: "hi\n" });
 });
 
 test("refusals from GitHub", () => {

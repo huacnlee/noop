@@ -35,8 +35,12 @@ export type MergeEntry = {
   ended?: string;
   /** Times git could not say what changed since `headSha`. */
   unsure?: number;
-  /** Changes were already requested when the owner pressed Merge: they decided over that review. */
-  overReview?: boolean;
+  /** The branch the owner saw the PR go into. Another one means another diff, and other commits count as "its base". */
+  baseRef?: string;
+  /** The review ledger's last entry at the press: the owner decided over that one, not over a later one. */
+  ledgerSeen?: string;
+  /** The PR title that came with the press is set: an edit made after it stays. */
+  titled?: boolean;
 };
 
 const FILE = () => join(HOME_DIR, "merge-queue.json"); // primary-local, like the inbox cursor: no agent task needs it

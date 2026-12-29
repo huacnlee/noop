@@ -210,7 +210,8 @@ describe("Pull Requests workspace in the app", () => {
     await app.waitFor("id:pr-row-longbridge-nsh-8631");
     await app.waitFor("id:pr-merge-note");
     expect(app.shows("id:pr-resolve-conflict-btn")).toBe(false);
-    if (process.env.NOOP_SHOT) await app.screenshot(process.env.NOOP_SHOT);
+    expect(app.shows("Merging on GitHub…")).toBe(false);
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/pr-merging.png`);
     await app.press("id:pr-more-btn");
     await app.waitFor("id:pr-cancel-merge-item");
     await app.press("id:pr-cancel-merge-item");

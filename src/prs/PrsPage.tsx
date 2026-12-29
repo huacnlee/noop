@@ -668,7 +668,7 @@ export function PrsPage(props: {
     busyOp.set(action);
     feedback.set(null);
     try {
-      const r = await b.api("POST", "/api/prs/action", { repo: pr.repo, number: pr.number, action, note });
+      const r = await b.api("POST", "/api/prs/action", { repo: pr.repo, number: pr.number, action, note, headSha: pr.headSha });
       if (!r.ok) {
         feedback.set({ tone: "danger", text: String(r.data.error ?? L("Dispatch failed.", "派发失败。")) });
       } else {
@@ -1226,7 +1226,8 @@ export function PrsPage(props: {
     const hasRisk = () => hasPrRisk(pr());
     const merging = () => isPrMerging(pr().id);
     const overriding = () => isPrOverriding(pr().id);
-    const pending = () => merging() || overriding();
+    // a kept merge request has its own line under the title: the banner is for what is going on right now
+    const pending = () => (merging() && !pr().merge) || overriding();
     const runningOp = () => (snap().ops ?? []).find((o) => o.prId === pr().id && o.state === "running");
     const lastOp = () => (snap().ops ?? []).find((o) => o.prId === pr().id);
     const ci = () => pr().ci;
@@ -2588,7 +2589,7 @@ export function PrsPage(props: {
             >
               <If when={pending() || !!runningOp()}><Spinner size={13} tint={merging() ? colors.up : overriding() ? colors.warn : colors.info} /></If>
               <Text style={{ flex: 1, fontSize: 13, color: !pending() && (feedback()?.tone === "danger" || lastOp()?.state === "error") ? colors.danger : feedback()?.tone === "success" ? colors.up : colors.text }}>
-                {merging()
+                {merging() && pending()
                   ? (runningOp()?.message ?? L("Merging on GitHub…", "正在向 GitHub 提交合并…"))
                   : overriding()
                     ? (runningOp()?.message ?? L("Updating review state on GitHub…", "正在向 GitHub 更新评审状态…"))
