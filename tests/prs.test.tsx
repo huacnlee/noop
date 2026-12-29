@@ -235,7 +235,7 @@ describe("Pull Requests workspace in the app", () => {
     await app.press("id:pr-row-longbridge-nsh-8640");
     await app.waitFor("text:Reviewing…");
     const review = taskId();
-    await app.press("id:pr-ask-review-btn");
+    await expect(app.press("id:pr-ask-review-btn")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     await app.keyboard.press("alt+1");
     await app.wait(50);
     expect(taskId()).toBe(review);
@@ -250,7 +250,7 @@ describe("Pull Requests workspace in the app", () => {
     await app.waitFor("text:Resolving conflicts…");
     await app.waitFor("id:pr-active-task-id");
     const first = taskId();
-    await app.press("id:pr-resolve-conflict-btn");
+    await expect(app.press("id:pr-resolve-conflict-btn")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     await app.keyboard.press("alt+1");
     await app.wait(50);
     expect(taskId()).toBe(first);
