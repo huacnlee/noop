@@ -15,7 +15,7 @@
  *   6. Concise "How we got here" timeline.
  *   7. Balanced single-row bottom action bar with numbered shortcuts (`1 / 2 / 3`) that never wraps.
  */
-import type { HeaderItem, InputRef, JSX, ViewStyle } from "nsh";
+import type { HeaderItem, InputRef, JSX, ScrollRef, ViewStyle } from "nsh";
 import { cleanup, computed, effect, Image, Keyboard, keyboardFrame, keymap, List, openUrl, reduceMotion, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Dialog, Input as BaseInput, Menu, Submenu, TextView } from "nsh/base";
 import type { MenuItem } from "nsh/desktop";
@@ -51,6 +51,7 @@ import {
   CloseButton,
   colors,
   composerGlass,
+  controlMetrics,
   corner,
   duration,
   focusRing,
@@ -98,6 +99,11 @@ function cleanProse(raw: string): string {
     .replace(/^[\s✅❌⚠️💡🟢🔴🟡]+/u, "")
     .replace(/`([^`]+)`/g, "$1")
     .trim();
+}
+
+/** A PR body without the "## Description" it opens with (GitHub templates do): the card it is shown in has that title. */
+function descriptionBody(raw: string): string {
+  return raw.replace(/^(?:\s*<!--[\s\S]*?-->)*\s*#{1,6}[ \t]+(?:Description|描述)[ \t]*#*[ \t]*(?:\r?\n|$)/i, "").trim();
 }
 
 function agoShort(iso: string | undefined): string {
@@ -236,7 +242,9 @@ function GithubAvatar(props: { login: string; avatarUrl?: string; size?: number 
 function PrMarkdown(props: { text: string; compact?: boolean; testID?: string }) {
   const fs = () => (props.compact ? 13.5 : 14);
   const lh = () => (props.compact ? 21 : 22);
-  const doc = () => parseHubMarkdown(props.text, true);
+  // Every push of the PR list makes new PR objects: parse again only when the text itself changed.
+  const text = computed(() => props.text);
+  const doc = computed(() => parseHubMarkdown(text(), true));
   return (
     <View testID={props.testID} style={{ width: "100%", maxWidth: "100%", minWidth: 0 }}>
       <TextView
@@ -247,11 +255,19 @@ function PrMarkdown(props: { text: string; compact?: boolean; testID?: string })
         onLinkPress={({ url }) => {
           if (/^(https?|mailto):/i.test(url)) void openUrl(url).catch(() => {});
         }}
+        classes={{ heading: "mt-2.5 first:mt-0" }}
         styles={{
           root: { width: "100%", minWidth: 0, gap: props.compact ? 7 : 9, fontSize: fs(), lineHeight: lh(), color: colors.text },
           code: { fontFamily: mono, fontSize: props.compact ? 12.5 : 13, color: colors.text, backgroundColor: alpha(colors.text, isDark() ? 0.12 : 0.065) },
           emphasis: { fontStyle: "normal", fontWeight: "600" },
           link: { color: colors.accent },
+          // A section of the card, below the PR's own title: the defaults (27, 20, 17) compete with it.
+          heading1: { fontSize: 17, lineHeight: 24 },
+          heading2: { fontSize: 15.5, lineHeight: 22 },
+          heading3: { fontSize: 14.5, lineHeight: 21 },
+          heading4: { fontSize: fs(), lineHeight: lh() },
+          heading5: { fontSize: fs(), lineHeight: lh() },
+          heading6: { fontSize: fs(), lineHeight: lh() },
         }}
       />
     </View>
@@ -311,6 +327,13 @@ function EvidenceRow(props: {
   );
 }
 
+/** How much of a long description shows before "Show more". */
+const DESC_PREVIEW = 320;
+/** A description this little longer than the preview shows in full: a button that reveals two lines is not worth a press. */
+const DESC_SLACK = 72;
+/** The preview's last lines fade out over this many points instead of being cut through. */
+const DESC_FADE = 72;
+
 const LAST_REPO_KEY = "noop.prs.lastRepo";
 const LAST_FILTER_KEY = "noop.prs.lastFilter";
 const VALID_FILTERS = new Set<PrFilter>(["ready", "merging", "conflicts", "stale_rc", "pending"]);
@@ -360,6 +383,15 @@ export function PrsPage(props: {
   const detailTab = signal<"overview" | "chat" | "details">("overview");
   const descExpanded = signal(false);
   const descHeight = signal(0);
+  const descLong = () => descHeight() > DESC_PREVIEW + DESC_SLACK;
+  const descHover = signal(false);
+  let detailScroll: ScrollRef | undefined;
+  const toggleDescription = () => {
+    const open = !descExpanded();
+    descExpanded.set(open);
+    // Closing from the end of a long text: back to the card, not to whatever moves up into its place.
+    if (!open) detailScroll?.scrollTo({ y: 0, animated: false });
+  };
   const detailZoomed = signal(false);
   const zoomed = () => props.wide && detailZoomed();
   const ciExpanded = signal(true);
@@ -531,6 +563,7 @@ export function PrsPage(props: {
       detailTab.set("overview");
       descExpanded.set(false);
       descHeight.set(0);
+      descHover.set(false);
       ciExpanded.set(true);
       roundsExpanded.set(false);
       feedback.set(null);
@@ -1328,10 +1361,12 @@ export function PrsPage(props: {
       `${pr().headRef} → ${pr().baseRef} · +${pr().additions} −${pr().deletions} · ${pr().changedFiles} ${L("files", "个文件")}`;
     const hasPrivateContent = () =>
       !!pr().ledger || !!pr().ledgerPath || (pr().privateReports?.length ?? 0) > 0;
-    const cardElevation = (): ViewStyle => ({
-      backgroundColor: isDark() ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.032)",
-      borderWidth: 0,
-    });
+    // Opaque, the wash mixed into the page: the description's fade ends in exactly this color.
+    const cardColor = () => `color-mix(in srgb, ${isDark() ? "#ffffff 5%" : "#000000 3.2%"}, ${colors.background})`;
+    const cardElevation = (): ViewStyle => ({ backgroundColor: cardColor(), borderWidth: 0 });
+    const cardTitle = (label: string) => (
+      <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: "600", color: colors.text, flexShrink: 0 }}>{label}</Text>
+    );
 
     const mergeMethodLabel = (m: PrMergeMethod) =>
       m === "squash" ? L("Squash and merge", "Squash 合并")
@@ -1816,7 +1851,7 @@ export function PrsPage(props: {
             borderBottomColor: colors.line,
             backgroundColor: colors.background,
             paddingHorizontal: colPadX(),
-            paddingTop: props.wide ? 18 : 10,
+            paddingTop: props.wide ? 13 : 10,
             paddingBottom: 12,
           }}
         >
@@ -1877,7 +1912,7 @@ export function PrsPage(props: {
               gap: 10,
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, paddingRight: props.wide ? (zoomed() && filtered().length > 1 ? 124 : 64) : 0 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, minHeight: props.wide ? controlMetrics(true).height : undefined, paddingRight: props.wide ? (zoomed() && filtered().length > 1 ? 124 : 64) : 0 }}>
               <GithubAvatar login={pr().author} avatarUrl={pr().authorAvatar} size={18} />
               <Text style={{ fontSize: 13, fontWeight: "500", color: colors.muted, flexShrink: 0 }}>{pr().author}</Text>
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>·</Text>
@@ -1954,9 +1989,10 @@ export function PrsPage(props: {
           </View>
         </View>
 
+        {/* No fading edges: the header's hairline ends the top, and the scrim under the composer the bottom. */}
         <Scroll
           testID="pr-detail-scroll"
-          fadingEdgeLength={{ start: 10, end: 28 }}
+          ref={(r) => { detailScroll = r; }}
           style={{ flex: 1, minWidth: 0 }}
         >
           <View
@@ -2019,7 +2055,7 @@ export function PrsPage(props: {
                 gap: 8,
                 paddingHorizontal: 14,
                 paddingVertical: 10,
-                borderRadius: 10,
+                borderRadius: 12,
                 borderCurve: "continuous",
                 backgroundColor: tints.info,
                 cursor: "default",
@@ -2052,16 +2088,15 @@ export function PrsPage(props: {
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
-                    gap: 8,
+                    justifyContent: "space-between",
+                    gap: 16,
                     paddingHorizontal: 14,
-                    paddingTop: 11,
+                    paddingTop: 12,
                     paddingBottom: 8,
                   }}
                 >
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: colors.text, flexShrink: 0 }}>
-                    {L("Description", "描述")}
-                  </Text>
-                  <Text style={{ flex: 1, minWidth: 0, fontSize: 11.5, color: colors.faint, fontFamily: mono, numberOfLines: 1 }}>
+                  {cardTitle(L("Description", "描述"))}
+                  <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 11.5, lineHeight: 18, color: colors.faint, fontFamily: mono, numberOfLines: 1 }}>
                     {diffSubtitle()}
                   </Text>
                 </View>
@@ -2071,8 +2106,8 @@ export function PrsPage(props: {
                     width: "100%",
                     minWidth: 0,
                     paddingHorizontal: 14,
-                    paddingBottom: 12,
-                    ...(descExpanded() ? {} : { maxHeight: 320, overflow: "hidden" }),
+                    paddingBottom: descLong() ? 0 : 14,
+                    ...(descLong() && !descExpanded() ? { maxHeight: DESC_PREVIEW, overflow: "hidden" } : {}),
                   }}
                 >
                   <View
@@ -2081,7 +2116,7 @@ export function PrsPage(props: {
                       if (bounds.size.height > 0) descHeight.set(Math.round(bounds.size.height));
                     }}
                   >
-                    <If when={pr().body.trim().length > 0} else={
+                    <If when={descriptionBody(pr().body).length > 0} else={
                       <If when={!pr().detailFetchedAt} else={
                         <Text style={{ fontSize: 13.5, lineHeight: 21, color: colors.muted }}>
                           {L("No description provided.", "未填写描述。")}
@@ -2093,36 +2128,50 @@ export function PrsPage(props: {
                         </View>
                       </If>
                     }>
-                      <PrMarkdown testID="pr-desc-text" text={pr().body.trim()} />
+                      <PrMarkdown testID="pr-desc-text" text={descriptionBody(pr().body)} />
                     </If>
                   </View>
                 </View>
 
-                <If when={descExpanded() || descHeight() > 324 || pr().body.length > 480 || pr().body.split("\n").length > 10}>
+                <If when={descLong()}>
                   <View
                     role="button"
                     testID="pr-desc-toggle"
                     accessibilityLabel={descExpanded() ? L("Collapse description", "收起描述") : L("Expand description", "展开全文")}
                     accessibilityState={{ expanded: descExpanded() }}
-                    onPress={() => descExpanded.set(!descExpanded())}
-                    hoverStyle={{ backgroundColor: colors.glassHover }}
-                    activeStyle={{ backgroundColor: colors.glassPressed }}
+                    onPress={toggleDescription}
+                    onMouseEnter={() => descHover.set(true)}
+                    onMouseLeave={() => descHover.set(false)}
+                    activeStyle={{ opacity: 0.7 }}
                     focusStyle={focusRing()}
                     style={{
                       flexDirection: "row",
                       alignItems: "center",
                       justifyContent: "center",
-                      gap: 5,
-                      paddingVertical: 8,
-                      borderTopWidth: 0.5,
-                      borderTopColor: colors.line,
+                      gap: 4,
+                      height: touch ? 44 : 38,
                       cursor: "default",
                     }}
                   >
-                    <Text style={{ fontSize: 12, fontWeight: "500", color: colors.muted }}>
+                    {/* Over the preview's last lines: they fade into the card, and the button sits in the same surface */}
+                    <If when={!descExpanded()}>
+                      <View
+                        testID="pr-desc-fade"
+                        style={{
+                          position: "absolute",
+                          left: 0,
+                          right: 0,
+                          top: -DESC_FADE,
+                          height: DESC_FADE,
+                          pointerEvents: "none",
+                          backgroundImage: `linear-gradient(to bottom, ${alpha(cardColor(), 0)}, ${cardColor()} 84%)`,
+                        }}
+                      />
+                    </If>
+                    <Text style={{ fontSize: 12.5, lineHeight: 18, fontWeight: "500", color: descHover() ? colors.text : colors.muted }}>
                       {descExpanded() ? L("Show less", "收起") : L("Show more", "展开全文")}
                     </Text>
-                    <Icon name={descExpanded() ? "chevron-up" : "chevron-down"} size={13} tint={colors.muted} />
+                    <Icon name={descExpanded() ? "chevron-up" : "chevron-down"} size={14} tint={descHover() ? colors.text : colors.muted} />
                   </View>
                 </If>
               </View>
@@ -2143,9 +2192,7 @@ export function PrsPage(props: {
                 }}
               >
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <Text style={{ fontSize: 12, fontWeight: "600", color: colors.text }}>
-                      {L("Internal review", "内部评审")}
-                    </Text>
+                    {cardTitle(L("Internal review", "内部评审"))}
                     <If when={(pr().ledgerRounds?.length ?? 0) > 1}>
                       <View
                         role="button"
@@ -2189,9 +2236,7 @@ export function PrsPage(props: {
               {/* GitHub Reviews, Comments & Inline Replies — EACH reply in its own separate card, newest first, with GitHub avatar & TextView Markdown */}
               <View testID="pr-discussions" style={{ gap: 12 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: colors.faint }}>
-                    {L("Reviews", "评审")}
-                  </Text>
+                  {cardTitle(L("Reviews", "评审"))}
                   <If when={!pr().detailFetchedAt && discussions().length === 0}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                       <Spinner size={11} tint={colors.faint} />
@@ -2527,6 +2572,21 @@ export function PrsPage(props: {
           </If>
           </View>
         </Scroll>
+
+        {/* What scrolls under the composer fades into the page, so no cut line of text shows below the capsule */}
+        <View
+          testID="pr-composer-scrim"
+          style={{
+            position: "absolute",
+            left: 0,
+            // clear of the scroll bar
+            right: 14,
+            bottom: 0,
+            height: 96 + (touch ? safeArea().bottom : 0),
+            pointerEvents: "none",
+            backgroundImage: `linear-gradient(to bottom, ${alpha(colors.background, 0)}, ${alpha(colors.background, 0.86)} 45%, ${colors.background} 80%)`,
+          }}
+        />
 
         {/* Floating Noop Adaptive Liquid Glass Composer (identical feel to Main Chat & TaskDetail) */}
         <View

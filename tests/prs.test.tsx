@@ -454,6 +454,26 @@ describe("Pull Requests workspace in the app", () => {
     expect(app.shows("id:pr-row-longbridge-nsh-8625")).toBe(false);
   });
 
+  test("a long description opens and closes in its card; a short one shows in full with nothing to press", async () => {
+    const app = await open("./fixtures/pr-moves-on.tsx", { width: 1280, height: 820, platform: "macos" });
+    await app.waitFor("id:pr-desc-toggle");
+    // the preview fades out right above the button, in the card
+    const card = app.layout("id:pr-description-pane")!;
+    const fade = app.layout("id:pr-desc-fade")!;
+    const toggle = app.layout("id:pr-desc-toggle")!;
+    expect(Math.round(fade.y + fade.height)).toBe(Math.round(toggle.y));
+    expect(toggle.y + toggle.height <= card.y + card.height + 0.5).toBe(true);
+    await app.press("id:pr-desc-toggle");
+    await app.waitUntil(() => app.layout("id:pr-description-pane")!.height > card.height);
+    expect(app.shows("id:pr-desc-fade")).toBe(false);
+    await app.press("id:pr-desc-toggle");
+    await app.waitUntil(() => app.layout("id:pr-description-pane")!.height === card.height);
+    // #8625 gets conflicts and leaves the list: the page moves on to #8559, whose description is one line
+    await app.keyboard.press("f9");
+    await app.waitFor("text:Ensures headless text lines do not expand beyond explicit tight lineHeight values.");
+    await app.waitUntil(() => !app.shows("id:pr-desc-toggle"));
+  });
+
   test("a merged PR's page keeps its content until the page is gone, not empty behind the closing sheet", async () => {
     const app = await open("./fixtures/pr-page.tsx", { width: 390, height: 844, platform: "ios" });
     await app.waitFor("id:pr-merge-btn");

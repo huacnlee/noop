@@ -68,6 +68,10 @@ legible. When a change here and the code disagree, fix one of them in the same c
 - A fade runs straight into the element after it, with no gap: the sidebar's account row sits right under the list's
   fade.
 - An edge with a hairline (a page header's bottom border, a dialog header with a border) needs no fade.
+- Text that is cut short ("Show more") fades into the surface it lies on; it is never cut through a line, and no hairline
+  parts it from its button. The button is there only when enough is hidden to be worth a press (`DESC_SLACK`).
+- What scrolls under a floating composer fades into the page before the window's edge, or cut lines of text show below the
+  capsule. On an opaque page a gradient of the page's color does it (`pr-composer-scrim`), with no mask on the scroll.
 - A view takes one mask. A scroll that fades at both ends takes the top fade on a view around it and the bottom fade
   on itself.
 
