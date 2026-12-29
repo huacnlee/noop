@@ -33,7 +33,7 @@ export function FormSheet(props: {
   /** Why the action did not go through. It stays under the bar, where neither the keyboard nor scrolling hides it. */
   note?: string;
   noteTestID?: string;
-  /** Opens at full height: a form whose first field takes the focus, so the keyboard comes up with the sheet. */
+  /** Opens at full height: an editor, whose first field often takes the focus, so the keyboard comes up with the sheet. */
   full?: boolean;
   onClose: () => void;
   children: JSX.Element;
