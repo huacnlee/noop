@@ -90,7 +90,8 @@ test("a video plays in the text and goes on full size", async () => {
   await app.waitFor("id:video-player");
   await app.waitFor("text:3 / 3");
   // the one in the text went back to its still, so only one plays
-  await app.press("id:media-close");
+  // Space closes it, and does not page on
+  await app.keyboard.press("Space");
   await app.waitFor("id:image-viewer", { state: "gone" });
   expect(app.shows("id:markdown-video-play")).toBe(true);
 });
