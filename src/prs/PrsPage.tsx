@@ -15,7 +15,7 @@
  *   6. Concise "How we got here" timeline.
  *   7. Balanced single-row bottom action bar with numbered shortcuts (`1 / 2 / 3`) that never wraps.
  */
-import type { HeaderItem, InputRef, JSX, ScrollRef, ViewStyle } from "nsh";
+import type { HeaderItem, InputRef, JSX, ViewRef, ViewStyle } from "nsh";
 import { cleanup, computed, effect, Image, Keyboard, keyboardFrame, keymap, List, openUrl, reduceMotion, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Dialog, Input as BaseInput, Menu, Submenu, TextView } from "nsh/base";
 import type { MenuItem } from "nsh/desktop";
@@ -394,12 +394,12 @@ export function PrsPage(props: {
   const descHeight = signal(0);
   const descLong = () => descHeight() > DESC_PREVIEW + DESC_SLACK;
   const descHover = signal(false);
-  let detailScroll: ScrollRef | undefined;
+  let descCard: ViewRef | undefined;
   const toggleDescription = () => {
     const open = !descExpanded();
     descExpanded.set(open);
     // Closing from the end of a long text: back to the card, not to whatever moves up into its place.
-    if (!open) detailScroll?.scrollTo({ y: 0, animated: false });
+    if (!open) descCard?.reveal({ vertical: "nearest", animated: false });
   };
   const detailZoomed = signal(false);
   const zoomed = () => props.wide && detailZoomed();
@@ -2011,7 +2011,6 @@ export function PrsPage(props: {
         {/* No fading edges: the header's hairline ends the top, and the scrim under the composer the bottom. */}
         <Scroll
           testID="pr-detail-scroll"
-          ref={(r) => { detailScroll = r; }}
           style={{ flex: 1, minWidth: 0 }}
         >
           <View
@@ -2148,6 +2147,7 @@ export function PrsPage(props: {
               {/* PR Description card: shows ~1 page (~320pt) of real Markdown by default, expandable inline when longer */}
               <View
                 testID="pr-description-pane"
+                ref={(r) => { descCard = r; }}
                 style={{
                   width: "100%",
                   minWidth: 0,
