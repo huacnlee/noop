@@ -2390,7 +2390,7 @@ export function PrsPage(props: {
               <Text role="header" style={{ flex: 1, fontSize: 15, fontWeight: "600", color: colors.text }}>
                 {L("Confirm merge", "确认合并")}
               </Text>
-              <CloseButton testID="pr-merge-close" label={L("Close", "关闭")} onPress={() => mergeConfirmOpen.set(false)} />
+              <CloseButton testID="pr-merge-close" label={L("Close", "关闭")} shortcut="Esc" onPress={() => mergeConfirmOpen.set(false)} />
             </View>
             <View style={{ padding: 20, gap: 16 }}>
               <If when={!ready()}>
@@ -2601,7 +2601,7 @@ export function PrsPage(props: {
               <Text role="header" style={{ flex: 1, fontSize: 15, fontWeight: "600", color: colors.text }}>
                 {L(`Override review · #${pr().number}`, `改判评审状态 · #${pr().number}`)}
               </Text>
-              <CloseButton label={L("Close", "关闭")} onPress={() => overrideOpen.set(false)} />
+              <CloseButton label={L("Close", "关闭")} shortcut="Esc" onPress={() => overrideOpen.set(false)} />
             </View>
             <View style={{ padding: 20, gap: 14 }}>
               <View style={{ flexDirection: "row", gap: 8 }}>

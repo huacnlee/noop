@@ -280,8 +280,8 @@ export function IconButton(props: {
 }
 
 /**
- * Closes a dialog or a panel, at the end of its header: a quiet filled circle. A dialog gives its first
- * control the focus as it opens, often this one, so the ring shows only when the keyboard opened it or moved there.
+ * Closes a dialog or the settings, at the end of the header: a quiet filled circle. A dialog gives its first control
+ * the focus as it opens, often this one, so the ring is the keyboard's only: a click that opens the dialog shows none.
  */
 export function CloseButton(props: { label: string; shortcut?: string; onPress: () => void; testID?: string }) {
   return (
