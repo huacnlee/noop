@@ -1,0 +1,43 @@
+/**
+ * The entry `prs.test.tsx` opens: the list beside the selected PR, over the demo's data. F9 is a push that gives the first
+ * PR conflicts, so that it leaves the list being shown and the page moves on to the next one. It shows what was merged.
+ */
+import { effect, keymap, mount, signal, Text, untracked, View } from "nsh";
+import { PrsPage } from "../../src/prs/PrsPage";
+import { createDemoHub } from "../../src/state/demo";
+import type { PrSnapshot } from "../../src/state/prs";
+
+const hub = createDemoHub({ pace: 0 });
+const prs = signal<PrSnapshot>({ items: [], repos: [], updatedAt: "" });
+const merged = signal("");
+
+async function api(method: string, path: string, body?: unknown) {
+  if (path === "/api/prs/merge") {
+    merged.set(`asked to merge #${(body as { number: number }).number}`);
+    return { ok: true, status: 200, data: { queued: true } };
+  }
+  const r = await hub.handle(method, path, body);
+  return { ok: r.status < 400, status: r.status, data: r.data as Record<string, unknown> };
+}
+const load = async () => prs.set((await api("GET", "/api/prs")).data as unknown as PrSnapshot);
+
+function Fixture() {
+  effect(() => void load());
+  keymap.bind("f9", () => {
+    const now = untracked(prs);
+    prs.set({ ...now, items: now.items.map((p) => (p.number === 8625 ? { ...p, mergeable: "CONFLICTING" as const } : p)) });
+  }, { when: "always" });
+  return (
+    <View style={{ flex: 1 }}>
+      <Text>{merged()}</Text>
+      <PrsPage
+        wide
+        selectedId="longbridge/nsh#8625"
+        onSelect={() => {}}
+        bridge={{ prs, configuredRepos: () => ["longbridge/nsh"], api, onRefresh: load, onLoadPrs: load, onOpenTask() {}, onOpenDocFile() {}, onOpenMediaDoc() {}, onOpenDecision() {} }}
+      />
+    </View>
+  );
+}
+
+mount(() => <Fixture />);

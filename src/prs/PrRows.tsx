@@ -22,28 +22,34 @@ const seen = new Map<string, PrItem>();
 const handed = signal<ReadonlyMap<string, number>>(new Map());
 /** How long a handed-over conflict counts as taken up before the PR names its task. */
 const TAKE_UP_MS = 120_000;
+/** Another hub, or a sign-out, starts with none of the last one's. */
+export function forgetPrRows() {
+  seen.clear();
+  handed.set(new Map());
+  mergedHere.set(new Set());
+}
 const headKey = (pr: PrItem) => `${pr.id}@${pr.headSha}`;
 
 export function PrRows(props: { host: PrRowsHost; ids: string[] }) {
   const all = signal(false);
   const snap = () => props.host.bridge.prs();
   const live = (id: string) => snap().items.find((p) => p.id.toLowerCase() === id);
-/** Gone from the open ones after its merge was asked for; a request the host stopped at (`held`) does not count. */
-  const merged = (id: string) => {
+  /** Gone from the open ones after its merge was asked for, so worth a last word. */
+  const ended = (id: string) => {
     const last = seen.get(id);
-    return !!last && (isPrMergeRequested(last) || (!last.merge && mergedHere().has(last.id)));
+    return !!last && (mergedHere().has(last.id) || (isPrMergeRequested(last) && snap().repos.includes(last.repo)));
   };
   const rows = () => props.ids.filter((id) => {
     const pr = live(id);
     if (pr) seen.set(id, pr);
-    return !!pr || merged(id);
+    return !!pr || ended(id);
   });
   const more = () => (all() ? 0 : Math.max(0, rows().length - SHOWN));
   return (
     <If when={rows().length}>
       <View testID="msg-prs" style={{ width: "100%", maxWidth: 680, marginTop: 6, padding: 3, borderRadius: corner.item + 3, borderCurve: "continuous", backgroundColor: alpha(colors.text, isDark() ? 0.05 : 0.032) }}>
         <Each of={more() ? rows().slice(0, SHOWN) : rows()} key={(id) => id}>
-          {(id) => <PrRow host={props.host} pr={live(id()) ?? seen.get(id())!} merged={!live(id())} />}
+          {(id) => <PrRow host={props.host} pr={live(id()) ?? seen.get(id())!} ended={!live(id())} />}
         </Each>
         <If when={more()}>
           <View role="button" testID="msg-prs-more" onPress={() => all.set(true)} hoverStyle={{ backgroundColor: alpha(colors.text, 0.05) }} focusStyle={focusRing()}
@@ -56,13 +62,13 @@ export function PrRows(props: { host: PrRowsHost; ids: string[] }) {
   );
 }
 
-function PrRow(props: { host: PrRowsHost; pr: PrItem; merged: boolean }) {
+function PrRow(props: { host: PrRowsHost; pr: PrItem; ended: boolean }) {
   const b = props.host.bridge;
   const pr = () => props.pr;
   const busy = signal(false);
   /** Two short lines on a phone, one line where there is room. */
   const narrow = () => windowSize().width < 700;
-  const under = () => (props.merged ? null : prPending(b, pr().id));
+  const under = () => (props.ended ? null : prPending(b, pr().id));
   const conflict = () => pr().mergeable === "CONFLICTING";
   const solving = () => {
     const at = handed().get(headKey(pr()));
@@ -72,7 +78,7 @@ function PrRow(props: { host: PrRowsHost; pr: PrItem; merged: boolean }) {
 
   const icon = (): { name: IconName; tint: string } => {
     const p = pr();
-    if (props.merged) return { name: "git-merge", tint: colors.up };
+    if (props.ended) return { name: "git-merge", tint: mergedHere().has(p.id) ? colors.up : colors.faint };
     if (p.isDraft) return { name: "git-pr-draft", tint: colors.faint };
     if (p.reviewStatus === "approved") return { name: "check-circle", tint: colors.up };
     if (p.reviewStatus === "changes_requested") return { name: "x-circle", tint: colors.danger };
@@ -82,7 +88,8 @@ function PrRow(props: { host: PrRowsHost; pr: PrItem; merged: boolean }) {
   /** The one thing to know before pressing, the most pressing first. */
   const note = (): { text: string; tint: string } => {
     const p = pr();
-    if (props.merged) return { text: L("Merged", "已合并"), tint: colors.up };
+    // the host may also have merged a kept request later, or someone closed it: the list does not say which
+    if (props.ended) return mergedHere().has(p.id) ? { text: L("Merged", "已合并"), tint: colors.up } : { text: L("Merged or closed", "已合并或关闭"), tint: colors.muted };
     if (under() === "merge") return { text: mergeLabel(p), tint: colors.up };
     if (under() === "override") return { text: L("Updating…", "更新中…"), tint: colors.warn };
     if (solving()) return { text: L("Agent on the conflicts", "Agent 解决冲突中"), tint: colors.muted };
@@ -115,10 +122,10 @@ function PrRow(props: { host: PrRowsHost; pr: PrItem; merged: boolean }) {
         role="button"
         testID={`msg-pr-open-${ref()}`}
         accessibilityLabel={`${ref()} ${cleanTitle(pr().title)}, ${note().text}`}
-        accessibilityState={{ disabled: props.merged }}
-        onPress={() => !props.merged && props.host.onOpen(pr().id)}
-        hoverStyle={props.merged ? undefined : { backgroundColor: alpha(colors.text, 0.05) }}
-        activeStyle={props.merged ? undefined : { backgroundColor: alpha(colors.text, 0.09) }}
+        accessibilityState={{ disabled: props.ended }}
+        onPress={() => !props.ended && props.host.onOpen(pr().id)}
+        hoverStyle={props.ended ? undefined : { backgroundColor: alpha(colors.text, 0.05) }}
+        activeStyle={props.ended ? undefined : { backgroundColor: alpha(colors.text, 0.09) }}
         focusStyle={focusRing()}
         style={{ flex: 1, minWidth: 0, minHeight: touch ? 46 : narrow() ? 42 : 34, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 9, borderRadius: corner.item, borderCurve: "continuous", cursor: "default" }}
       >
@@ -126,14 +133,14 @@ function PrRow(props: { host: PrRowsHost; pr: PrItem; merged: boolean }) {
           <Spinner size={14} tint={under() === "merge" ? colors.up : colors.muted} />
         </If>
         <View style={{ flex: 1, minWidth: 0, gap: 1, ...(narrow() ? {} : { flexDirection: "row", alignItems: "center", gap: 10 }) }}>
-          <Text style={{ minWidth: 0, ...(narrow() ? {} : { flex: 1 }), fontSize: touch ? 14 : 13, lineHeight: 18, fontWeight: "500", color: props.merged ? colors.muted : colors.text, numberOfLines: 1 }}>{cleanTitle(pr().title)}</Text>
+          <Text style={{ minWidth: 0, ...(narrow() ? {} : { flex: 1 }), fontSize: touch ? 14 : 13, lineHeight: 18, fontWeight: "500", color: props.ended ? colors.muted : colors.text, numberOfLines: 1 }}>{cleanTitle(pr().title)}</Text>
           <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: narrow() ? 6 : 10 }}>
             <Text style={{ fontSize: 12, lineHeight: 16, color: colors.faint, fontVariant: ["tabular-nums"] }}>{ref()}</Text>
             <Text testID={`msg-pr-note-${ref()}`} style={{ flexShrink: 1, fontSize: 12, lineHeight: 16, color: note().tint, numberOfLines: 1 }}>{note().text}</Text>
           </View>
         </View>
       </View>
-      <If when={!props.merged}>
+      <If when={!props.ended}>
         <If when={!under() && conflict() && !solving()}>
           <Button testID={`msg-pr-resolve-${ref()}`} size="sm" pill variant="secondary" label={L("Resolve", "解决冲突")} accessibilityLabel={L(`Resolve conflicts of ${ref()}`, `解决 ${ref()} 的冲突`)} disabled={busy()} onPress={() => void act("resolve_conflict")} />
         </If>

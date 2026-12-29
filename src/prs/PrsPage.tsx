@@ -81,7 +81,7 @@ export type PrsHubBridge = {
   onLoadDetail?: (repo: string, number: number) => Promise<void>;
   onSendToTask?: (taskId: string, text: string) => Promise<void>;
   pendingPrOps?: () => Record<string, { kind: "merge" | "override"; at: number; opId?: string }>;
-  prOpSettled?: () => { prId: string; kind: "merge" | "override"; ok: boolean; message: string; at: number } | null;
+  prOpSettled?: () => { prId: string; kind: "merge" | "override"; ok: boolean; /** The PR left the open ones with it. */ gone?: boolean; message: string; at: number } | null;
   onMarkPrOpPending?: (prId: string, kind: "merge" | "override", opId?: string) => void;
   onClearPrOpPending?: (prId: string) => void;
   onPatchPrOptimistic?: (prId: string, patch: Partial<PrItem>) => void;
@@ -537,7 +537,7 @@ export function PrsPage(props: {
       composerText.set(drafts.get(pr.id) ?? "");
       activeChatTaskId.set(null);
       localChat.set([]);
-      merge.useDefaultMethod(pr);
+      if (!untracked(merge.open)) merge.useDefaultMethod(pr);
     }
     if (!pr.detailFetchedAt || (pr.updatedAt && pr.detailFetchedAt < pr.updatedAt)) {
       void b.onLoadDetail?.(pr.repo, pr.number);
@@ -2582,7 +2582,6 @@ export function PrsPage(props: {
           </View>
         </View>
 
-        <PrMergeDialog bridge={b} merge={merge} pr={pr()} />
         <If when={!usesFormSheet} else={sheets()}>
           {/* Clean Borderless Edit PR Title Dialog */}
           <Dialog
@@ -2684,6 +2683,7 @@ export function PrsPage(props: {
           </Each>
         </If>
       </If>
+      <PrMergeDialog bridge={b} merge={merge} />
     </View>
   );
 }

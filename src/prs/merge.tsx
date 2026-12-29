@@ -2,7 +2,7 @@
  * Merging a pull request, from its page and from a message that names it: one confirmation, one request, one state.
  */
 import type { TextStyle, ViewStyle } from "nsh";
-import { Keyboard, signal, Text, untracked, View } from "nsh";
+import { computed, effect, Keyboard, signal, Text, untracked, View } from "nsh";
 import { Dialog, Input as BaseInput } from "nsh/base";
 import { L } from "../state/i18n";
 import { dialogLayer } from "../state/layers";
@@ -32,14 +32,14 @@ export const mergeLabel = (pr: PrItem) =>
 
 /** The last merge or override result told in a toast: the chat, the list and a PR's own page may all be mounted. */
 let toldAt = 0;
-/** PRs whose merge, pressed on this device, went through (or was taken up by the host, which goes on with it). */
+/** PRs whose merge, pressed on this device, went through. */
 export const mergedHere = signal<ReadonlySet<string>>(new Set());
 /** Tells how a merge or an override ended, once; call it in an effect. */
 export function tellPrOp(b: PrsHubBridge) {
   const s = b.prOpSettled?.();
   if (!s || s.at <= toldAt) return;
   toldAt = s.at;
-  if (s.ok && s.kind === "merge") mergedHere.update((m) => new Set(m).add(s.prId));
+  if (s.ok && s.gone && s.kind === "merge") mergedHere.update((m) => new Set(m).add(s.prId));
   b.onToast?.(s.message, s.ok ? "success" : "danger");
 }
 
@@ -72,8 +72,14 @@ export function createPrMerge(b: PrsHubBridge, onError?: (text: string | null) =
   /** The description as edited here; null shows the PR's own, which may still be on its way. */
   const bodyEdit = signal<string | null>(null);
   const method = signal<PrMergeMethod>("squash");
+  /** The PR it was opened for, and that one only: the page may move on to another while it is open. */
+  const asked = signal<PrItem | null>(null);
+  const live = () => b.prs().items.find((x) => x.id === asked()?.id);
+  const pr = computed<PrItem | null>(() => live() ?? asked());
   const close = () => open.set(false);
   dialogLayer(open, close, true);
+  // merged or closed meanwhile: nothing left to confirm
+  effect(() => { if (open() && !live()) close(); });
 
   /** The usual method, where the repository allows it. */
   function useDefaultMethod(pr: PrItem) {
@@ -83,6 +89,8 @@ export function createPrMerge(b: PrsHubBridge, onError?: (text: string | null) =
 
   function confirm(pr: PrItem) {
     if (usesFormSheet) Keyboard.dismiss(); // the composer's keyboard would cover the sheet
+    if (!pr.allowedMethods.includes(untracked(method))) useDefaultMethod(pr);
+    asked.set(pr);
     subject.set(`${cleanTitle(pr.title)} (#${pr.number})`);
     bodyEdit.set(null);
     open.set(true);
@@ -128,7 +136,7 @@ export function createPrMerge(b: PrsHubBridge, onError?: (text: string | null) =
     }
   }
 
-  return { open, close, confirm, run, subject, bodyEdit, method, useDefaultMethod };
+  return { pr, open, close, confirm, run, subject, bodyEdit, method, useDefaultMethod };
 }
 
 // The dialogs' fields: in the system sheet on iOS (`FormSheet`), in a centered card elsewhere.
@@ -145,13 +153,13 @@ export const fieldBox = (): ViewStyle => ({
 });
 
 /** The confirmation: the commit's title and description, and a warning for a PR nobody approved. */
-export function PrMergeDialog(props: { bridge: PrsHubBridge; merge: PrMerge; pr: PrItem }) {
+export function PrMergeDialog(props: { bridge: PrsHubBridge; merge: PrMerge }) {
   const m = props.merge;
-  const pr = () => props.pr;
-  const ready = () => isPrReadyToMerge(pr());
-  const merging = () => prPending(props.bridge, pr().id) === "merge";
+  const pr = () => m.pr()!;
+  const ready = () => !!m.pr() && isPrReadyToMerge(pr());
+  const merging = () => !!m.pr() && prPending(props.bridge, pr().id) === "merge";
   const mergeFields = () => (
-    <>
+    <If when={!!m.pr()}>
       <If when={!ready()}>
         <View
           testID="pr-merge-bypass-warn"
@@ -232,7 +240,7 @@ export function PrMergeDialog(props: { bridge: PrsHubBridge; merge: PrMerge; pr:
           </View>
         </View>
       </If>
-    </>
+    </If>
   );
   // the bar names the method and its button is one short word; elsewhere the button says both
   if (usesFormSheet) return (

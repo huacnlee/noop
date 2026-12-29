@@ -80,9 +80,9 @@ import { createTimelineWindow } from "./src/state/timeline";
 import { ShellUpdate } from "./src/overlays/shell-update";
 import { CHECK_EVERY_MS, createUpdates, shellLine, type ShellInfo, type ShellUpdateState, type UpdateState } from "./src/state/update";
 import { PrsPage, type PrsBar, type PrsHubBridge } from "./src/prs/PrsPage";
-import { PrRows, type PrRowsHost } from "./src/prs/PrRows";
+import { forgetPrRows, PrRows, type PrRowsHost } from "./src/prs/PrRows";
 import { createPrMerge, PrMergeDialog, tellPrOp } from "./src/prs/merge";
-import { prCounts, type PrItem, type PrSnapshot } from "./src/state/prs";
+import { prCounts, type PrSnapshot } from "./src/state/prs";
 import {
   alpha,
   clearGlassPill,
@@ -380,7 +380,7 @@ function createHub(cfg: Config) {
   let prsRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   const detailInflight = new Set<string>();
   const pendingPrOps = signal<Record<string, { kind: "merge" | "override"; at: number; opId?: string }>>({});
-  const prOpSettled = signal<{ prId: string; kind: "merge" | "override"; ok: boolean; message: string; at: number } | null>(null);
+  const prOpSettled = signal<{ prId: string; kind: "merge" | "override"; ok: boolean; gone?: boolean; message: string; at: number } | null>(null);
   let failures = 0;
   let lastFrame = 0;
 
@@ -411,6 +411,7 @@ function createHub(cfg: Config) {
               prId: id,
               kind: entry.kind,
               ok: true,
+              gone,
               message: op?.message || (entry.kind === "merge" ? L(`Merged ${id}`, `已合并 ${id}`) : L(`Updated ${id}`, `已更新 ${id}`)),
               at: nowMs,
             });
@@ -8023,7 +8024,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   function choose(n: number) {
     const ref = target();
     const e = pending().find((x) => x.ref === ref);
-    if (!e || !onChannel() || untracked(layers).length) return; // not from under a dialog
+    if (!e || !onChannel()) return;
     const c = choicesOf(e)[n];
     if (c) answer(e.ref!, c);
   }
@@ -8069,8 +8070,10 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   }));
   cleanup(() => props.onMenu?.(null));
 
+  /** The conversation's own keys rest while a dialog is over it. */
+  const uncovered = (run: () => unknown) => () => { if (!untracked(layers).length) run(); };
   // Shortcuts. Single keys never fire while typing (`notEditing`).
-  keymap.bind("mod+enter", () => { if (!untracked(layers).length) submit(); }, { when: "always" });
+  keymap.bind("mod+enter", uncovered(submit), { when: "always" });
   keymap.bind("mod+k", () => composer?.focus(), { when: "always" });
   // Mod+Z recalls a held message only while the draft is empty and one is held; otherwise the key stays with the
   // composer, whose own undo / redo must keep working.
@@ -8087,23 +8090,23 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     {
       "/": () => composer?.focus(),
       "shift+/": () => help.set(!untracked(help)),
-      j: () => step(1),
-      k: () => step(-1),
-      r: () => target() && reply(target()!),
+      j: uncovered(() => step(1)),
+      k: uncovered(() => step(-1)),
+      r: uncovered(() => target() && reply(target()!)),
       g: jumpToEnd,
       "shift+g": jumpToEnd,
-      ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [String(i + 1), () => choose(i)])),
+      ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [String(i + 1), uncovered(() => choose(i))])),
     },
     { when: "notEditing" },
   );
   // The same moves with Alt work while typing, so the cursor never has to leave the composer.
   keymap.bind(
     {
-      "alt+j": () => step(1),
-      "alt+k": () => step(-1),
-      "alt+r": () => target() && reply(target()!),
+      "alt+j": uncovered(() => step(1)),
+      "alt+k": uncovered(() => step(-1)),
+      "alt+r": uncovered(() => target() && reply(target()!)),
       "alt+g": jumpToEnd,
-      ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`alt+${i + 1}`, () => choose(i)])),
+      ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`alt+${i + 1}`, uncovered(() => choose(i))])),
     },
     { when: "always" },
   );
@@ -8737,7 +8740,6 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   };
   // Merging from a message: the same confirmation as on the PR's page, over the conversation.
   const prMerge = createPrMerge(prBridge);
-  const mergingPr = signal<PrItem | null>(null);
   const openPrPage = (id: string) => { drawer.set(false); nav.push({ name: "pr", id }); };
   prHost = {
     bridge: prBridge,
@@ -8745,12 +8747,11 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     onMerge: (pr) => {
       prMerge.useDefaultMethod(pr);
       prMerge.confirm(pr);
-      mergingPr.set(pr);
       // the list has no descriptions: the commit's comes with the details
       if (!pr.detailFetchedAt || pr.detailFetchedAt < pr.updatedAt) void hub.loadPrDetail(pr.repo, pr.number);
     },
   };
-  cleanup(() => { prHost = null; });
+  cleanup(() => { prHost = null; forgetPrRows(); });
   effect(() => tellPrOp(prBridge));
   const content = (r: Route) => {
     switch (r.name) {
@@ -8905,9 +8906,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         </Sheet>
       </If>
 
-      <If when={mergingPr()}>
-        {(pr) => <PrMergeDialog bridge={prBridge} merge={prMerge} pr={hub.prs().items.find((x) => x.id === pr().id) ?? pr()} />}
-      </If>
+      <PrMergeDialog bridge={prBridge} merge={prMerge} />
 
       <If when={!(hasWindow && settingsOpen() && wide())}>
         <SettingsToast state={settings.toast} />
