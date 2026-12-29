@@ -23,6 +23,8 @@ export const size = {
   field: touch ? 44 : 32,
   control: touch ? 44 : 32,
   controlSm: touch ? 36 : 24,
+  /** The round close button of a dialog's or a panel's header; on a touch screen it takes presses over `control`. */
+  close: touch ? 32 : 28,
   row: touch ? 44 : 32,
   bar: touch ? 56 : 48,
   sidebar: 256,

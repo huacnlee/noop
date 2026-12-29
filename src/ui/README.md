@@ -27,6 +27,7 @@ The window's materials, transparency, fades and other cross-cutting look rules a
 |---|---|
 | `Button` | Labelled action. `variant`: primary / secondary / outline / ghost / danger; `size`: sm / md; `icon`, `loading`, `checked`, `kbd`, `note`, `grow`. |
 | `IconButton` | Icon-only action. Square `ghost` (toolbars, sidebar) in `size` sm / md, or round `primary` (send). `label` is its name and tooltip. |
+| `CloseButton` | Closes a dialog or a panel, at the end of its header: a filled circle, 28 points (32 on a touch screen). |
 | `Input` | One-line text field, as tall as a `md` button. |
 | `Switch` | On / off. |
 | `Segmented` | One of a few short options, all in view (the appearance). `fill` spans the row; `glass` on a glass sheet. |
