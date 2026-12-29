@@ -26,6 +26,7 @@ import { L } from "../state/i18n";
 import {
   filterPrs,
   hasPrRisk,
+  isPrMergeRequested,
   isPrReadyToMerge,
   isStaleRc,
   prCounts,
@@ -306,7 +307,7 @@ function EvidenceRow(props: {
 
 const LAST_REPO_KEY = "noop.prs.lastRepo";
 const LAST_FILTER_KEY = "noop.prs.lastFilter";
-const VALID_FILTERS = new Set<PrFilter>(["ready", "conflicts", "stale_rc", "pending"]);
+const VALID_FILTERS = new Set<PrFilter>(["ready", "merging", "conflicts", "stale_rc", "pending"]);
 let rememberedRepo = "";
 let rememberedFilter: PrFilter = "ready";
 /** What was typed for each PR and not sent: kept as its page closes, or as the detail moves beside the list. */
@@ -584,10 +585,15 @@ export function PrsPage(props: {
   const pendingKindOf = (prId: string): "merge" | "override" | null => {
     const local = b.pendingPrOps?.()?.[prId]?.kind;
     if (local) return local;
+    if (snap().items.some((x) => x.id === prId && isPrMergeRequested(x))) return "merge";
     const op = (snap().ops ?? []).find((o) => o.prId === prId && (o.kind === "merge" || o.kind === "override") && o.state === "running");
     return op?.kind === "merge" ? "merge" : op?.kind === "override" ? "override" : null;
   };
   const isPrMerging = (prId: string) => pendingKindOf(prId) === "merge";
+  const mergeLabel = (pr: PrItem) =>
+    pr.merge?.state === "resolving" ? L("Resolving conflicts…", "解决冲突中…")
+      : pr.merge?.state === "waiting" ? L("Waiting to merge", "等待合并")
+        : L("Merging…", "合并中…");
   const isPrOverriding = (prId: string) => pendingKindOf(prId) === "override";
 
   // ---- Actions
@@ -791,7 +797,7 @@ export function PrsPage(props: {
     const act = (slot: 1 | 2 | 3) => {
       if (untracked(mergeConfirmOpen) || untracked(editTitleOpen) || untracked(overrideOpen)) return;
       const pr = untracked(current);
-      if (!pr) return;
+      if (!pr || isPrMergeRequested(pr)) return;
       if (pr.mergeable === "CONFLICTING") {
         if (slot === 1) void runAction(pr, "resolve_conflict");
         else if (slot === 2) void runAction(pr, "resolve_conflict_and_merge");
@@ -907,11 +913,16 @@ export function PrsPage(props: {
             >
               {`#${pr().number} · ${pr().author} · ${agoShort(pr().updatedAt)}`}
             </Text>
-            <If when={!!pendingOp() || pr().activeTask?.state === "active" || conflict() || pr().risks.perfRegression || pr().risks.apiChange || isStaleRc(pr())}>
+            <If when={!!pendingOp() || !!pr().merge || pr().activeTask?.state === "active" || conflict() || pr().risks.perfRegression || pr().risks.apiChange || isStaleRc(pr())}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 15, flexShrink: 0 }}>
                 <If when={merging()}>
                   <Text testID={`pr-row-merging-${pr().number}`} style={{ fontSize: 11, fontWeight: "600", color: colors.up }}>
-                    {L("Merging…", "合并中…")}
+                    {mergeLabel(pr())}
+                  </Text>
+                </If>
+                <If when={pr().merge?.state === "held" && !pendingOp()}>
+                  <Text testID={`pr-row-held-${pr().number}`} style={{ fontSize: 11, fontWeight: "600", color: colors.warn }}>
+                    {L("Not merged", "未合并")}
                   </Text>
                 </If>
                 <If when={overriding()}>
@@ -919,10 +930,10 @@ export function PrsPage(props: {
                     {L("Updating…", "更新中…")}
                   </Text>
                 </If>
-                <If when={!pendingOp() && pr().activeTask?.state === "active"}>
+                <If when={!pendingOp() && !pr().merge && pr().activeTask?.state === "active"}>
                   <Spinner size={11} tint={colors.info} />
                 </If>
-                <If when={conflict()}>
+                <If when={conflict() && !merging()}>
                   <Icon name="alert-triangle" size={12} weight={2} tint={colors.warn} />
                 </If>
                 <If when={pr().risks.perfRegression}>
@@ -970,6 +981,37 @@ export function PrsPage(props: {
             { value: "pending", label: L("Review", "待审"), count: counts().pending, testID: "prs-filter-pending" },
           ]}
         />
+
+        {/* Pressed and not merged yet: out of the way of what still needs a press, one tap away */}
+        <If when={counts().merging > 0 || filter() === "merging"}>
+          <View
+            role="button"
+            testID="prs-filter-merging"
+            accessibilityLabel={L("Pull requests being merged", "正在合并的 PR")}
+            accessibilityState={{ selected: filter() === "merging" }}
+            onPress={() => pickFilter(filter() === "merging" ? "ready" : "merging")}
+            hoverStyle={{ backgroundColor: alpha(colors.text, isDark() ? 0.08 : 0.05) }}
+            activeStyle={{ backgroundColor: alpha(colors.text, isDark() ? 0.12 : 0.085) }}
+            focusStyle={focusRing()}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 7,
+              height: touch ? 36 : 28,
+              paddingHorizontal: 10,
+              borderRadius: 8,
+              borderCurve: "continuous",
+              cursor: "default",
+              backgroundColor: filter() === "merging" ? tints.up : "transparent",
+            }}
+          >
+            <Icon name="git-merge" size={13} weight={2.2} tint={colors.up} />
+            <Text style={{ flex: 1, minWidth: 0, fontSize: touch ? 14 : 12.5, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>
+              {L("Noop is merging", "Noop 正在合并")}
+            </Text>
+            <Text style={{ fontSize: 12, color: colors.muted, fontVariant: ["tabular-nums"] }}>{String(counts().merging)}</Text>
+          </View>
+        </If>
 
         {/* Single compact row: per-project Dropdown Menu (no cross-repo "All" view) + search & single-repo refresh */}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 28 }}>
@@ -1288,9 +1330,9 @@ export function PrsPage(props: {
     const prActionButtons = () => (
       <View testID="pr-action-bar" style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
         {/* Primary action adapts strictly to PR state: only Approved PRs get the green Merge primary button */}
-        <If when={conflict()} else={
-          <If when={staleRc()} else={
-            <If when={ready()} else={
+        <If when={conflict() && !merging()} else={
+          <If when={staleRc() && !merging()} else={
+            <If when={ready() || merging()} else={
               <Button
                 testID="pr-ask-review-btn"
                 size="sm"
@@ -1330,7 +1372,7 @@ export function PrsPage(props: {
                   <Spinner size={12} tint={colors.prApprovedFg} />
                 </If>
                 <Text style={{ fontSize: 13, fontWeight: "600", color: colors.prApprovedFg, numberOfLines: 1 }}>
-                  {merging() ? L("Merging…", "合并中…") : L("Merge", "合并")}
+                  {merging() ? mergeLabel(pr()) : L("Merge", "合并")}
                 </Text>
               </View>
             </If>
@@ -1474,7 +1516,15 @@ export function PrsPage(props: {
           }
         >
           <MenuPanel style={{ minWidth: 156 }}>
-            <If when={!ready() && !conflict() && !pr().isDraft}>
+            <If when={isPrMergeRequested(pr())}>
+              <MenuRow
+                testID="pr-cancel-merge-item"
+                icon="x-circle"
+                label={L("Cancel merge", "取消合并")}
+                onSelect={() => void runAction(pr(), "cancel_merge")}
+              />
+            </If>
+            <If when={!ready() && !conflict() && !pr().isDraft && !merging()}>
               <MenuRow
                 testID="pr-bypass-merge-item"
                 icon="git-merge"
@@ -1700,6 +1750,20 @@ export function PrsPage(props: {
               </View>
               {prActionButtons()}
             </View>
+
+            <If when={!!pr().merge}>
+              <View testID="pr-merge-note" style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                <Icon
+                  name={pr().merge?.state === "held" ? "alert-triangle" : "git-merge"}
+                  size={13}
+                  weight={2}
+                  tint={pr().merge?.state === "held" ? colors.warn : colors.up}
+                />
+                <Text style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: colors.muted }}>
+                  {`${pr().merge?.note ?? ""}${pr().merge?.taskId ? ` · ${pr().merge?.taskId}` : ""}`}
+                </Text>
+              </View>
+            </If>
 
             <View style={{ marginTop: 2 }}>
               <Segmented<"overview" | "chat" | "details">

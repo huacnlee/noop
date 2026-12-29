@@ -404,6 +404,10 @@ function createHub(cfg: Config) {
               message: op?.message || (entry.kind === "merge" ? L(`Merged ${id}`, `已合并 ${id}`) : L(`Updated ${id}`, `已更新 ${id}`)),
               at: nowMs,
             });
+          } else if (nowMs - entry.at > 90_000 && entry.kind === "merge" && next.items.some((x) => x.id === id && x.merge)) {
+            // several presses wait for each other: the host has the request and its own state shows from here on
+            delete remaining[id];
+            changed = true;
           } else if (nowMs - entry.at > 90_000) {
             delete remaining[id];
             changed = true;
