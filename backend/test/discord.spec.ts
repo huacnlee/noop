@@ -125,7 +125,9 @@ beforeAll(() => {
     port: 0,
     fetch(req, s) { return s.upgrade(req, { data: null }) ? undefined : new Response("no", { status: 400 }); },
     websocket: {
-      open(ws) { sockets.push(ws); ws.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 200 } })); },
+      // The client drops a connection whose last heartbeat is unanswered at the next one, then backs off 2 s, 4 s, 8 s.
+      // At 200 ms a busy host answered too late, so it never got connected (Discord itself asks for about 41 s).
+      open(ws) { sockets.push(ws); ws.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 4000 } })); },
       message(ws, raw) {
         const p = JSON.parse(String(raw));
         if (p.op === 1) { heartbeats++; ws.send(JSON.stringify({ op: 11 })); }
@@ -212,6 +214,6 @@ test("Discord end to end: connected, watched messages → one standing task → 
   digest(true);
   // once per message
   await expect(replyCmd(live, { channel: CH, message: q, text: "again https://x.y", evidence: "https://x.y" }, "test-host")).rejects.toThrow(/already answered/);
-  expect(heartbeats).toBeGreaterThan(0);
+  await until(() => heartbeats > 0);
   expect(digest(false)).toContain("No new"); // the reply itself is not spooled (bot's own message)
 }, 30_000);
