@@ -428,10 +428,12 @@ describe("a merge the owner asked for", () => {
 });
 
 test("a command that hangs still answers, as something to try again", async () => {
-  const r = await runBounded(["sh", "-c", "sleep 20 & wait"], 200);
+  // bun, not sh: the Windows service has only Git's `cmd` folder on its PATH, without sh. The helper keeps the pipes open.
+  const helper = `Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 20000)"], { stdio: ["ignore", "inherit", "inherit"] }); setTimeout(() => {}, 20000)`;
+  const r = await runBounded([process.execPath, "-e", helper], 1_000);
   expect(r.code).toBe(124);
   expect(classifyRefusal(r.err)).toBe("temporary");
-  expect(await runBounded(["sh", "-c", "echo hi; exit 3"], 5_000)).toMatchObject({ code: 3, out: "hi\n" });
+  expect(await runBounded([process.execPath, "-e", `console.log("hi"); process.exit(3)`], 30_000)).toMatchObject({ code: 3, out: "hi\n" });
 });
 
 test("refusals from GitHub", () => {
