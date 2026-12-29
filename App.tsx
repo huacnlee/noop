@@ -384,58 +384,61 @@ function createHub(cfg: Config) {
   let failures = 0;
   let lastFrame = 0;
 
+  /** Presses the host has answered for, or has not in time, no longer hold their PR. */
+  function settlePrOps(next: PrSnapshot) {
+    const pending = untracked(pendingPrOps);
+    const ids = Object.keys(pending);
+    if (ids.length) {
+      const nowMs = Date.now();
+      let changed = false;
+      const remaining: Record<string, { kind: "merge" | "override"; at: number; opId?: string }> = { ...pending };
+      for (const id of ids) {
+        const entry = pending[id];
+        const op = (next.ops ?? []).find((o) =>
+          o.prId === id && o.kind === entry.kind
+          && (entry.opId ? o.id === entry.opId : (Date.parse(o.at) || 0) >= entry.at - 5_000),
+        );
+        const gone = !next.items.some((x) => x.id === id);
+        if (op?.state === "error") {
+          delete remaining[id];
+          changed = true;
+          prOpSettled.set({ prId: id, kind: entry.kind, ok: false, message: op.message || L("Operation failed.", "操作失败。"), at: nowMs });
+        } else if (op?.state === "done" || (entry.kind === "merge" && gone)) {
+          delete remaining[id];
+          changed = true;
+          prOpSettled.set({
+            prId: id,
+            kind: entry.kind,
+            ok: true,
+            gone,
+            message: op?.message || (entry.kind === "merge" ? L(`Merged ${id}`, `已合并 ${id}`) : L(`Updated ${id}`, `已更新 ${id}`)),
+            at: nowMs,
+          });
+        } else if (nowMs - entry.at > 90_000 && entry.kind === "merge" && next.items.some((x) => x.id === id && x.merge)) {
+          // several presses wait for each other: the host has the request and its own state shows from here on
+          delete remaining[id];
+          changed = true;
+        } else if (nowMs - entry.at > 90_000) {
+          delete remaining[id];
+          changed = true;
+          prOpSettled.set({
+            prId: id,
+            kind: entry.kind,
+            ok: false,
+            message: entry.kind === "merge"
+              ? L(`Merge timed out for ${id}. Check host status or refresh.`, `${id} 合并超时，请检查主机状态或刷新确认。`)
+              : L(`Review update timed out for ${id}. Check host status or refresh.`, `${id} 状态改判超时，请检查主机状态或刷新确认。`),
+            at: nowMs,
+          });
+        }
+      }
+      if (changed) pendingPrOps.set(remaining);
+    }
+  }
+
   function applyPrs(next: PrSnapshot, fromServer = true) {
     if (prsRefreshTimer) { clearTimeout(prsRefreshTimer); prsRefreshTimer = undefined; }
-    if (fromServer) {
-      const pending = untracked(pendingPrOps);
-      const ids = Object.keys(pending);
-      if (ids.length) {
-        const nowMs = Date.now();
-        let changed = false;
-        const remaining: Record<string, { kind: "merge" | "override"; at: number; opId?: string }> = { ...pending };
-        for (const id of ids) {
-          const entry = pending[id];
-          const op = (next.ops ?? []).find((o) =>
-            o.prId === id && o.kind === entry.kind
-            && (entry.opId ? o.id === entry.opId : (Date.parse(o.at) || 0) >= entry.at - 5_000),
-          );
-          const gone = !next.items.some((x) => x.id === id);
-          if (op?.state === "error") {
-            delete remaining[id];
-            changed = true;
-            prOpSettled.set({ prId: id, kind: entry.kind, ok: false, message: op.message || L("Operation failed.", "操作失败。"), at: nowMs });
-          } else if (op?.state === "done" || (entry.kind === "merge" && gone)) {
-            delete remaining[id];
-            changed = true;
-            prOpSettled.set({
-              prId: id,
-              kind: entry.kind,
-              ok: true,
-              gone,
-              message: op?.message || (entry.kind === "merge" ? L(`Merged ${id}`, `已合并 ${id}`) : L(`Updated ${id}`, `已更新 ${id}`)),
-              at: nowMs,
-            });
-          } else if (nowMs - entry.at > 90_000 && entry.kind === "merge" && next.items.some((x) => x.id === id && x.merge)) {
-            // several presses wait for each other: the host has the request and its own state shows from here on
-            delete remaining[id];
-            changed = true;
-          } else if (nowMs - entry.at > 90_000) {
-            delete remaining[id];
-            changed = true;
-            prOpSettled.set({
-              prId: id,
-              kind: entry.kind,
-              ok: false,
-              message: entry.kind === "merge"
-                ? L(`Merge timed out for ${id}. Check host status or refresh.`, `${id} 合并超时，请检查主机状态或刷新确认。`)
-                : L(`Review update timed out for ${id}. Check host status or refresh.`, `${id} 状态改判超时，请检查主机状态或刷新确认。`),
-              at: nowMs,
-            });
-          }
-        }
-        if (changed) pendingPrOps.set(remaining);
-      }
-    }
+    if (fromServer) settlePrOps(next);
     prs.set(next);
     if (!isDemo(cfg.url)) {
       try {
@@ -451,6 +454,8 @@ function createHub(cfg: Config) {
     const prev = cur[prId];
     const at = prev && prev.kind === kind ? prev.at : Date.now();
     pendingPrOps.set({ ...cur, [prId]: { kind, at, ...(opId ? { opId } : prev?.kind === kind && prev.opId ? { opId: prev.opId } : {}) } });
+    // no list comes from a host that is away
+    setTimeout(() => { if (!disposed) settlePrOps(untracked(prs)); }, 91_000);
   }
 
   function clearPrOpPending(prId: string) {
@@ -3143,15 +3148,18 @@ async function confirmEndTask(id: string, done: boolean, running: boolean): Prom
 }
 
 /** Tasks being ended from here, until they are: Done and Cancel take no second press, on the page and in the sidebar. */
-const endingTasks = signal<ReadonlySet<string>>(new Set());
-const taskEnded = (id: string) => { if (untracked(endingTasks).has(id)) endingTasks.update((s) => { const next = new Set(s); next.delete(id); return next; }); };
+const endingTasks = signal<ReadonlyMap<string, symbol>>(new Map());
+const taskEnded = (id: string, press = untracked(endingTasks).get(id)) => {
+  if (press && untracked(endingTasks).get(id) === press) endingTasks.update((m) => { const next = new Map(m); next.delete(id); return next; });
+};
 /** Ends a task the owner confirms: canceled, or done. */
 async function endTask(hub: Hub, id: string, done: boolean, running: boolean): Promise<void> {
   if (untracked(endingTasks).has(id) || !(await confirmEndTask(id, done, running)) || untracked(endingTasks).has(id)) return;
-  endingTasks.update((s) => new Set(s).add(id));
+  const press = Symbol(id);
+  endingTasks.update((m) => new Map(m).set(id, press));
   const r = await hub.api("POST", "/api/tasks/cancel", done ? { id, done: true } : { id });
   // a host that never took it up must not lock the buttons
-  if (r.ok) return void setTimeout(() => taskEnded(id), 120_000);
+  if (r.ok) return void setTimeout(() => taskEnded(id, press), 120_000);
   taskEnded(id);
   await showAlert({
     title: done ? L(`Could not mark ${id} as done`, `没能把 ${id} 标记为完成`) : L(`Could not cancel ${id}`, `没能取消 ${id}`),

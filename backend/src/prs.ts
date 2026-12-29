@@ -1696,6 +1696,14 @@ async function overridePr(cfg: Cfg, input: OverridePrInput): Promise<OverrideRes
     await _commitPush(`owner override ${prId}`).catch(() => {});
   });
 
+  // whoever is on the changes the owner asked for before stops
+  if (targetStatus === "approved") {
+    for (const asked of ["fix_review", "write_review"] as const) {
+      const id = findExistingPrTask(prId, asked, true);
+      if (id) await talkToTask(id, L(`${prId} is approved now. Stop here: no more commits, comments or reviews on it.`, `${prId} 已改为通过，到此为止：不再推送提交、评论或重新审查。`));
+    }
+  }
+
   let taskId: string | undefined;
   if (targetStatus === "changes_requested" && (input.dispatchFix || explained)) {
     const act = await dispatchPrAction(cfg, {
@@ -1855,11 +1863,12 @@ export async function dispatchPrAction(cfg: Cfg, input: DispatchPrActionInput): 
 /** The owner's own words to an agent about a PR: they go to the one that is on it, and only it reads them. */
 const inOwnerWords = (action: PrActionKind) => action === "custom" || action === "fix_review" || action === "write_review";
 /** How a Request Changes reaches the PR's author. */
-const TELL_AUTHOR = `Tell the author what has to change, in one signed comment on the PR (skip what a comment there already covers). The words above are the owner's private note to you: never quote, translate or paraphrase them line by line, and do not mention the owner's chat, Noop or internal notes. Check each point against the diff, then write it as a reviewer would: what is wrong, where (\`file:line\`), why, and what would settle it, politely and in English unless the PR's discussion is in another language. The same goes for whatever the owner adds to this task later.`;
+const TELL_AUTHOR = `Tell the author what has to change, in one signed comment on the PR (skip what a comment there already covers). The owner's words are a private note to you: never quote, translate or paraphrase them line by line, and do not mention the owner's chat, Noop or internal notes. Check each point against the diff, then write it as a reviewer would: what is wrong, where (\`file:line\`), why, and what would settle it, politely and in English unless the PR's discussion is in another language. The same goes for whatever the owner adds to this task later. If the owner has approved the PR meanwhile, stop.`;
 
 type DispatchResult = { ok: true; taskId: string; reused?: boolean; message: string } | { ok: false; error: string };
 
-/** Adds the owner's words to a task as writing on its page does. The daemon's own way also wakes the machine that takes it. */
+/** Adds the owner's words to a task. False when it does not take them: one that waits on a card would take them for the
+ *  answer to a question the owner has not seen. The daemon's own way also wakes the machine that has the task. */
 let talkToTask = async (id: string, text: string): Promise<boolean> => {
   const state = ["inbox", "active", "waiting"].find((s) => existsSync(P("tasks", s, `${id}.md`)));
   if (state) (await import("./brain")).addFollowUp(P("tasks", state, `${id}.md`), text, state === "waiting");
@@ -1967,8 +1976,10 @@ ${ledgerNote}
 1. Inspect the PR diff, discussion, and \`reviews/${repo.replace("/", "__")}#${number}.md\` against latest \`${baseRef}\`.
 2. Decide whether the PR is still feasible and needed:
    - **If obsolete, already superseded on \`${baseRef}\`, or unfeasible**: DO NOT close unilaterally — send a concise \`needs_decision\` recommending Close with a 1-sentence reason.
-   - **If feasible**: check \`maintainerCanModify\` and read outside code per security policy first; push small, clean fixes/tests/conflict merges directly to the PR branch (no new/changed public API without owner sign-off), leave one signed English comment summarizing the changes, and move the PR to \`✅ Approve\`.${note ? `\n\n## Owner note\n${note}` : ""}`;
+   - **If feasible**: check \`maintainerCanModify\` and read outside code per security policy first; push small, clean fixes/tests/conflict merges directly to the PR branch (no new/changed public API without owner sign-off), leave one signed English comment summarizing the changes, and move the PR to \`✅ Approve\`.
+3. If the owner adds what they want changed: ${TELL_AUTHOR}${note ? `\n\n## Owner note\n${note}` : ""}`;
   } else if (action === "fix_review") {
+    const writer = findExistingPrTask(prId, "write_review", true);
     const ledgerFile = `reviews/${repo.replace("/", "__")}#${number}.md`;
     title = L(`Make the requested changes on ${prId}${titleSuffix}`, `按意见修改 ${prId}${titleSuffix}`);
     body = `The owner set ${prUrl} (${prId}, head \`${headSha.slice(0, 12) || "latest"}\`) to Request Changes and wants it fixed.
@@ -1977,7 +1988,7 @@ ${ledgerNote}
 ${note || "See the latest review."}
 
 1. Read the PR diff, its discussion and \`${ledgerFile}\` against the latest \`${baseRef}\`. Read outside code per the security policy before running it.
-2. ${TELL_AUTHOR} Say that a fix is on its way if you can push one.
+2. ${TELL_AUTHOR}${writer ? ` ${writer} is already writing to the author about what the owner asked for before: leave that to it.` : ""} Say that a fix is on its way if you can push one.
 3. Fix every point on the PR branch (merge \`origin/${baseRef}\`, never rebase or force-push; no new or changed public API without the owner's sign-off), verify locally with before/after evidence, push, and leave one short signed English comment on what changed.
 4. If the branch does not take pushes (\`maintainerCanModify\`), or a point needs a decision, say so and stop via \`needs_decision\`.
 5. Once pushed, have the PR reviewed again (a follow-up for the \`reviewer\` agent when there is one) per \`policies/review.md\`, so the review state and labels match the new head. Never merge it. Return \`done\` then; do not wait for CI or the merge.`;

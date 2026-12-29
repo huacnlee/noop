@@ -1460,7 +1460,8 @@ async function daemon(cfg: Cfg) {
   if (isPrimary(cfg, host)) superviseSlack(host, (fn) => locked(async () => { await _pull(); if (fn() !== null) await _commitPush(`[${host}] slack batch`); }));
   // optional Discord community watch (Settings → Discord): one Gateway connection, no AI until a watched channel speaks (backend/src/discord.ts)
   if (isPrimary(cfg, host)) discord.superviseDiscord(host, (fn) => locked(async () => { await _pull(); if (fn() !== null) await _commitPush(`[${host}] discord batch`); }));
-  const appendFollowUp = (tid: string, text: string) => locked(async () => {
+  /** `answersCard`: written on the task itself, so it is the answer to the card it waits on; false adds nothing there. */
+  const appendFollowUp = (tid: string, text: string, answersCard = true) => locked(async () => {
     await _pull();
     for (const dir of ["inbox", "active", "waiting", "blocked", "done", "failed"]) {
       const f = P("tasks", dir, `${tid}.md`);
@@ -1468,6 +1469,7 @@ async function daemon(cfg: Cfg) {
       const { meta } = readDoc(f);
       // waiting on the owner's card: what they write on the task is their answer to it
       if (dir === "blocked" && meta.decision && existsSync(P("decisions", "open", `${meta.decision}.md`))) {
+        if (!answersCard) return "";
         answerFromChat(String(meta.decision), text, false);
         return String(meta.title ?? tid);
       }
@@ -1485,7 +1487,7 @@ async function daemon(cfg: Cfg) {
     }
     return "";
   });
-  setPrTaskTalk(async (tid, text) => !!(await appendFollowUp(tid, text)));
+  setPrTaskTalk(async (tid, text) => !!(await appendFollowUp(tid, text, false)));
   setUpdateFleet(() => locked(async () => {
     await _pull();
     mkdirSync(P("fleet"), { recursive: true });

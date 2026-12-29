@@ -275,6 +275,7 @@ describe("ownerMergePr, ownerOverridePr & dispatchPrAction", () => {
     const content = readFileSync(fp, "utf8");
     expect(content).toContain("owner override");
     expect(content).toContain("Slower hot path by 4%");
+    rmSync(P("tasks", "inbox", `${(r as { taskId: string }).taskId}.md`));
     try { rmSync(fp, { force: true }); } catch {}
   });
 
@@ -380,13 +381,34 @@ describe("ownerMergePr, ownerOverridePr & dispatchPrAction", () => {
       expect(openTasks(pr).length).toBe(1);
       expect(openTasks(pr)[0].body).toContain("命名也不行");
       // whoever makes the changes tells the author too: no second agent for the words alone
-      const fix = await press("changes_requested", "Slower by 4%", true);
-      rmSync(openTasks(pr).find((t) => t.meta.pr_action === "write_review")!.p);
+      const writer = openTasks(pr)[0], fix = await press("changes_requested", "Slower by 4%", true);
+      expect(openTasks(pr).find((t) => t.meta.pr_action === "fix_review")!.body).toContain(`${writer.meta.id} is already writing to the author`);
+      rmSync(writer.p);
       expect(await press("changes_requested", "And the API is too wide")).toMatchObject({ taskId: (fix as { taskId: string }).taskId });
       expect(openTasks(pr).map((t) => t.meta.pr_action)).toEqual(["fix_review"]);
+      // approved after all: the one making the changes hears of it
+      await press("approved", "");
+      expect(openTasks(pr)[0].body).toMatch(/is approved now\. Stop here|已改为通过，到此为止/);
     } finally {
       for (const t of openTasks(pr)) rmSync(t.p, { force: true });
       rmSync(ledgerPath("longbridge/nsh", 88885), { force: true });
+    }
+  });
+
+  test("a request for changes is not the answer to the card its PR's task waits on: another agent takes it", async () => {
+    setPrRunners({ gh: async (args) => ({ code: 0, out: args[1] === "view" ? JSON.stringify({ headRefOid: "cafebabe123456", author: { login: "contrib" } }) : "", err: "" }) });
+    const pr = "longbridge/nsh#88884", blocked = P("tasks", "blocked", "T-9988.md");
+    mkdirSync(P("tasks", "blocked"), { recursive: true });
+    writeDoc(blocked, { id: "T-9988", title: "Follow up", pr, pr_action: "followup_stale", decision: "D-9988" }, "body");
+    try {
+      const r = await ownerOverridePr({}, { repo: "longbridge/nsh", number: 88884, status: "changes_requested", reason: "Too slow", dispatchFix: true });
+      expect((r as { taskId: string }).taskId).not.toBe("T-9988");
+      expect(readDoc(blocked).body).not.toContain("Too slow");
+      expect(openTasks(pr)[0].body).toContain("Too slow");
+    } finally {
+      for (const t of openTasks(pr)) rmSync(t.p, { force: true });
+      rmSync(blocked, { force: true });
+      rmSync(ledgerPath("longbridge/nsh", 88884), { force: true });
     }
   });
 
