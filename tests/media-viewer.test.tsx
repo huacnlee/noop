@@ -13,11 +13,26 @@ test("GitHub's ways to put a video in a text are videos", () => {
   expect(videos("- one\n\n  https://x.com/a.mp4\n\n> https://x.com/b.mp4")).toEqual(["https://x.com/a.mp4", "https://x.com/b.mp4"]);
 });
 
+test("videos in HTML, headings, disclosures and footnotes are videos too", () => {
+  const tag = `<video src="${ASSET}" controls></video>`;
+  for (const text of [
+    `<p align="center">${tag}</p>`,
+    `<table><tr><td>${tag}</td></tr></table>`,
+    `## Demo ${tag}`,
+    `<details><summary>Demo ${tag}</summary>\n\ntext\n\n</details>`,
+    `Text[^1].\n\n[^1]: Note ${tag}`,
+  ]) expect(videos(text)).toEqual([ASSET]);
+});
+
 test("a link with words, a link in a sentence and code stay as they are", () => {
   expect(videos("[demo](https://x.com/a.mp4)")).toEqual([]);
   expect(videos("see https://x.com/a.mp4 for it")).toEqual([]);
   expect(videoTags("`<video src=\"https://x.com/a.mp4\">`")).toBe("`<video src=\"https://x.com/a.mp4\">`");
   expect(videoTags("```html\n<video src=\"a.mp4\"></video>\n```")).toBe("```html\n<video src=\"a.mp4\"></video>\n```");
+  for (const code of ["- a\n\n  ```html\n  <video src=\"a.mp4\"></video>\n  ```", "~~~\n<video src=\"a.mp4\"></video>\n~~~", "``<video src=\"a.mp4\"></video>``"]) expect(videoTags(code)).toBe(code);
+  // an unclosed tag is no trap for the pattern
+  const open = "<video ".repeat(8000);
+  expect(videoTags(open)).toBe(open);
   expect(videos("https://github.com/longbridge/nsh/pull/1")).toEqual([]);
 });
 

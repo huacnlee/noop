@@ -5,13 +5,14 @@ import type { TextViewDocument, TextViewImage } from "nsh/base";
 import { L } from "../state/i18n";
 import { loadable, mediaOf } from "../state/markdown-media";
 import { Icon } from "./icons";
-import { type MediaItem, MediaMenu, openMedia } from "./media-viewer";
+import { type MediaItem, MediaMenu, openMedia, viewerOpen } from "./media-viewer";
 import { alpha, colors, radius } from "./theme";
 
 /** Opens the viewer on `src`, to page through every image and video of `doc`. */
 function openIn(doc: TextViewDocument, src: string, from?: ViewRef, at?: number) {
   const items: MediaItem[] = mediaOf(doc).map((m) => (m.src === src && at ? { ...m, at } : m));
-  void openMedia(items, items.findIndex((m) => m.src === src), from);
+  const start = items.findIndex((m) => m.src === src);
+  void (start < 0 ? openMedia([{ src }], 0, from) : openMedia(items, start, from));
 }
 
 /** An image of the document: as wide as it asks to be or is, at most the text's width. In a link (`linked`) a press is the link's. */
@@ -65,10 +66,10 @@ export function MarkdownVideo(props: { src: string; doc: () => TextViewDocument;
   const player = signal(0);
   const fail = () => { if (player() === 0) player.set(1); else gone.set(true); };
   const zoom = () => {
-    // one player at a time: the one in the text goes back to its still
-    started.set(false);
     openIn(props.doc(), props.src, box, at);
   };
+  // one player at a time: the one in the text goes back to its still
+  effect(() => { if (viewerOpen()) started.set(false); });
   const width = () => Math.min(props.inline ? 280 : 640, 420 * ratio());
   return (
     <If when={!gone()} else={<Text testID="markdown-video-link" onPress={() => void openUrl(props.src).catch(() => {})} style={{ color: colors.accent, cursor: "pointer" }}>{props.src}</Text>}>

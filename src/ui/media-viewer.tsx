@@ -31,6 +31,8 @@ type Box = { x: number; y: number; width: number; height: number };
 
 const viewing = signal<{ items: MediaItem[]; start: number; from?: Box } | null>(null);
 const closeMedia = () => viewing.set(null);
+/** The viewer is on screen: what plays under it stops. */
+export const viewerOpen = () => !!viewing();
 
 /** Opens the viewer on `items[start]`, growing out of the thumbnail `from`. */
 export async function openMedia(items: MediaItem[], start = 0, from?: ViewRef) {
@@ -298,17 +300,18 @@ function Pager(props: { items: MediaItem[]; start: number; from?: Box }) {
           )}
         </Each>
       </CarouselContent>
-      <View testID="media-actions" style={{ position: "absolute", top: inset("top"), right: inset("right"), flexDirection: "row", gap: 6 }}>
-        <If when={copies && !item().video}>
-          <RoundButton testID="media-copy" icon={copied() ? "check" : "copy"} label={copied() ? L("Copied", "已复制") : L("Copy", "复制")} shortcut={keymap.label("mod+c")} onPress={() => void copy()} />
-        </If>
+      <View testID="media-actions" style={{ position: "absolute", top: inset("top"), right: inset("right"), flexDirection: "row-reverse", gap: 6 }}>
+        {/* first, though it shows last: a Dialog gives the focus to its first control, which the Space bar presses */}
+        <RoundButton testID="media-close" icon="close" label={L("Close", "关闭")} shortcut="Esc" onPress={closeMedia} />
         <If when={saves}>
           <RoundButton testID="media-save" icon="download" label={L("Save as…", "另存为…")} shortcut={keymap.label("mod+s")} onPress={save} />
         </If>
         <If when={opens(item().src)}>
           <RoundButton testID="media-open" icon="globe" label={L("Open in browser", "在浏览器中打开")} onPress={() => void openUrl(item().src).catch(() => {})} />
         </If>
-        <RoundButton testID="media-close" icon="close" label={L("Close", "关闭")} shortcut="Esc" onPress={closeMedia} />
+        <If when={copies && !item().video}>
+          <RoundButton testID="media-copy" icon={copied() ? "check" : "copy"} label={copied() ? L("Copied", "已复制") : L("Copy", "复制")} shortcut={keymap.label("mod+c")} onPress={() => void copy()} />
+        </If>
       </View>
       {/* phones page by swipe: the side arrows only cover the image there */}
       <If when={many && !touch}>

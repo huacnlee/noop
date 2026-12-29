@@ -792,6 +792,7 @@ export function PrsPage(props: {
   effect(() => {
     if (touch) return;
     const move = (delta: number) => {
+      if (untracked(layers).length) return;
       const list = untracked(filtered);
       if (!list.length) return;
       const cur = untracked(current);
@@ -825,7 +826,7 @@ export function PrsPage(props: {
       {
         "alt+j": () => move(1),
         "alt+k": () => move(-1),
-        "alt+z": () => { if (props.wide && untracked(current)) detailZoomed.set(!untracked(detailZoomed)); },
+        "alt+z": () => { if (!untracked(layers).length && props.wide && untracked(current)) detailZoomed.set(!untracked(detailZoomed)); },
         "alt+1": () => act(1),
         "alt+2": () => act(2),
         "alt+3": () => act(3),
