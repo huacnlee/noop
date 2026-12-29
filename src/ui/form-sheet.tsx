@@ -104,7 +104,7 @@ function SheetAction(props: { action: FormSheetAction }) {
   return (
     <BaseButton testID={props.action.testID} accessibilityLabel={props.action.label} disabled={idle()} onPress={() => props.action.onPress()} class="active:opacity-80"
       style={{
-        minWidth: 64, height: BAR, paddingHorizontal: 18, flexDirection: "row", alignItems: "center", justifyContent: "center",
+        minWidth: 72, height: BAR, paddingHorizontal: 18, flexDirection: "row", alignItems: "center", justifyContent: "center",
         ...(off() ? { borderRadius: 999, borderWidth: 0, backgroundColor: alpha(colors.text, isDark() ? 0.1 : 0.06) } : liquidGlassButton(green() ? "success" : "primary", idle())),
       }}>
       <If when={props.action.loading} else={<Text style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", color: ink(), numberOfLines: 1 }}>{props.action.label}</Text>}>
