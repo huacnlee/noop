@@ -1780,7 +1780,7 @@ export function PrsPage(props: {
           onClose={() => mergeConfirmOpen.set(false)}
           closeLabel={L("Close", "关闭")}
           closeTestID="pr-merge-cancel"
-          title={!ready() ? L("Merge without approval", "跳过评审合并") : mergeMethod() === "squash" ? L("Squash and merge", "Squash 合并") : mergeMethod() === "rebase" ? L("Rebase and merge", "Rebase 合并") : L("Merge pull request", "合并 Pull Request")}
+          title={!ready() ? L("Bypass review", "跳过评审合并") : mergeMethod() === "squash" ? L("Squash and merge", "Squash 合并") : mergeMethod() === "rebase" ? L("Rebase and merge", "Rebase 合并") : L("Merge pull request", "合并 Pull Request")}
           action={{
             testID: "pr-merge-confirm-btn",
             label: L("Merge", "合并"),

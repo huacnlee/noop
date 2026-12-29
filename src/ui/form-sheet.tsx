@@ -66,15 +66,15 @@ export function FormSheet(props: {
       style={{ flex: 1, backgroundColor: colors.popover }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 10 }}>
-        {/* equal sides keep the title in the middle of the sheet; a long one gives way to the buttons */}
-        <View style={{ flex: 1, minWidth: "auto", alignItems: "flex-start" }}>
+        {/* equal sides keep the title in the middle of the sheet */}
+        <View style={{ flex: 1, minWidth: SIDE, alignItems: "flex-start" }}>
           <BaseButton testID={props.closeTestID} accessibilityLabel={props.closeLabel} onPress={() => props.onClose()} class="active:opacity-60"
             style={{ width: BAR, height: BAR, alignItems: "center", justifyContent: "center", ...liquidGlassButton("secondary") }}>
             <Icon name="close" size={20} tint={colors.text} />
           </BaseButton>
         </View>
         <Text role="header" style={{ flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: "600", textAlign: "center", color: colors.text, numberOfLines: 1 }}>{props.title}</Text>
-        <View style={{ flex: 1, minWidth: "auto", alignItems: "flex-end" }}>
+        <View style={{ flex: 1, minWidth: SIDE, alignItems: "flex-end" }}>
           <SheetAction action={props.action} />
         </View>
       </View>
@@ -88,6 +88,8 @@ export function FormSheet(props: {
 
 /** The bar's buttons, as tall as iOS 26 draws them. */
 const BAR = 44;
+/** Room for the action on both sides of the title, which keeps it centered; a long title is cut short instead. */
+const SIDE = 88;
 
 /**
  * The bar's filled button, as iOS 26's prominent one. Ours, because `ios.headerRightItems` has no fill or tint, and UIKit
