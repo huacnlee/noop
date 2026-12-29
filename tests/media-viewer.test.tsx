@@ -71,6 +71,20 @@ test("Space closes an image, as in Quick Look", async () => {
   await app.waitFor("id:image-viewer", { state: "gone" });
 });
 
+test("the arrow keys page one at a time, also after a press on a button", async () => {
+  const app = await open("./fixtures/markdown-media.tsx", { width: 1000, height: 800, platform: "macos" });
+  await app.waitFor("label:before");
+  await app.press("label:before");
+  await app.waitFor("text:1 / 3");
+  await app.keyboard.press("ArrowRight");
+  await app.waitFor("text:2 / 3");
+  await app.press("id:image-zoom-in"); // takes the focus from the pages
+  await app.keyboard.press("ArrowLeft");
+  await app.waitFor("text:1 / 3");
+  await app.keyboard.press("ArrowLeft");
+  await app.waitFor("text:3 / 3");
+});
+
 test("a right click on an image copies it and opens it", async () => {
   const app = await open("./fixtures/markdown-media.tsx", { width: 1000, height: 800, platform: "macos" });
   await app.waitFor("label:before");

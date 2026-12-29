@@ -174,10 +174,11 @@ function RoundButton(props: { testID: string; icon: IconName; label: string; sho
       tooltip={touch ? undefined : <Tooltip label={props.label} shortcut={props.shortcut} />}
       disabled={props.disabled}
       onPress={props.onPress}
-      hoverStyle={props.disabled ? undefined : { backgroundColor: alpha("#000000", 0.65) }}
+      hoverStyle={props.disabled ? undefined : { backgroundColor: alpha("#000000", 0.7) }}
       style={{
-        width: d, height: d, borderRadius: d / 2, alignItems: "center", justifyContent: "center", backdropFilter: "blur(12px)",
-        backgroundColor: alpha("#000000", 0.45), opacity: props.disabled ? 0.4 : 1, cursor: props.disabled ? "default" : "pointer",
+        width: d, height: d, borderRadius: d / 2, alignItems: "center", justifyContent: "center",
+        // no blur behind it: macOS tints one with a light material, and the white icon would go pale on a light picture
+        backgroundColor: alpha("#000000", 0.55), opacity: props.disabled ? 0.4 : 1, cursor: props.disabled ? "default" : "pointer",
       }}
     >
       <Icon name={props.icon} size={16} tint="#ffffff" />
@@ -246,13 +247,18 @@ function Pager(props: { items: MediaItem[]; start: number; from?: Box }) {
     setTimeout(() => copied.set(false), 1500);
   };
   const save = () => { if (saves) void saveMedia(item()); };
+  // the Carousel's own arrow keys stop once a press on a button takes the focus from it
+  const turn = (by: number) => {
+    const at = index() + by;
+    if (many) index.set(loops ? (at + items.length) % items.length : Math.min(items.length - 1, Math.max(0, at)));
+  };
   if (!touch) {
-    keymap.bind({ "mod+c": () => void copy(), "mod+s": save, "mod+=": () => zoomBy(ZOOM_STEP), "mod+-": () => zoomBy(1 / ZOOM_STEP), space: closeMedia }, { when: "always" });
+    keymap.bind({ left: () => turn(-1), right: () => turn(1), "mod+c": () => void copy(), "mod+s": save, "mod+=": () => zoomBy(ZOOM_STEP), "mod+-": () => zoomBy(1 / ZOOM_STEP), space: closeMedia }, { when: "always" });
   }
 
   const side = (left: boolean): ViewStyle => ({
     position: "absolute", top: "50%", marginTop: -20, [left ? "left" : "right"]: 8, width: 40, height: 40, borderRadius: 20,
-    alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.45), cursor: "pointer",
+    alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.55), cursor: "pointer",
   });
   const inset = (edge: "top" | "right") => 8 + (phone ? safeArea()[edge] : 0);
   return (
@@ -328,7 +334,7 @@ function Pager(props: { items: MediaItem[]; start: number; from?: Box }) {
       </If>
       <If when={many}>
         {/* at the top: a video's controls are along the bottom */}
-        <View style={{ position: "absolute", top: inset("top") + (touch ? 8 : 4), alignSelf: "center", paddingHorizontal: 10, height: 24, borderRadius: 12, justifyContent: "center", backgroundColor: alpha("#000000", 0.45), backdropFilter: "blur(12px)" }}>
+        <View style={{ position: "absolute", top: inset("top") + (touch ? 8 : 4), alignSelf: "center", paddingHorizontal: 10, height: 24, borderRadius: 12, justifyContent: "center", backgroundColor: alpha("#000000", 0.55) }}>
           <Text style={{ fontSize: 12, color: "#ffffff", fontVariant: ["tabular-nums"] }}>{`${index() + 1} / ${items.length}`}</Text>
         </View>
       </If>

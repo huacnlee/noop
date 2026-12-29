@@ -69,7 +69,12 @@ export function MarkdownVideo(props: { src: string; doc: () => TextViewDocument;
     openIn(props.doc(), props.src, box, at);
   };
   // one player at a time: the one in the text goes back to its still
-  effect(() => { if (viewerOpen()) started.set(false); });
+  effect(() => {
+    if (!viewerOpen() || !untracked(started)) return;
+    started.set(false);
+    // macOS shows the still black until a seek to another time draws a frame
+    video?.seek(at + 0.05);
+  });
   const width = () => Math.min(props.inline ? 280 : 640, 420 * ratio());
   return (
     <If when={!gone()} else={<Text testID="markdown-video-link" onPress={() => void openUrl(props.src).catch(() => {})} style={{ color: colors.accent, cursor: "pointer" }}>{props.src}</Text>}>
