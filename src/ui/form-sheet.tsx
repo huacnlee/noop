@@ -1,5 +1,5 @@
 import type { JSX } from "nsh";
-import { effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, View } from "nsh";
+import { effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton, Dialog } from "nsh/base";
 import { liquidGlassButton } from "./glass";
 import { Icon } from "./icons";
@@ -24,8 +24,8 @@ export type FormSheetAction = {
 
 /**
  * iOS: a form or a confirmation as the system's own sheet. The bar holds close, the title and the filled action, so it
- * stays in reach with the keyboard up; the fields scroll under it. The sheet rests at half height, is dragged to full
- * height or down to close, and goes to full height by itself once the keyboard is up.
+ * stays in reach with the keyboard up; the fields scroll under it. The sheet rests at half height (`full`: at full
+ * height), is dragged to full height or down to close, and goes to full height by itself once the keyboard is up.
  */
 export function FormSheet(props: {
   testID?: string;
@@ -38,16 +38,19 @@ export function FormSheet(props: {
   /** Why the action did not go through. It stays under the bar, where neither the keyboard nor scrolling hides it. */
   note?: string;
   noteTestID?: string;
+  /** Opens at full height: an editor, whose first field often takes the focus, so the keyboard comes up with the sheet. */
+  full?: boolean;
   onClose: () => void;
   children: JSX.Element;
 }) {
-  const detent = signal<"medium" | "large">("medium");
+  const rest = () => (props.full ? "large" as const : "medium" as const);
+  const detent = signal<"medium" | "large">(untracked(rest));
   // The keyboard of the page behind may still be on its way down as the sheet opens: only one raised from the sheet counts.
   let clear = false;
   effect(() => {
     if (!props.open) {
       clear = false;
-      detent.set("medium");
+      detent.set(rest());
       return;
     }
     if (keyboardFrame().height <= 0) clear = true;
@@ -117,9 +120,13 @@ function SheetAction(props: { action: FormSheetAction }) {
 /** A component inside the dialog, so its insets are the sheet's. */
 function SheetBody(props: { testID?: string; children: JSX.Element }) {
   const insets = safeAreaInsets();
+  // The fields end above the keyboard, so the last one scrolls into sight. NSH makes this room itself, but not for a field
+  // focused as the sheet opens: the keyboard is up before the sheet is laid out. In a wide window (iPad, and an
+  // iPhone on its side) it is left to NSH: an iPad's sheet does not stand on the window's bottom edge.
+  const keyboard = () => (windowSize().width < 600 ? keyboardFrame().height : 0);
   return (
-    <Scroll keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>
-      <View testID={props.testID} style={{ gap: 20, paddingHorizontal: 16, paddingTop: 8, paddingBottom: insets().bottom + 20 }}>
+    <Scroll testID={props.testID && `${props.testID}-scroll`} keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" style={{ flex: 1, marginBottom: keyboard() }}>
+      <View testID={props.testID} style={{ gap: 20, paddingHorizontal: 16, paddingTop: 8, paddingBottom: (keyboard() > 0 ? 0 : insets().bottom) + 20 }}>
         {props.children}
       </View>
     </Scroll>

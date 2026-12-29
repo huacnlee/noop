@@ -1,3 +1,4 @@
-- GitHub-style Pull Requests overview: shows roughly one page of formatted PR description at the top with a Show more toggle, followed directly by private internal reviews and GitHub replies in a streamlined 3-tab layout.
-- Honest, responsive PR actions: Merge and Request Changes / Approve dialogs close immediately with live per-row Merging / Updating indicators and settle strictly on real GitHub confirmation; primary dispatches PR writes concurrently without blocking behind chat turns.
-- Unified Liquid Glass polish: native hug-content Liquid Glass toast notifications, macOS right-aligned Liquid Glass dialog buttons, no redundant chat/toast noise on sent messages or manual merges, and owner-language internal review notes.
+- Merge once and Noop sees it through: a merge you ask for is kept until the pull request is merged. Noop retries temporary failures, has an agent resolve conflicts, and shows each one under "Noop is merging", where you can cancel it.
+- Images and videos open full size: press a screenshot or a video in a pull request, a message or a report to view, zoom, copy or save it.
+- Made for iPhone and iPad: forms and confirmations are system sheets, a pull request is its own page, and its actions are in the navigation bar.
+- Consistent colors in light and dark, and failure messages that look like failures and stay long enough to read.
