@@ -92,11 +92,12 @@ describe("Pull Requests workspace in the app", () => {
     await app.press("id:sidebar-prs");
     await app.waitFor("id:prs-page");
     await app.waitFor("id:pr-detail-title");
-    // GitHub-style default Overview tab: ~1-page Markdown PR description at top with Show more toggle, plus internal review & discussions below
+    // GitHub-style default Overview tab: internal review on top, then the ~1-page Markdown PR description with its Show more toggle, and discussions below
     await app.waitFor("id:pr-description-pane");
     await app.waitFor("id:pr-desc-text");
     await app.waitFor("id:pr-desc-toggle");
     await app.waitFor("id:pr-ledger-summary");
+    expect(app.layout("id:pr-ledger-summary")!.y).toBeLessThan(app.layout("id:pr-description-pane")!.y);
     await app.waitFor("id:pr-discussions");
     await app.waitFor("id:pr-discussion-d-8625-1");
     await app.waitFor("id:prs-repo-menu");
