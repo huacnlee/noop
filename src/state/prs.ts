@@ -47,6 +47,11 @@ export type PrLedgerEntry = {
   matchesHead: boolean;
 };
 
+/** Names the ledger's last verdict when it is Request Changes; "" otherwise. Sent with a press of Merge, so that the host
+ *  can tell a review the owner merged over from one that came in later. */
+export const prLedgerRejection = (e: PrLedgerEntry | undefined): string =>
+  e?.verdict === "changes_requested" ? [e.date, e.headSha, e.round, e.taskId].map((x) => x ?? "").join("|") : "";
+
 export type PrReviewComment = {
   author: string;
   state: string;

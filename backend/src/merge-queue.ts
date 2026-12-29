@@ -39,8 +39,8 @@ export type MergeEntry = {
   baseRef?: string;
   /** The review ledger's last entry at the press: the owner decided over that one, not over a later one. */
   ledgerSeen?: string;
-  /** The PR title that came with the press is set: an edit made after it stays. */
-  titled?: boolean;
+  /** The PR's title at the press. Only this one is replaced by the title the owner chose: an edit made later stays. */
+  oldTitle?: string;
 };
 
 const FILE = () => join(HOME_DIR, "merge-queue.json"); // primary-local, like the inbox cursor: no agent task needs it
@@ -98,17 +98,21 @@ export async function headChange(git: Git, number: number, baseRef: string, appr
   if ((await git(["fetch", "--quiet", "origin", baseRef, `pull/${number}/head`])).code !== 0) return "unknown";
   const base = `origin/${baseRef}`;
   for (const sha of [approved, head, base]) if ((await git(["cat-file", "-e", `${sha}^{commit}`])).code !== 0) return "unknown";
-  if ((await git(["merge-base", "--is-ancestor", approved, head])).code !== 0) return "new-work";
+  // git answers "no" (or "conflicts") with 1; anything else, such as a time limit or a file it could not fetch, is no answer
+  const grown = (await git(["merge-base", "--is-ancestor", approved, head])).code;
+  if (grown !== 0) return grown === 1 ? "new-work" : "unknown";
   const added = await git(["rev-list", "--parents", head, `^${approved}`, `^${base}`]);
   if (added.code !== 0) return "unknown";
   let edited = false;
   for (const line of added.out.split("\n").filter(Boolean)) {
     const [sha, ours, theirs, ...more] = line.trim().split(" ");
     if (!theirs || more.length) return "new-work";
-    if ((await git(["merge-base", "--is-ancestor", theirs, base])).code !== 0) return "new-work";
+    const fromBase = (await git(["merge-base", "--is-ancestor", theirs, base])).code;
+    if (fromBase !== 0) return fromBase === 1 ? "new-work" : "unknown";
     const auto = await git(["merge-tree", "--write-tree", ours, theirs]);
     const tree = await git(["rev-parse", `${sha}^{tree}`]);
-    if (auto.code !== 0 || tree.code !== 0 || auto.out.split("\n")[0].trim() !== tree.out.trim()) edited = true;
+    if (auto.code > 1 || tree.code !== 0) return "unknown";
+    if (auto.code !== 0 || auto.out.split("\n")[0].trim() !== tree.out.trim()) edited = true;
   }
   return edited ? "resolved" : "base-only";
 }

@@ -27,7 +27,7 @@ import type {
   PrSnapshot,
   PrStoryItem,
 } from "../../src/state/prs";
-import { prExcerpt, sortPrs, STALE_RC_DAYS } from "../../src/state/prs";
+import { prExcerpt, prLedgerRejection, sortPrs, STALE_RC_DAYS } from "../../src/state/prs";
 import { parseTaskBody } from "../cloud/src/tools";
 import { type Cfg, L, P, _commitPush, hostName, journal, list, loadConfig, locked, newTask, now, readDoc, writeDoc } from "./core";
 import { agentMergeRepos } from "./merge";
@@ -1242,7 +1242,10 @@ export type MergePrInput = {
   title?: string;
   deleteBranch?: boolean;
   opId?: string;
-};
+} & PrSeen;
+
+/** What the app showed at the press. Older apps do not send it. */
+type PrSeen = { baseRef?: string; ledgerSeen?: string };
 
 /** Withdraw any open pure-merge decision cards that only ask about this PR, so no stale cards stay in chat. */
 export function withdrawMergeCardsForPr(repo: string, number: number): string[] {
@@ -1267,24 +1270,24 @@ export function withdrawMergeCardsForPr(repo: string, number: number): string[] 
 type MergeResult = { ok: true; message: string; withdrawnCards: string[]; waiting?: boolean } | { ok: false; error: string };
 
 /** What the owner had before them at the press. What comes after it (another base branch, a review) they have not seen. */
-function pressOf(id: string, opId = ""): Pick<MergeEntry, "requestedAt" | "baseRef" | "ledgerSeen"> {
-  const at = Number(opId.match(/:(\d{13})$/)?.[1]); // the press itself: the message can reach this machine much later
-  const baseRef = getPrSnapshot().items.find((x) => x.id === id)?.baseRef;
+function pressOf(id: string, input: PrSeen & { opId?: string }): Pick<MergeEntry, "requestedAt" | "baseRef" | "ledgerSeen" | "oldTitle"> {
+  const at = Number(String(input.opId ?? "").match(/:(\d{13})$/)?.[1]); // the press itself: the message can reach this machine much later
+  const pr = getPrSnapshot().items.find((x) => x.id === id);
+  const baseRef = typeof input.baseRef === "string" && input.baseRef ? input.baseRef : pr?.baseRef;
   return {
     requestedAt: at && at < Date.now() ? new Date(at).toISOString() : now(),
     ...(baseRef ? { baseRef } : {}),
-    ledgerSeen: ledgerRejection(id) ?? "",
+    ledgerSeen: typeof input.ledgerSeen === "string" ? input.ledgerSeen : ledgerRejection(id),
+    ...(pr ? { oldTitle: pr.title } : {}),
   };
 }
 
-/** The review ledger's last verdict when it is Request Changes, as a key; null otherwise. The only place such a review
- *  shows on the owner's own PRs, where GitHub refuses a formal one. */
-function ledgerRejection(id: string): string | null {
+/** `prLedgerRejection` of the ledger file as it is now. The only place such a review shows on the owner's own PRs, where
+ *  GitHub refuses a formal one. */
+function ledgerRejection(id: string): string {
   const [repo, number] = id.split("#");
   const file = ledgerPath(repo, Number(number));
-  if (!existsSync(file)) return null;
-  const e = parseReviewLedger(readFileSync(file, "utf8"), "").entry;
-  return e?.verdict === "changes_requested" ? [e.date, e.headSha, e.round, e.taskId, e.summary].join("|") : null;
+  return existsSync(file) ? prLedgerRejection(parseReviewLedger(readFileSync(file, "utf8"), "").entry) : "";
 }
 
 type LiveReview = { author?: { login?: string } | null; state?: string; submittedAt?: string | null };
@@ -1306,7 +1309,7 @@ export async function ownerMergePr(cfg: Cfg, input: MergePrInput): Promise<Merge
   const id = `${repo}#${number}`;
   const opId = input.opId || `merge:${id}:${Date.now()}`;
   putMergeEntry({
-    ...pressOf(id, opId),
+    ...pressOf(id, { ...input, opId }),
     id, repo, number, headSha,
     method: MERGE_METHODS.has(input.method as PrMergeMethod) ? (input.method as PrMergeMethod) : defaultMergeMethodOf(cfg),
     ...(typeof input.subject === "string" ? { subject: input.subject.trim().slice(0, 256) } : {}),
@@ -1448,11 +1451,12 @@ async function tryMerge(cfg: Cfg, id: string, hooks: { onNotice?: (text: string)
   if (entry.ended) return hold(entry, entry.ended, hooks);
   if (live.isDraft) return hold(entry, L("The PR is a draft. Mark it ready for review, then merge again.", "该 PR 是草稿（Draft），请先转为 Ready 再合并。"), hooks);
   const baseRef = live.baseRefName || "main";
-  if (!entry.baseRef) {
-    const next = advance(entry, { baseRef });
+  if (!entry.baseRef || entry.oldTitle === undefined) {
+    const next = advance(entry, { baseRef: entry.baseRef ?? baseRef, oldTitle: entry.oldTitle ?? live.title ?? "" });
     if (!next) return superseded(id);
     entry = next;
-  } else if (entry.baseRef !== baseRef) {
+  }
+  if (entry.baseRef !== baseRef) {
     return hold(entry, L(`The PR now goes into ${baseRef}, not ${entry.baseRef}. Look at it, then merge again.`, `该 PR 的目标分支从 ${entry.baseRef} 改成了 ${baseRef}，请看过后再点一次合并。`), hooks);
   }
   const ledger = ledgerRejection(id);
@@ -1505,16 +1509,11 @@ async function tryMerge(cfg: Cfg, id: string, hooks: { onNotice?: (text: string)
   }
 
   const subject = entry.subject ?? "";
-  const updatedTitle = entry.titled ? "" : entry.title || (subject ? subject.replace(new RegExp(`\\s*\\(#${number}\\)\\s*$`), "").trim() : "");
-  if (updatedTitle && updatedTitle !== (live.title ?? "").trim()) {
+  const updatedTitle = entry.title || (subject ? subject.replace(new RegExp(`\\s*\\(#${number}\\)\\s*$`), "").trim() : "");
+  if (updatedTitle && updatedTitle !== (live.title ?? "").trim() && live.title === entry.oldTitle) {
     const patch = await ghExec(["api", "-X", "PATCH", `repos/${repo}/pulls/${number}`, "-f", `title=${updatedTitle}`]);
     if (patch.code !== 0) return refused(`Failed to update PR title before merge: ${(patch.err || patch.out).trim()}`);
     live.title = updatedTitle;
-  }
-  if (!entry.titled) {
-    const next = advance(entry, { titled: true });
-    if (!next) return superseded(id);
-    entry = next;
   }
 
   const args = ["pr", "merge", String(number), "-R", repo, `--${entry.method}`, "--match-head-commit", live.headRefOid];
@@ -1790,7 +1789,7 @@ export type DispatchPrActionInput = {
   opId?: string;
   /** The commit the owner had before them. Older apps do not send it. */
   headSha?: string;
-};
+} & PrSeen;
 
 /** What the owner chose on a PR. "Resolve & merge" is a press of Merge too: the queue merges what the agent hands over. */
 export async function dispatchPrAction(cfg: Cfg, input: DispatchPrActionInput): ReturnType<typeof dispatchPrTask> {
@@ -1800,14 +1799,14 @@ export async function dispatchPrAction(cfg: Cfg, input: DispatchPrActionInput): 
   const seen = /^[0-9a-f]{40}$/i.test(String(input.headSha ?? "")) ? String(input.headSha) : pr?.headSha;
   if (!seen) return { ok: false, error: L("Refresh the pull requests first.", "请先刷新 PR 列表。") };
   const note = [`The owner approved commit ${seen}. If the PR's head is another commit when you start, and more than merges of the base branch came on top, stop: hand over no merge-head and say what was pushed.`, input.note].filter(Boolean).join("\n\n");
-  const press = pressOf(id, input.opId);
+  const press = pressOf(id, input);
   const r = await dispatchPrTask(cfg, { ...input, note });
   if (r.ok) {
     const [repo] = id.split("#"), before = mergeEntry(id), usual = defaultMergeMethodOf(cfg);
     putMergeEntry({
       ...press,
       method: !pr?.allowedMethods?.length || pr.allowedMethods.includes(usual) ? usual : pr.allowedMethods[0],
-      ...(before ? { method: before.method, subject: before.subject, body: before.body, title: before.title, titled: before.titled, deleteBranch: before.deleteBranch } : {}),
+      ...(before ? { method: before.method, subject: before.subject, body: before.body, title: before.title, oldTitle: before.oldTitle, deleteBranch: before.deleteBranch } : {}),
       id, repo, number: Number(input.number), headSha: seen, state: "resolving",
       note: L("An agent is resolving the conflicts", "Agent 正在解决冲突"), nextAt: 0, tries: 0, errors: 0, rounds: 1, taskId: r.taskId,
     });

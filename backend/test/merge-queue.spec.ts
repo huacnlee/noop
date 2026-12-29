@@ -262,6 +262,35 @@ describe("a merge the owner asked for", () => {
     } finally { rmSync(file, { force: true }); }
   });
 
+  test("a press that reaches this machine late is judged by what the app showed then", async () => {
+    const file = P("reviews", "longbridge__nsh#1.md");
+    mkdirSync(P("reviews"), { recursive: true });
+    try {
+      writeFileSync(file, `## 2026-12-29 · T-0001 · round 1 · head ${HEAD.slice(0, 9)} · ❌ Request Changes\n- Important: it leaks\n`);
+      expect(await ownerMergePr(cfg, { ...input(), ledgerSeen: "" })).toMatchObject({ ok: false });
+      expect(await ownerMergePr(cfg, { ...input(), baseRef: "release", ledgerSeen: `2026-12-29|${HEAD.slice(0, 9)}|1|T-0001` })).toMatchObject({ ok: false });
+      expect(merges).toEqual([]);
+      expect(await ownerMergePr(cfg, { ...input(), baseRef: "main", ledgerSeen: `2026-12-29|${HEAD.slice(0, 9)}|1|T-0001` })).toMatchObject({ ok: true });
+      expect(merges.length).toBe(1);
+    } finally { rmSync(file, { force: true }); }
+  });
+
+  test("a title edited while an agent works on the conflicts stays", async () => {
+    const patched: string[] = [];
+    live = { ...live, mergeable: "CONFLICTING", title: "Old" };
+    setPrRunners({ gh: async (args) => {
+      if (args[1] === "view") return { code: 0, out: JSON.stringify({ isDraft: false, baseRefName: "main", ...live }), err: "" };
+      if (args.includes("PATCH")) patched.push(args.at(-1)!);
+      return { code: 0, out: "{}", err: "" };
+    } });
+    await ownerMergePr(cfg, input(1, { subject: "Old (#1)" }));
+    live = { ...live, mergeable: "MERGEABLE", title: "Better" };
+    finish(mergeEntry(`${REPO}#1`)!.taskId!, `Resolved. merge-head: ${HEAD}`);
+    await runMergeQueue(cfg, {}, LATER());
+    expect(mergeEntries()).toEqual([]);
+    expect(patched).toEqual([]);
+  });
+
   test("another base branch is another PR: it stops, also when the head only took in that branch", async () => {
     live.baseRefName = "release"; refusals = ["HTTP 502"];
     await ownerMergePr(cfg, input());
@@ -423,6 +452,13 @@ describe("what changed since the owner looked, with real git", () => {
     expect(await check(approved)).toBe("new-work");
     await run(["checkout", "-q", "-B", "pr", "main"]); await commit("b", "pr\n");
     expect(await check(approved)).toBe("new-work");
+  });
+  test("a git that fails half way is no answer", async () => {
+    for (const cmd of ["--is-ancestor", "--write-tree"]) {
+      const flaky = async (args: string[]) => args.includes(cmd) ? { code: 124, out: "", err: "timed out" }
+        : { code: 0, out: args[0] === "rev-list" ? `${NEXT} ${"1".repeat(40)} ${"2".repeat(40)}` : "", err: "" };
+      expect(await headChange(flaky, 1, "main", HEAD, NEXT)).toBe("unknown");
+    }
   });
   test("a commit nobody has", async () => { expect(await check("d".repeat(40))).toBe("unknown"); });
 });

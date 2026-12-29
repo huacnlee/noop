@@ -30,6 +30,7 @@ import {
   isPrReadyToMerge,
   isStaleRc,
   prCounts,
+  prLedgerRejection,
   type PrActionKind,
   type PrDiscussionItem,
   type PrFilter,
@@ -616,6 +617,8 @@ export function PrsPage(props: {
         repo: pr.repo,
         number: pr.number,
         headSha: pr.headSha,
+        baseRef: pr.baseRef,
+        ledgerSeen: prLedgerRejection(pr.ledger),
         method,
         ...(subject ? { subject } : {}),
         ...(opts?.body !== undefined ? { body: opts.body } : {}),
@@ -668,7 +671,7 @@ export function PrsPage(props: {
     busyOp.set(action);
     feedback.set(null);
     try {
-      const r = await b.api("POST", "/api/prs/action", { repo: pr.repo, number: pr.number, action, note, headSha: pr.headSha });
+      const r = await b.api("POST", "/api/prs/action", { repo: pr.repo, number: pr.number, action, note, headSha: pr.headSha, baseRef: pr.baseRef, ledgerSeen: prLedgerRejection(pr.ledger) });
       if (!r.ok) {
         feedback.set({ tone: "danger", text: String(r.data.error ?? L("Dispatch failed.", "派发失败。")) });
       } else {
