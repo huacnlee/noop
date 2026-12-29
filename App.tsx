@@ -9049,7 +9049,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
           ref={(r) => settingsWinRef.set(r)}
           onOpenChange={({ open }) => settingsOpen.set(open)}
           title={L("Settings", "设置")}
-          titleBar={{ style: "hidden", height: 52, controlsOffset: { x: 18, y: 23 } }}
+          titleBar={{ style: "hidden", height: 52, ...(platform.os === "macos" ? { controlsOffset: { x: 18, y: 23 } } : {}) }}
           parent="main"
           defaultPosition="parentCenter"
           defaultSize={{ width: 780, height: 600 }}
