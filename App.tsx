@@ -2672,7 +2672,16 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   const lastRun = computed(() => { const r = older()?.runs ?? t()?.runs ?? []; const x = r[r.length - 1]; return x && t()?.state !== "active" && x.summary ? x : null; });
   const conversation = computed(() => taskConversation({ ...older(), ...t(), id: props.id, title: t()?.title ?? "", agent: t()?.agent ?? "", request: older()?.request ?? t()?.request, runs: older()?.runs ?? t()?.runs }, talk()));
   const timeline = computed(() => rows(conversation()));
-  const settled = computed(() => answeredIds(heard()));
+  /** Cards answered here whose answer is on its way: they take no second press. */
+  const answering = signal<ReadonlySet<string>>(new Set());
+  const settled = computed(() => new Set([...answeredIds(heard()), ...answering()]));
+  function answer(ref: string, choice: string) {
+    if (untracked(settled).has(ref)) return;
+    answering.update((s) => new Set(s).add(ref));
+    props.hub.send(`${ref} ${choice}`, ref, [], true)
+      .catch((err) => note.set(String((err as Error)?.message ?? err)))
+      .finally(() => answering.update((s) => { const next = new Set(s); next.delete(ref); return next; }));
+  }
   const text = signal("");
   let taskComposer: InputRef | undefined;
   let taskCaret: { start: number; end: number } | null = null;
@@ -2822,7 +2831,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
     const e = row.event;
     if (e.from === "owner") return <OwnerBubble hub={props.hub} event={e} />;
     return <Message hub={props.hub} event={e} answered={settled} events={heard} target={() => null}
-      onAnswer={(ref, choice) => void props.hub.send(`${ref} ${choice}`, ref, [], true).catch((err) => note.set(String((err as Error)?.message ?? err)))}
+      onAnswer={answer}
       onReply={() => hint.set(L("Write your instructions in the box below.", "在下面的输入框继续说。"))} />;
   };
   return (
