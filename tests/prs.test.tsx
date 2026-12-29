@@ -219,6 +219,67 @@ describe("Pull Requests workspace in the app", () => {
     await app.waitFor("id:pr-row-longbridge-nsh-8631");
   });
 
+  test("an action an agent is on says so and takes no second press; a conflict being resolved can still be merged after", async () => {
+    const app = await open("../App.tsx", { network: {}, width: 1280, height: 820, platform: "macos" });
+    await app.waitFor("id:try-demo");
+    await app.press("id:try-demo");
+    await app.waitFor("id:sidebar-prs");
+    await app.press("id:sidebar-prs");
+    await app.waitFor("id:prs-page");
+    const taskId = () => app.texts("id:pr-active-task-id")[0];
+    const shot = async (name: string) => { if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/${name}.png`); };
+
+    // a review already under way, started elsewhere
+    await app.press("id:prs-filter-pending");
+    await app.waitFor("id:pr-row-longbridge-nsh-8640");
+    await app.press("id:pr-row-longbridge-nsh-8640");
+    await app.waitFor("text:Reviewing…");
+    const review = taskId();
+    await app.press("id:pr-ask-review-btn");
+    await app.keyboard.press("alt+1");
+    await app.wait(50);
+    expect(taskId()).toBe(review);
+    await shot("review-on");
+
+    await app.press("id:prs-filter-conflicts");
+    await app.waitFor("id:pr-row-longbridge-nsh-8631");
+    await app.press("id:pr-row-longbridge-nsh-8631");
+    await app.waitFor("text:Resolve conflicts");
+    await shot("conflict-before");
+    await app.press("id:pr-resolve-conflict-btn");
+    await app.waitFor("text:Resolving conflicts…");
+    await app.waitFor("id:pr-active-task-id");
+    const first = taskId();
+    await app.press("id:pr-resolve-conflict-btn");
+    await app.keyboard.press("alt+1");
+    await app.wait(50);
+    expect(taskId()).toBe(first);
+    await shot("conflict-after-dark");
+    if (process.env.NOOP_SHOT) {
+      await app.keyboard.press("mod+shift+l");
+      await app.wait(250);
+      await shot("conflict-after-light");
+    }
+    await app.press("id:pr-conflict-more");
+    await app.waitFor("text:Merge once resolved");
+    await shot("conflict-menu");
+    await app.press("id:pr-resolve-and-merge-btn");
+    await app.waitFor("id:prs-filter-merging");
+    // canceled, it can be asked for again while the agent is still on the conflicts
+    await app.press("id:prs-filter-merging");
+    await app.press("id:pr-row-longbridge-nsh-8631");
+    await app.press("id:pr-more-btn");
+    await app.waitFor("id:pr-cancel-merge-item");
+    await app.press("id:pr-cancel-merge-item");
+    await app.press("id:prs-filter-conflicts");
+    await app.press("id:pr-row-longbridge-nsh-8631");
+    await app.waitFor("text:Resolving conflicts…");
+    await app.press("id:pr-conflict-more");
+    await app.waitFor("id:pr-resolve-and-merge-btn");
+    await app.press("id:pr-resolve-and-merge-btn");
+    await app.waitFor("id:prs-filter-merging");
+  });
+
   test("iOS PR detail stays strictly within 390pt viewport without horizontal page overflow", async () => {
     const app = await open("../App.tsx", { network: {}, width: 390, height: 844, platform: "ios" });
     await app.waitFor("id:try-demo");

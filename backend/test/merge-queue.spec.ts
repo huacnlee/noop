@@ -63,6 +63,26 @@ function finish(taskId: string, summary: string, folder = "done") {
 }
 
 describe("a merge the owner asked for", () => {
+  test("Resolve & merge while an agent is on the conflicts waits for that agent, and starts no second one", async () => {
+    live.mergeable = "CONFLICTING";
+    const first = await dispatchPrAction(cfg, { repo: REPO, number: 1, action: "resolve_conflict", headSha: HEAD });
+    const second = await dispatchPrAction(cfg, { repo: REPO, number: 1, action: "resolve_conflict_and_merge", headSha: HEAD });
+    if (!first.ok || !second.ok) throw new Error("not dispatched");
+    expect(second).toMatchObject({ reused: true, taskId: first.taskId });
+    await runMergeQueue(cfg, {}, LATER());
+    expect(list(P("tasks", "inbox"), /^T-.*\.md$/).length).toBe(1);
+    expect(mergeEntry(`${REPO}#1`)).toMatchObject({ state: "resolving", rounds: 0 });
+    // pushed, with conflicts resolved by hand: an agent checks that, and what it hands over goes in
+    live = { ...live, mergeable: "MERGEABLE", headRefOid: NEXT };
+    await runMergeQueue(cfg, {}, LATER());
+    expect(merges.length).toBe(0);
+    const check = mergeEntry(`${REPO}#1`)!.taskId!;
+    expect(check).not.toBe(first.taskId);
+    finish(check, `Checked. merge-head: ${NEXT}`);
+    await runMergeQueue(cfg, {}, LATER());
+    expect(merges.length).toBe(1);
+  });
+
   test("is tried again by itself after the base branch moved", async () => {
     refusals = ["GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)"];
     const r = await ownerMergePr(cfg, input());

@@ -8,7 +8,7 @@ import { L } from "../state/i18n";
 import { isPrMergeRequested, isPrReadyToMerge, shortRepoName, type PrActionKind, type PrItem } from "../state/prs";
 import { alpha, Button, colors, corner, focusRing, Icon, isDark, Spinner, touch, type IconName } from "../ui";
 import { menuBox, menuEnter, MenuPanel, MenuRow, MenuSep } from "../ui/menu";
-import { cleanTitle, mergedHere, mergeLabel, prPending, sendPrAction } from "./merge";
+import { cleanTitle, forgetPrActions, mergedHere, mergeLabel, prActionOn, prActionOnLabel, prPending, sendPrAction } from "./merge";
 import type { PrsHubBridge } from "./PrsPage";
 
 /** What the rows need from the app; `onMerge` asks for the confirmation. */
@@ -18,17 +18,12 @@ export type PrRowsHost = { bridge: PrsHubBridge; onOpen: (id: string) => void; o
 const SHOWN = 4;
 /** PRs as last seen: the list drops one as it merges, and its row stays to say so. */
 const seen = new Map<string, PrItem>();
-/** Conflicts handed to an agent from here and when, by PR and head: new commits may bring new ones. */
-const handed = signal<ReadonlyMap<string, number>>(new Map());
-/** How long a handed-over conflict counts as taken up before the PR names its task. */
-const TAKE_UP_MS = 120_000;
 /** Another hub, or a sign-out, starts with none of the last one's. */
 export function forgetPrRows() {
   seen.clear();
-  handed.set(new Map());
+  forgetPrActions();
   mergedHere.set(new Set());
 }
-const headKey = (pr: PrItem) => `${pr.id}@${pr.headSha}`;
 
 export function PrRows(props: { host: PrRowsHost; ids: string[] }) {
   const all = signal(false);
@@ -70,10 +65,8 @@ function PrRow(props: { host: PrRowsHost; pr: PrItem; ended: boolean }) {
   const narrow = () => windowSize().width < 700;
   const under = () => (props.ended ? null : prPending(b, pr().id));
   const conflict = () => pr().mergeable === "CONFLICTING";
-  const solving = () => {
-    const at = handed().get(headKey(pr()));
-    return conflict() && at !== undefined && (!!pr().activeTask || Date.now() - at < TAKE_UP_MS);
-  };
+  const on = (action: PrActionKind) => prActionOn(pr(), action);
+  const solving = () => conflict() && on("resolve_conflict");
   const spinning = () => !!under() || solving() || busy();
 
   const icon = (): { name: IconName; tint: string } => {
@@ -107,12 +100,11 @@ function PrRow(props: { host: PrRowsHost; pr: PrItem; ended: boolean }) {
   const ref = () => `${shortRepoName(pr().repo)}#${pr().number}`;
 
   async function act(action: PrActionKind) {
-    if (untracked(busy)) return;
+    if (untracked(busy) || untracked(() => on(action))) return;
     const p = untracked(pr);
     busy.set(true);
     const r = await sendPrAction(b, p, action);
     busy.set(false);
-    if (r.ok && action.startsWith("resolve_conflict")) handed.update((m) => new Map(m).set(headKey(p), Date.now()));
     b.onToast?.(r.text, r.ok ? "success" : "danger");
   }
 
@@ -167,14 +159,14 @@ function PrRow(props: { host: PrRowsHost; pr: PrItem; ended: boolean }) {
               <MenuRow testID="msg-pr-cancel-merge" icon="x-circle" label={L("Cancel merge", "取消合并")} onSelect={() => void act("cancel_merge")} />
             </If>
             <If when={conflict() && !under()}>
-              <MenuRow testID="msg-pr-resolve-merge" icon="git-merge" label={L("Resolve & merge", "解决冲突并合并")} onSelect={() => void act("resolve_conflict_and_merge")} />
+              <MenuRow testID="msg-pr-resolve-merge" icon="git-merge" label={solving() ? L("Merge once resolved", "解决后合并") : L("Resolve & merge", "解决冲突并合并")} disabled={on("resolve_conflict_and_merge")} onSelect={() => void act("resolve_conflict_and_merge")} />
             </If>
             <If when={!isPrReadyToMerge(pr()) && !conflict() && !pr().isDraft && !under()}>
               <MenuRow testID="msg-pr-bypass-merge" icon="git-merge" label={L("Merge without approval…", "跳过评审直接合并…")} onSelect={() => props.host.onMerge(pr())} />
             </If>
-            <MenuRow testID="msg-pr-review" icon="refresh" label={pr().reviewStatus === "pending" ? L("Ask Agent to review", "派 Agent 审查") : L("Re-review", "重新审查")} onSelect={() => void act("review")} />
+            <MenuRow testID="msg-pr-review" icon="refresh" disabled={on("review")} label={on("review") ? prActionOnLabel("review") : pr().reviewStatus === "pending" ? L("Ask Agent to review", "派 Agent 审查") : L("Re-review", "重新审查")} onSelect={() => void act("review")} />
             <If when={pr().ci.state === "failed" && !conflict()}>
-              <MenuRow testID="msg-pr-fix-ci" icon="alert-triangle" label={L("Fix CI", "修复 CI")} onSelect={() => void act("fix_ci")} />
+              <MenuRow testID="msg-pr-fix-ci" icon="alert-triangle" label={on("fix_ci") ? prActionOnLabel("fix_ci") : L("Fix CI", "修复 CI")} disabled={on("fix_ci")} onSelect={() => void act("fix_ci")} />
             </If>
             <MenuSep />
             <MenuRow testID="msg-pr-github" icon="external-link" label={L("Open on GitHub", "在 GitHub 中打开")} onSelect={() => void openUrl(pr().url).catch(() => {})} />

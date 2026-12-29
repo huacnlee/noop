@@ -64,6 +64,8 @@ export type PrLinkedTask = {
   title: string;
   state: string;
   agent: string;
+  /** What it does for the PR; absent when nobody can tell. */
+  action?: PrActionKind;
   updatedAt?: string;
   /** Latest private run conclusion (internal to Noop, not posted externally). */
   summary?: string;
@@ -195,6 +197,17 @@ export const STALE_RC_DAYS = 7;
 /** The owner already pressed Merge and Noop is taking care of the rest: nothing to do here. */
 export function isPrMergeRequested(pr: PrItem): boolean {
   return !!pr.merge && pr.merge.state !== "held";
+}
+
+const OPEN_TASK = new Set(["active", "inbox", "waiting", "parked", "blocked"]);
+/** A task that does `does` covers a press of `action`: another agent for it would only do the work twice. */
+export function coversPrAction(does: PrActionKind | undefined, action: PrActionKind): boolean {
+  return does === action || (action === "resolve_conflict" && does === "resolve_conflict_and_merge");
+}
+
+/** The open task that already does this for the PR. */
+export function prTaskFor(pr: PrItem, action: PrActionKind): PrLinkedTask | undefined {
+  return [pr.activeTask, ...(pr.linkedTasks ?? [])].find((t) => !!t && OPEN_TASK.has(t.state) && coversPrAction(t.action, action));
 }
 
 /** Ready to merge right now in the owner's workflow: Approved, open, non-draft, no merge conflict (does not wait for CI). */

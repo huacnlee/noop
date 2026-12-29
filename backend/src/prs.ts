@@ -27,7 +27,7 @@ import type {
   PrSnapshot,
   PrStoryItem,
 } from "../../src/state/prs";
-import { prExcerpt, prLedgerRejection, sortPrs, STALE_RC_DAYS } from "../../src/state/prs";
+import { coversPrAction, prExcerpt, prLedgerRejection, sortPrs, STALE_RC_DAYS } from "../../src/state/prs";
 import { parseTaskBody } from "../cloud/src/tools";
 import { type Cfg, L, P, _commitPush, hostName, journal, list, loadConfig, locked, newTask, now, readDoc, writeDoc } from "./core";
 import { agentMergeRepos } from "./merge";
@@ -637,11 +637,13 @@ function scanLocalPrLinks(): LocalPrLinks {
       const parsed = parseTaskBody(meta.title ?? meta.id, body);
       const lastRun = parsed.runs.at(-1);
       const summary = lastRun?.summary?.trim().slice(0, 400);
+      const action = taskPrAction(meta);
       const taskItem: PrLinkedTask = {
         id: meta.id,
         title: meta.title ?? meta.id,
         state: state === "waiting" && (meta.wake_at || meta.wait_kind) ? "parked" : state,
         agent: meta.agent ?? "lead",
+        ...(action ? { action } : {}),
         updatedAt: meta.finished ?? meta.started ?? meta.created ?? lastRun?.ts,
         ...(summary ? { summary } : {}),
       };
@@ -1752,6 +1754,12 @@ export async function preflightConflicts(cfg: Cfg, repo: string, number: number,
   return { checked: true, clean: false, conflictFiles: [...new Set(files)], commitSummary };
 }
 
+/** What a task was asked to do for its PR; undefined when only its own words can tell. */
+function taskPrAction(meta: Record<string, any>): PrActionKind | undefined {
+  const asked = String(meta.pr_action ?? "");
+  return asked && asked !== "custom" ? asked as PrActionKind : undefined;
+}
+
 /** Find an existing open task already handling this PR for the same kind of action (prevents duplicate token spend). */
 function findExistingPrTask(prId: string, action: PrActionKind, exact = false): string | null {
   const target = prId.toLowerCase();
@@ -1763,11 +1771,10 @@ function findExistingPrTask(prId: string, action: PrActionKind, exact = false): 
       const hay = `${meta.title ?? ""}\n${body.slice(0, 1200)}`.toLowerCase();
       const mentions = (ref: string) => hay.split(ref).slice(1).some((rest) => !/^\d/.test(rest)); // #74 is not #744
       if (meta.pr ? String(meta.pr).toLowerCase() !== target : !mentions(target) && !mentions(url)) continue;
-      const metaAction = String(meta.pr_action ?? "");
-      if (metaAction && metaAction === action) return meta.id;
-      if (exact) continue;
-      if ((action === "resolve_conflict" || action === "resolve_conflict_and_merge") && /conflict|冲突/i.test(meta.title ?? "")) return meta.id;
-      if (action === "review" && /review|审查/i.test(meta.title ?? "")) return meta.id;
+      const does = taskPrAction(meta);
+      // the title of a task asked for from a PR has the PR's own title in it, which says nothing about the work
+      if (exact || does ? does === action || (!exact && coversPrAction(does, action))
+        : action === "resolve_conflict" ? /conflict|冲突/i.test(meta.title ?? "") : action === "review" && /review|审查/i.test(meta.title ?? "")) return meta.id;
     }
   }
   return null;
@@ -1800,7 +1807,13 @@ export async function dispatchPrAction(cfg: Cfg, input: DispatchPrActionInput): 
   if (!seen) return { ok: false, error: L("Refresh the pull requests first.", "请先刷新 PR 列表。") };
   const note = [`The owner approved commit ${seen}. If the PR's head is another commit when you start, and more than merges of the base branch came on top, stop: hand over no merge-head and say what was pushed.`, input.note].filter(Boolean).join("\n\n");
   const press = pressOf(id, input);
-  const r = await dispatchPrTask(cfg, { ...input, note });
+  // an agent is on the conflicts already: a second one would do the work twice, so the queue waits for the first one's push,
+  // and has an agent check it where conflicts were resolved by hand, as after a press of Merge
+  const other = findExistingPrTask(id, "resolve_conflict_and_merge", true) ? null : findExistingPrTask(id, "resolve_conflict");
+  const r: Awaited<ReturnType<typeof dispatchPrTask>> = other
+    ? { ok: true, taskId: other, reused: true, message: L(`${other} is on the conflicts; the merge follows once they are resolved and checked`, `${other} 正在解决冲突，解决并核对后自动合并`) }
+    : await dispatchPrTask(cfg, { ...input, note });
+  if (other && r.ok) recordOp({ id: input.opId || `action:${input.action}:${id}:${Date.now()}`, prId: id, kind: "action", state: "done", message: r.message, taskId: other });
   if (r.ok) {
     const [repo] = id.split("#"), before = mergeEntry(id), usual = defaultMergeMethodOf(cfg);
     putMergeEntry({
@@ -1808,7 +1821,7 @@ export async function dispatchPrAction(cfg: Cfg, input: DispatchPrActionInput): 
       method: !pr?.allowedMethods?.length || pr.allowedMethods.includes(usual) ? usual : pr.allowedMethods[0],
       ...(before ? { method: before.method, subject: before.subject, body: before.body, title: before.title, oldTitle: before.oldTitle, deleteBranch: before.deleteBranch } : {}),
       id, repo, number: Number(input.number), headSha: seen, state: "resolving",
-      note: L("An agent is resolving the conflicts", "Agent 正在解决冲突"), nextAt: 0, tries: 0, errors: 0, rounds: 1, taskId: r.taskId,
+      note: L("An agent is resolving the conflicts", "Agent 正在解决冲突"), nextAt: 0, tries: 0, errors: 0, ...(other ? { rounds: 0 } : { rounds: 1, taskId: r.taskId }),
     });
     notifyPrListeners(false);
   }
@@ -1923,11 +1936,12 @@ ${failedChecks ? `## Failing checks\n${failedChecks}\n` : ""}
     return id;
   });
 
-  // Immediately link activeTask in cached snapshot
+  // Immediately link activeTask in cached snapshot; the links read from disk a moment ago do not have it yet
+  cachedLinks = null;
   snapshot = {
     ...snapshot,
     items: snapshot.items.map((x) =>
-      x.id === prId ? { ...x, activeTask: { id: taskId, title, state: "inbox", agent } } : x,
+      x.id === prId ? { ...x, activeTask: { id: taskId, title, state: "inbox", agent, action } } : x,
     ),
   };
 

@@ -68,7 +68,7 @@ import {
   touch,
   usesFormSheet,
 } from "../ui";
-import { cleanTitle, createPrMerge, fieldBox, mergeLabel, PrMergeDialog, prPending, sendPrAction, tellPrOp } from "./merge";
+import { cleanTitle, createPrMerge, fieldBox, mergeLabel, prActionOn, prActionOnLabel, PrMergeDialog, prPending, sendPrAction, tellPrOp } from "./merge";
 
 export type PrsHubBridge = {
   prs: () => PrSnapshot;
@@ -628,7 +628,7 @@ export function PrsPage(props: {
   }
 
   async function runAction(pr: PrItem, action: PrActionKind, note = "") {
-    if (busyOp()) return;
+    if (busyOp() || untracked(() => prActionOn(pr, action))) return;
     busyOp.set(action);
     feedback.set(null);
     try {
@@ -1215,6 +1215,8 @@ export function PrsPage(props: {
   // ---- Editorial Decision Detail pane (Noob-style calm hierarchy)
   const detailPane = (pr: () => PrItem) => {
     const conflict = () => pr().mergeable === "CONFLICTING";
+    const on = (action: PrActionKind) => prActionOn(pr(), action);
+    const solving = () => on("resolve_conflict");
     const ready = () => isPrReadyToMerge(pr());
     const staleRc = () => isStaleRc(pr());
     const hasRisk = () => hasPrRisk(pr());
@@ -1349,9 +1351,9 @@ export function PrsPage(props: {
         id: "pr-override-btn", icon: "sliders", symbol: "slider.horizontal.3",
         label: pr().reviewStatus === "approved" ? L("Request changes…", "改为打回…") : L("Approve…", "改为通过…"), run: () => openOverride(pr()),
       },
-      { id: "pr-review-btn", icon: "refresh", symbol: "arrow.clockwise", label: L("Re-review", "重新审查"), disabled: !!busyOp(), run: () => void runAction(pr(), "review") },
+      { id: "pr-review-btn", icon: "refresh", symbol: "arrow.clockwise", label: on("review") ? prActionOnLabel("review") : L("Re-review", "重新审查"), disabled: !!busyOp() || on("review"), run: () => void runAction(pr(), "review") },
       ...(ci().state === "failed" && !conflict()
-        ? [{ id: "pr-fix-ci-btn", icon: "alert-triangle", symbol: "exclamationmark.triangle", label: L("Fix CI", "修复 CI"), disabled: !!busyOp(), run: () => void runAction(pr(), "fix_ci") } as MoreAction]
+        ? [{ id: "pr-fix-ci-btn", icon: "alert-triangle", symbol: "exclamationmark.triangle", label: on("fix_ci") ? prActionOnLabel("fix_ci") : L("Fix CI", "修复 CI"), disabled: !!busyOp() || on("fix_ci"), run: () => void runAction(pr(), "fix_ci") } as MoreAction]
         : []),
     ];
     const openOnGithub = () => void openUrl(pr().url).catch(() => {});
@@ -1479,11 +1481,13 @@ export function PrsPage(props: {
                 variant="secondary"
                 pill
                 glass
-                label={pr().reviewStatus === "changes_requested"
-                  ? L("Re-review", "重新审查")
-                  : L("Ask Agent to review", "派 Agent 审查")}
-                loading={busyOp() === "review"}
-                disabled={!!busyOp()}
+                label={on("review")
+                  ? prActionOnLabel("review")
+                  : pr().reviewStatus === "changes_requested"
+                    ? L("Re-review", "重新审查")
+                    : L("Ask Agent to review", "派 Agent 审查")}
+                loading={on("review")}
+                disabled={!!busyOp() || on("review")}
                 onPress={() => void runAction(pr(), "review")}
               />
             }>
@@ -1523,9 +1527,9 @@ export function PrsPage(props: {
               variant="primary"
               pill
               glass
-              label={L("Push to Approve", "派 Agent 推进通过")}
-              loading={busyOp() === "followup_stale"}
-              disabled={!!busyOp()}
+              label={on("followup_stale") ? prActionOnLabel("followup_stale") : L("Push to Approve", "派 Agent 推进通过")}
+              loading={on("followup_stale")}
+              disabled={!!busyOp() || on("followup_stale")}
               onPress={() => void runAction(pr(), "followup_stale")}
             />
           </If>
@@ -1537,19 +1541,20 @@ export function PrsPage(props: {
               height: touch ? 34 : 30,
               padding: 2,
               overflow: "hidden",
-              opacity: !!busyOp() ? 0.5 : 1,
-              ...liquidGlassButton("primary", !!busyOp()),
+              opacity: !!busyOp() && !solving() ? 0.5 : 1,
+              ...liquidGlassButton(solving() ? "secondary" : "primary", !!busyOp() && !solving()),
             }}
           >
             <View
               role="button"
               testID="pr-resolve-conflict-btn"
-              accessibilityLabel={L("Resolve conflicts", "派 Agent 解决冲突")}
-              onPress={() => !busyOp() && void runAction(pr(), "resolve_conflict")}
+              accessibilityLabel={solving() ? prActionOnLabel("resolve_conflict") : L("Resolve conflicts", "派 Agent 解决冲突")}
+              accessibilityState={{ disabled: !!busyOp() || solving() }}
+              onPress={() => !busyOp() && !solving() && void runAction(pr(), "resolve_conflict")}
               onMouseEnter={() => splitHover.set("left")}
               onMouseLeave={() => splitHover.set(null)}
-              hoverStyle={{ backgroundColor: isDark() ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.14)" }}
-              activeStyle={{ opacity: 0.82 }}
+              hoverStyle={solving() ? undefined : { backgroundColor: isDark() ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.14)" }}
+              activeStyle={solving() ? undefined : { opacity: 0.82 }}
               focusStyle={focusRing()}
               style={{
                 flexDirection: "row",
@@ -1565,18 +1570,18 @@ export function PrsPage(props: {
                 transitionDuration: 120,
               }}
             >
-              <If when={busyOp() === "resolve_conflict" || busyOp() === "resolve_conflict_and_merge"}>
-                <Spinner size={12} tint={colors.onAccent} />
+              <If when={solving()}>
+                <Spinner size={12} tint={colors.muted} />
               </If>
-              <Text style={{ fontSize: 12.5, fontWeight: "600", color: colors.onAccent, numberOfLines: 1 }}>
-                {L("Resolve conflicts", "解决冲突")}
+              <Text style={{ fontSize: 12.5, fontWeight: "600", color: solving() ? colors.muted : colors.onAccent, numberOfLines: 1 }}>
+                {solving() ? prActionOnLabel("resolve_conflict") : L("Resolve conflicts", "解决冲突")}
               </Text>
             </View>
             <View
               style={{
                 width: 0.5,
                 height: 13,
-                backgroundColor: isDark() ? "rgba(13,17,23,0.22)" : "rgba(255,255,255,0.28)",
+                backgroundColor: solving() ? alpha(colors.text, 0.16) : isDark() ? "rgba(13,17,23,0.22)" : "rgba(255,255,255,0.28)",
                 opacity: splitHover() ? 0 : 1,
                 transitionProperty: "opacity",
                 transitionDuration: 120,
@@ -1596,7 +1601,7 @@ export function PrsPage(props: {
                   accessibilityLabel={L("More conflict actions", "更多解冲突选项")}
                   onMouseEnter={() => splitHover.set("right")}
                   onMouseLeave={() => splitHover.set(null)}
-                  hoverStyle={{ backgroundColor: isDark() ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.14)" }}
+                  hoverStyle={{ backgroundColor: solving() ? alpha(colors.text, 0.07) : isDark() ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.14)" }}
                   activeStyle={{ opacity: 0.78 }}
                   focusStyle={focusRing()}
                   style={{
@@ -1612,7 +1617,7 @@ export function PrsPage(props: {
                     transitionDuration: 120,
                   }}
                 >
-                  <Icon name="chevron-down" size={12} tint={colors.onAccent} />
+                  <Icon name="chevron-down" size={12} tint={solving() ? colors.text : colors.onAccent} />
                 </View>
               }
             >
@@ -1620,7 +1625,8 @@ export function PrsPage(props: {
                 <MenuRow
                   testID="pr-resolve-and-merge-btn"
                   icon="git-merge"
-                  label={L("Resolve & merge", "解决冲突并合并")}
+                  label={solving() ? L("Merge once resolved", "解决后合并") : L("Resolve & merge", "解决冲突并合并")}
+                  disabled={!!busyOp() || on("resolve_conflict_and_merge")}
                   onSelect={() => void runAction(pr(), "resolve_conflict_and_merge")}
                 />
               </MenuPanel>
@@ -2012,7 +2018,7 @@ export function PrsPage(props: {
               <Text style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>
                 {pr().activeTask!.title}
               </Text>
-              <Text style={{ fontSize: 12, fontWeight: "500", color: colors.info, fontFamily: mono }}>{pr().activeTask!.id}</Text>
+              <Text testID="pr-active-task-id" style={{ fontSize: 12, fontWeight: "500", color: colors.info, fontFamily: mono }}>{pr().activeTask!.id}</Text>
               <Icon name="chevron" size={14} tint={colors.info} />
             </View>
           </If>

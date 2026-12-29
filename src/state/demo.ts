@@ -5,7 +5,7 @@
 import { L } from "./i18n";
 import type { HubEvent, Status, TaskInfo, SettingsView } from "./hub";
 import type { Channel } from "./channels";
-import { sortPrs, type PrItem, type PrSnapshot } from "./prs";
+import { sortPrs, type PrActionKind, type PrItem, type PrSnapshot } from "./prs";
 
 /** normalizeUrl("demo"): the address that selects the demo. */
 export const DEMO_URL = "http://demo";
@@ -620,6 +620,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           title: L("Review macOS secondary window vibrancy #8640", "审查 macOS 次窗口毛玻璃 #8640"),
           state: "active",
           agent: "reviewer",
+          action: "review",
           step: "Running macOS visual check…",
         },
         story: [{ at: iso(12), kind: "task", text: "Reviewer 正在 macOS 实机验证失焦渲染效果。", taskId: "T-0124" }],
@@ -887,7 +888,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
             ? L(`Follow up stale RC ${prId}`, `跟进滞留 RC ${prId}`)
             : L(`Review ${prId}`, `审查 ${prId}`);
         tasks.unshift({ id, title, agent: "dev", state: "active", host: "linux-box", created: iso(0), started: iso(0), updated: iso(0), cli: "claude", activity: { at: iso(0), step: "git merge origin/main", steps: 1 } });
-        demoPrs = demoPrs.map((x) => x.id !== prId ? x : { ...x, activeTask: { id, title, state: "active", agent: "dev", step: "git merge origin/main" },
+        demoPrs = demoPrs.map((x) => x.id !== prId ? x : { ...x, activeTask: { id, title, state: "active", agent: "dev", action: action as PrActionKind, step: "git merge origin/main" },
           ...(action === "resolve_conflict_and_merge" ? { merge: { state: "resolving" as const, note: L("An agent is resolving the conflicts", "Agent 正在解决冲突"), at: iso(0), taskId: id } } : {}) });
         const msg = L(`Dispatched ${id}`, `已派发任务 ${id}`);
         demoPrOps = [{ id: `action:${prId}:${Date.now()}`, prId, kind: "action" as const, state: "done" as const, message: msg, taskId: id, at: iso(0) }, ...demoPrOps].slice(0, 10);

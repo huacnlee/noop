@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { filterPrs, isPrReadyToMerge, isStaleRc, prCounts, prExcerpt, sortPrs } from "../../src/state/prs";
-import { P, writeDoc } from "../src/core";
+import { newTask, P, writeDoc } from "../src/core";
 import {
   buildPrGraphqlQueries,
   configuredPrRepos,
@@ -276,6 +276,15 @@ describe("ownerMergePr, ownerOverridePr & dispatchPrAction", () => {
     expect(content).toContain("owner override");
     expect(content).toContain("Slower hot path by 4%");
     try { rmSync(fp, { force: true }); } catch {}
+  });
+
+  test("a review of a PR about conflicts is no agent on its conflicts", async () => {
+    setPrRunners({ gh: async () => ({ code: 0, out: "{}", err: "" }), git: async () => ({ code: 1, out: "tree\nsrc/a.rs\n", err: "" }) });
+    const id = newTask("Review longbridge/nsh#88889 (git: Show conflict markers)", "", { agent: "reviewer", extra: { pr: "longbridge/nsh#88889", pr_action: "review" } });
+    const r = await dispatchPrAction({}, { repo: "longbridge/nsh", number: 88889, action: "resolve_conflict" });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.reused).toBeUndefined();
+    for (const t of [id, r.taskId]) rmSync(P("tasks", "inbox", `${t}.md`), { force: true });
   });
 
   test("dispatchPrAction deduplicates open tasks for same PR & action (saves tokens)", async () => {

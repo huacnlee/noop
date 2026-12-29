@@ -6,7 +6,7 @@ import { computed, effect, Keyboard, signal, Text, untracked, View } from "nsh";
 import { Dialog, Input as BaseInput } from "nsh/base";
 import { L } from "../state/i18n";
 import { dialogLayer } from "../state/layers";
-import { isPrMergeRequested, isPrReadyToMerge, prLedgerRejection, shortRepoName, type PrActionKind, type PrItem, type PrMergeMethod } from "../state/prs";
+import { coversPrAction, isPrMergeRequested, isPrReadyToMerge, prLedgerRejection, prTaskFor, shortRepoName, type PrActionKind, type PrItem, type PrMergeMethod } from "../state/prs";
 import { Button, CloseButton, colors, FormSheet, Icon, isDark, tints, usesFormSheet } from "../ui";
 import type { PrsHubBridge } from "./PrsPage";
 
@@ -43,8 +43,45 @@ export function tellPrOp(b: PrsHubBridge) {
   b.onToast?.(s.message, s.ok ? "success" : "danger");
 }
 
+/** What was asked for on this device, by PR, head and action, until the PR names the task that took it up. */
+const sent = signal<ReadonlyMap<string, PrActionKind>>(new Map());
+/** How long to wait for that task: a press the host never got must not lock the button. */
+const TAKE_UP_MS = 120_000;
+const headKey = (pr: PrItem) => `${pr.id}@${pr.headSha} `;
+const forget = (key: string) => sent.update((m) => { const next = new Map(m); next.delete(key); return next; });
+/** Another hub, or a sign-out, starts with none of the last one's. */
+export function forgetPrActions() {
+  sent.set(new Map());
+}
+
+/** An agent is on this already, or was just asked: the button says so and takes no press. */
+export function prActionOn(pr: PrItem, action: PrActionKind): boolean {
+  // a merge is on while its request is, not while the task is: canceled, it can be asked for again
+  if (action !== "resolve_conflict_and_merge" && prTaskFor(pr, action)) return true;
+  for (const [key, did] of sent()) if (key.startsWith(headKey(pr)) && coversPrAction(did, action)) return true;
+  return false;
+}
+
+/** What a button for `action` reads while an agent is on it. */
+export const prActionOnLabel = (action: PrActionKind) =>
+  action === "review" ? L("Reviewing…", "审查中…")
+    : action === "fix_ci" ? L("Fixing CI…", "修复 CI 中…")
+      : action === "followup_stale" ? L("Following up…", "推进中…")
+        : L("Resolving conflicts…", "解决冲突中…");
+
 /** Asks the team for something on a PR. `text`: what came of it, in words. */
 export async function sendPrAction(b: PrsHubBridge, pr: PrItem, action: PrActionKind, note = ""): Promise<{ ok: boolean; taskId: string; text: string }> {
+  if (action === "cancel_merge") forget(`${headKey(pr)}resolve_conflict_and_merge`);
+  if (action === "cancel_merge" || action === "custom") return postPrAction(b, pr, action, note);
+  const key = headKey(pr) + action;
+  sent.update((m) => new Map(m).set(key, action));
+  setTimeout(() => forget(key), TAKE_UP_MS);
+  const r = await postPrAction(b, pr, action, note);
+  if (!r.ok) forget(key);
+  return r;
+}
+
+async function postPrAction(b: PrsHubBridge, pr: PrItem, action: PrActionKind, note: string): Promise<{ ok: boolean; taskId: string; text: string }> {
   try {
     const r = await b.api("POST", "/api/prs/action", { repo: pr.repo, number: pr.number, action, note, headSha: pr.headSha, baseRef: pr.baseRef, ledgerSeen: prLedgerRejection(pr.ledger) });
     if (!r.ok) return { ok: false, taskId: "", text: String(r.data.error ?? L("Dispatch failed.", "派发失败。")) };
