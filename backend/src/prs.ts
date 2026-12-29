@@ -1358,15 +1358,15 @@ async function tryMerge(cfg: Cfg, id: string, hooks: { onNotice?: (text: string)
   let entry: MergeEntry = first;
   const { repo, number } = entry;
 
-  let ended = "";
   if (entry.taskId) {
+    let ended = "";
     const task = mergeTask(entry.taskId);
     // a failed task may be put back in the queue a moment later (its automatic retry)
     const wait = task.state === "open" || (task.state === "missing" && entry.tries < 30) || (task.state === "failed" && entry.tries < 6);
     if (wait) return later(entry, "resolving", entry.note, 20_000);
     if (task.state === "canceled") ended = L(`${entry.taskId} was canceled.`, `${entry.taskId} 已被取消。`);
     if (task.state === "done" && !task.head) ended = L(`${entry.taskId} ended without a commit to merge. See its result.`, `${entry.taskId} 结束时没有给出可以合并的提交，请看它的结论。`);
-    entry = advance(entry, { taskId: undefined, tries: 0, ...(task.head ? { handover: task.head } : {}) })!;
+    entry = advance(entry, { taskId: undefined, tries: 0, ...(ended ? { ended } : {}), ...(task.head ? { handover: task.head } : {}) })!;
   }
 
   const refused = (error: string): MergeResult => {
@@ -1389,7 +1389,7 @@ async function tryMerge(cfg: Cfg, id: string, hooks: { onNotice?: (text: string)
     notifyPrListeners(true);
     return { ok: false, error: L(`PR is already ${live.state}.`, `该 PR 当前状态为 ${live.state}，已从列表移除。`) };
   }
-  if (ended) return hold(entry, ended, hooks);
+  if (entry.ended) return hold(entry, entry.ended, hooks);
   if (live.isDraft) return hold(entry, L("The PR is a draft. Mark it ready for review, then merge again.", "该 PR 是草稿（Draft），请先转为 Ready 再合并。"), hooks);
   const rejected = live.reviewDecision === "CHANGES_REQUESTED";
   if (entry.overReview === undefined) {
@@ -1425,6 +1425,8 @@ async function tryMerge(cfg: Cfg, id: string, hooks: { onNotice?: (text: string)
   }
 
   const conflicting = live.mergeable === "CONFLICTING";
+  // GitHub still shows the PR as it was before the agent's push
+  if (entry.handover && entry.handover !== live.headRefOid && entry.tries < 4) return later(entry, "resolving", entry.note);
   if (conflicting || handResolved) {
     const other = conflicting ? findExistingPrTask(id, "resolve_conflict") : null;
     const note = conflicting ? L("An agent is resolving the conflicts", "Agent 正在解决冲突") : L("An agent is checking how the conflicts were resolved", "Agent 正在核对冲突的解法");
@@ -1730,14 +1732,17 @@ export type DispatchPrActionInput = {
 export async function dispatchPrAction(cfg: Cfg, input: DispatchPrActionInput): ReturnType<typeof dispatchPrTask> {
   const id = `${String(input.repo ?? "").trim().toLowerCase()}#${Number(input.number)}`;
   if (input.action !== "resolve_conflict_and_merge") return dispatchPrTask(cfg, input);
-  const seen = getPrSnapshot().items.find((x) => x.id === id)?.headSha;
+  const pr = getPrSnapshot().items.find((x) => x.id === id), seen = pr?.headSha;
   if (!seen) return { ok: false, error: L("Refresh the pull requests first.", "请先刷新 PR 列表。") };
   const note = [`The owner approved commit ${seen}. If the PR's head is another commit when you start, and more than merges of the base branch came on top, stop: hand over no merge-head and say what was pushed.`, input.note].filter(Boolean).join("\n\n");
   const r = await dispatchPrTask(cfg, { ...input, note });
   if (r.ok) {
-    const [repo] = id.split("#");
+    const [repo] = id.split("#"), before = mergeEntry(id);
     putMergeEntry({
-      id, repo, number: Number(input.number), headSha: seen, method: defaultMergeMethodOf(cfg), requestedAt: now(), state: "resolving",
+      method: defaultMergeMethodOf(cfg),
+      ...(before ? { method: before.method, subject: before.subject, body: before.body, title: before.title, deleteBranch: before.deleteBranch } : {}),
+      overReview: pr!.reviewStatus === "changes_requested",
+      id, repo, number: Number(input.number), headSha: seen, requestedAt: now(), state: "resolving",
       note: L("An agent is resolving the conflicts", "Agent 正在解决冲突"), nextAt: 0, tries: 0, errors: 0, rounds: 1, taskId: r.taskId,
     });
     notifyPrListeners(false);

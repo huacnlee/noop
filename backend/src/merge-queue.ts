@@ -31,6 +31,8 @@ export type MergeEntry = {
   taskId?: string;
   /** Commit an agent handed over: it vouches for how the conflicts up to there were resolved, not for other commits. */
   handover?: string;
+  /** Why the agent's task ended without a commit to merge: the request stops here, also after a restart. */
+  ended?: string;
   /** Times git could not say what changed since `headSha`. */
   unsure?: number;
   /** Changes were already requested when the owner pressed Merge: they decided over that review. */

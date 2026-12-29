@@ -138,6 +138,20 @@ describe("a merge the owner asked for", () => {
     expect(notices.length).toBe(1);
   });
 
+  test("its refusal survives a failed look at GitHub", async () => {
+    live.mergeable = "CONFLICTING";
+    await ownerMergePr(cfg, input());
+    finish(mergeEntry(`${REPO}#1`)!.taskId!, "Do not merge.");
+    const down = { gh: async () => ({ code: 1, out: "", err: "HTTP 502" }) };
+    live.mergeable = "MERGEABLE";
+    setPrRunners(down);
+    await runMergeQueue(cfg, {}, LATER());
+    setPrRunners({ gh: async (args) => { if (args[1] === "merge") merges.push(args); return { code: 0, out: JSON.stringify({ title: "Fix it", ...live }), err: "" }; } });
+    await runMergeQueue(cfg, {}, LATER());
+    expect(merges).toEqual([]);
+    expect(mergeEntry(`${REPO}#1`)?.state).toBe("held");
+  });
+
   test("a head that git cannot vouch for is never merged; pressing again approves it", async () => {
     live.headRefOid = NEXT; pushed = "unknown";
     await ownerMergePr(cfg, input());
