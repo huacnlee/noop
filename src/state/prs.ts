@@ -137,7 +137,7 @@ export type PrItem = {
   /** True when the PR carries an "Approved" label without authoritative approval (never promotes status). */
   labelUnverified?: boolean;
   reviewedAt?: string;
-  /** Whole days spent in Request Changes since last activity/review; >= 7 marks it as Stale RC. */
+  /** Whole days since Request Changes was given; >= 7 marks it as Stale RC. */
   staleRcDays: number;
   risks: PrRiskFlags;
   ledger?: PrLedgerEntry;
@@ -194,7 +194,7 @@ export type PrSnapshot = {
   rateLimit?: { remaining: number; resetAt?: string };
 };
 
-export type PrFilter = "ready" | "merging" | "conflicts" | "stale_rc" | "pending" | "all" | "attention";
+export type PrFilter = "ready" | "merging" | "conflicts" | "changes" | "pending" | "all" | "attention";
 
 export const STALE_RC_DAYS = 7;
 
@@ -229,6 +229,11 @@ export function hasPrRisk(pr: PrItem): boolean {
 /** In Request Changes for 7+ days and waiting for agent follow-up or close evaluation. */
 export function isStaleRc(pr: PrItem): boolean {
   return pr.reviewStatus === "changes_requested" && pr.staleRcDays >= STALE_RC_DAYS;
+}
+
+/** Every PR held by Request Changes, conflicting and draft ones too: the list to push forward. */
+export function isPrChangesRequested(pr: PrItem): boolean {
+  return pr.reviewStatus === "changes_requested";
 }
 
 /** Needs owner attention beyond quick merge: conflict, stale RC, or needs_decision / risk flag. */
@@ -266,6 +271,12 @@ export function sortPrs(items: PrItem[]): PrItem[] {
   });
 }
 
+/** The oldest verdict first. */
+function sortByWait(items: PrItem[]): PrItem[] {
+  const since = (pr: PrItem) => pr.reviewedAt || pr.updatedAt || "";
+  return [...items].sort((a, b) => since(a).localeCompare(since(b)));
+}
+
 export function filterPrs(
   items: PrItem[],
   opts: { filter?: PrFilter; repo?: string; query?: string } = {},
@@ -273,15 +284,16 @@ export function filterPrs(
   const f = opts.filter ?? "all";
   const repo = (opts.repo ?? "").trim().toLowerCase();
   const q = (opts.query ?? "").trim().toLowerCase();
-  return sortPrs(
+  const sort = f === "changes" ? sortByWait : sortPrs;
+  return sort(
     items.filter((pr) => {
       if (repo && pr.repo.toLowerCase() !== repo) return false;
       if (f === "merging") { if (!isPrMergeRequested(pr)) return false; }
       else if (f !== "all" && isPrMergeRequested(pr)) return false;
       if (f === "ready" && !isPrReadyToMerge(pr)) return false;
       if (f === "conflicts" && pr.mergeable !== "CONFLICTING") return false;
-      if (f === "stale_rc" && !isStaleRc(pr)) return false;
-      if (f === "pending" && (isPrReadyToMerge(pr) || pr.mergeable === "CONFLICTING" || isStaleRc(pr))) return false;
+      if (f === "changes" && !isPrChangesRequested(pr)) return false;
+      if (f === "pending" && (isPrReadyToMerge(pr) || pr.mergeable === "CONFLICTING" || isPrChangesRequested(pr))) return false;
       if (f === "attention" && !needsPrAttention(pr)) return false;
       if (q) {
         const hay = `${pr.repo}#${pr.number} ${pr.title} ${pr.author} ${pr.headRef} ${pr.ledger?.summary ?? ""}`.toLowerCase();
@@ -293,21 +305,21 @@ export function filterPrs(
 }
 
 export function prCounts(items: PrItem[]) {
-  let ready = 0, conflicts = 0, staleRc = 0, pending = 0, attention = 0, approved = 0, rc = 0, merging = 0;
+  let ready = 0, conflicts = 0, changes = 0, pending = 0, attention = 0, approved = 0, rc = 0, merging = 0;
   for (const pr of items) {
     if (pr.reviewStatus === "approved") approved++;
     if (pr.reviewStatus === "changes_requested") rc++;
     if (isPrMergeRequested(pr)) { merging++; continue; }
     const isReady = isPrReadyToMerge(pr);
     const isConflict = pr.mergeable === "CONFLICTING";
-    const isStale = isStaleRc(pr);
+    const isChanges = isPrChangesRequested(pr);
     if (isReady) ready++;
     if (isConflict) conflicts++;
-    if (isStale) staleRc++;
-    if (!isReady && !isConflict && !isStale) pending++;
+    if (isChanges) changes++;
+    if (!isReady && !isConflict && !isChanges) pending++;
     if (needsPrAttention(pr)) attention++;
   }
-  return { total: items.length, ready, approved, rc, conflicts, staleRc, pending, attention, merging };
+  return { total: items.length, ready, approved, rc, conflicts, changes, pending, attention, merging };
 }
 
 /** Clean short excerpt from a GitHub PR markdown body (2–3 readable lines, skipping HTML comments & boilerplate headers). */

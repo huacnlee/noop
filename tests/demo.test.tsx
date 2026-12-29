@@ -137,8 +137,8 @@ describe("demo in the app", () => {
     const app = await open("../App.tsx", { network: {}, storage, width: 860, height: 800, platform: "macos" });
     await app.waitFor("id:composer");
     await app.press("id:sidebar-prs");
-    await app.waitFor("id:prs-filter-pending");
-    await app.press("id:prs-filter-pending");
+    await app.waitFor("id:prs-filter-changes");
+    await app.press("id:prs-filter-changes");
     await app.waitFor("id:pr-row-longbridge-nsh-8559");
     await app.keyboard.press("alt+j");
     await app.waitFor("id:page-pr");

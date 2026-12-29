@@ -270,7 +270,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         allowedMethods: ["squash"],
         reviewStatus: "changes_requested",
         reviewSource: "ledger",
-        reviewStale: false,
+        reviewStale: true,
         reviewedAt: iso(55),
         staleRcDays: 0,
         risks: {

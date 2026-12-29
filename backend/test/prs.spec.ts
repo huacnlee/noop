@@ -245,8 +245,21 @@ describe("sorting, filtering & excerpt", () => {
 
     expect(filterPrs(ordered, { filter: "ready" }).map((x) => x.number)).toEqual([10]);
     expect(filterPrs(ordered, { filter: "conflicts" }).map((x) => x.number)).toEqual([11]);
-    expect(filterPrs(ordered, { filter: "stale_rc" }).map((x) => x.number)).toEqual([12]);
-    expect(prCounts(ordered)).toMatchObject({ total: 4, ready: 1, conflicts: 1, staleRc: 1 });
+    expect(filterPrs(ordered, { filter: "changes" }).map((x) => x.number)).toEqual([12]);
+    expect(prCounts(ordered)).toMatchObject({ total: 4, ready: 1, conflicts: 1, changes: 1 });
+
+    // every Request Changes has one list, whatever else holds it, the longest wait first, and is not up for review as well
+    const asked = (submittedAt: string, oid: string) => ({ latestOpinionatedReviews: { nodes: [{ state: "CHANGES_REQUESTED", submittedAt, author: { login: "huacnlee" }, commit: { oid } }] } });
+    const recent = mk({ number: 14, reviewDecision: "CHANGES_REQUESTED", headRefOid: "new", ...asked("2026-12-27T00:00:00Z", "old") });
+    const stuck = mk({ number: 15, reviewDecision: "CHANGES_REQUESTED", headRefOid: "same", mergeable: "CONFLICTING", isDraft: true, ...asked("2026-12-10T00:00:00Z", "same") });
+    // a comment today does not restart the wait, and a push since the verdict is told apart from none
+    expect(stuck.staleRcDays).toBeGreaterThanOrEqual(17);
+    expect([recent.reviewStale, stuck.reviewStale]).toEqual([true, false]);
+    const all = [recent, stuck, ...ordered];
+    expect(filterPrs(all, { filter: "changes" }).map((x) => x.number)).toEqual([15, 14, 12]);
+    expect(filterPrs(all, { filter: "pending" }).map((x) => x.number)).toEqual([13]);
+    expect(filterPrs(all, { filter: "conflicts" }).map((x) => x.number)).toEqual([11, 15]);
+    expect(prCounts(all)).toMatchObject({ conflicts: 2, changes: 3, pending: 1 });
   });
 });
 
