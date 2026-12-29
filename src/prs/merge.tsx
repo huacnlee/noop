@@ -1,0 +1,317 @@
+/**
+ * Merging a pull request, from its page and from a message that names it: one confirmation, one request, one state.
+ */
+import type { TextStyle, ViewStyle } from "nsh";
+import { Keyboard, signal, Text, untracked, View } from "nsh";
+import { Dialog, Input as BaseInput } from "nsh/base";
+import { L } from "../state/i18n";
+import { dialogLayer } from "../state/layers";
+import { isPrMergeRequested, isPrReadyToMerge, prLedgerRejection, shortRepoName, type PrActionKind, type PrItem, type PrMergeMethod } from "../state/prs";
+import { Button, CloseButton, colors, FormSheet, Icon, isDark, tints, usesFormSheet } from "../ui";
+import type { PrsHubBridge } from "./PrsPage";
+
+/** Clean display copy: strip markdown inline backticks so the UI stays refined and editorial. */
+export function cleanTitle(raw: string): string {
+  return raw.replace(/`([^`]+)`/g, "$1").trim();
+}
+
+/** What is under way on a PR: pressed here, or running on the host. */
+export function prPending(b: PrsHubBridge, prId: string): "merge" | "override" | null {
+  const local = b.pendingPrOps?.()?.[prId]?.kind;
+  if (local) return local;
+  const snap = b.prs();
+  if (snap.items.some((x) => x.id === prId && isPrMergeRequested(x))) return "merge";
+  const op = (snap.ops ?? []).find((o) => o.prId === prId && (o.kind === "merge" || o.kind === "override") && o.state === "running");
+  return op?.kind === "merge" ? "merge" : op?.kind === "override" ? "override" : null;
+}
+
+export const mergeLabel = (pr: PrItem) =>
+  pr.merge?.state === "resolving" ? L("Resolving conflicts…", "解决冲突中…")
+    : pr.merge?.state === "waiting" ? L("Waiting to merge", "等待合并")
+      : L("Merging…", "合并中…");
+
+/** The last merge or override result told in a toast: the chat, the list and a PR's own page may all be mounted. */
+let toldAt = 0;
+/** PRs whose merge, pressed on this device, went through (or was taken up by the host, which goes on with it). */
+export const mergedHere = signal<ReadonlySet<string>>(new Set());
+/** Tells how a merge or an override ended, once; call it in an effect. */
+export function tellPrOp(b: PrsHubBridge) {
+  const s = b.prOpSettled?.();
+  if (!s || s.at <= toldAt) return;
+  toldAt = s.at;
+  if (s.ok && s.kind === "merge") mergedHere.update((m) => new Set(m).add(s.prId));
+  b.onToast?.(s.message, s.ok ? "success" : "danger");
+}
+
+/** Asks the team for something on a PR. `text`: what came of it, in words. */
+export async function sendPrAction(b: PrsHubBridge, pr: PrItem, action: PrActionKind, note = ""): Promise<{ ok: boolean; taskId: string; text: string }> {
+  try {
+    const r = await b.api("POST", "/api/prs/action", { repo: pr.repo, number: pr.number, action, note, headSha: pr.headSha, baseRef: pr.baseRef, ledgerSeen: prLedgerRejection(pr.ledger) });
+    if (!r.ok) return { ok: false, taskId: "", text: String(r.data.error ?? L("Dispatch failed.", "派发失败。")) };
+    const taskId = typeof r.data.taskId === "string" ? r.data.taskId : "";
+    return {
+      ok: true,
+      taskId,
+      text: r.data.queued
+        ? L("Dispatched to primary…", "已发送指令给主机…")
+        : taskId
+          ? L(`Assigned to ${taskId}`, `已派发任务 ${taskId}`)
+          : String(r.data.message ?? L("Dispatched.", "已派发。")),
+    };
+  } catch (e) {
+    return { ok: false, taskId: "", text: e instanceof Error ? e.message : L("Dispatch failed.", "派发失败。") };
+  }
+}
+
+export type PrMerge = ReturnType<typeof createPrMerge>;
+
+/** The confirmation's state and the request behind it. `onError`: why it did not go through; null as a new one starts. */
+export function createPrMerge(b: PrsHubBridge, onError?: (text: string | null) => void) {
+  const open = signal(false);
+  const subject = signal("");
+  /** The description as edited here; null shows the PR's own, which may still be on its way. */
+  const bodyEdit = signal<string | null>(null);
+  const method = signal<PrMergeMethod>("squash");
+  const close = () => open.set(false);
+  dialogLayer(open, close, true);
+
+  /** The usual method, where the repository allows it. */
+  function useDefaultMethod(pr: PrItem) {
+    const usual = untracked(b.prs).defaultMergeMethod ?? "squash";
+    method.set(pr.allowedMethods.includes(usual) ? usual : pr.allowedMethods[0] ?? "squash");
+  }
+
+  function confirm(pr: PrItem) {
+    if (usesFormSheet) Keyboard.dismiss(); // the composer's keyboard would cover the sheet
+    subject.set(`${cleanTitle(pr.title)} (#${pr.number})`);
+    bodyEdit.set(null);
+    open.set(true);
+  }
+
+  async function run(pr: PrItem) {
+    if (untracked(() => prPending(b, pr.id))) return;
+    onError?.(null);
+    const line = untracked(subject).replace(/\s*\n\s*/g, " ").trim(); // one line, though the sheet's field takes pasted breaks
+    // the list carries no descriptions: one that has not arrived is left to GitHub's default, not sent as an empty one
+    const body = untracked(bodyEdit) ?? (pr.body || (pr.detailFetchedAt ? "" : undefined));
+    const failed = (text: string) => {
+      b.onClearPrOpPending?.(pr.id);
+      onError?.(text);
+      b.onToast?.(text, "danger");
+    };
+    // 0ms non-blocking dialog close + explicit "Merging…" indicator on this PR (never prematurely removes or fakes success)
+    close();
+    b.onMarkPrOpPending?.(pr.id, "merge");
+    try {
+      const r = await b.api("POST", "/api/prs/merge", {
+        repo: pr.repo,
+        number: pr.number,
+        headSha: pr.headSha,
+        baseRef: pr.baseRef,
+        ledgerSeen: prLedgerRejection(pr.ledger),
+        method: untracked(method),
+        ...(line ? { subject: line } : {}),
+        ...(body !== undefined ? { body } : {}),
+      });
+      if (!r.ok) {
+        failed(String(r.data.error ?? L("Merge failed.", "合并失败。")));
+      } else if (r.data.queued) {
+        b.onMarkPrOpPending?.(pr.id, "merge", typeof r.data.opId === "string" ? r.data.opId : undefined);
+      } else {
+        // Direct / Demo mode: GitHub/demo already merged synchronously; pull authoritative snapshot and notify real success.
+        await b.onLoadPrs?.();
+        b.onClearPrOpPending?.(pr.id);
+        b.onToast?.(String(r.data.message ?? L(`Merged ${shortRepoName(pr.repo)}#${pr.number}`, `已合并 ${shortRepoName(pr.repo)}#${pr.number}`)));
+      }
+    } catch (e) {
+      failed(e instanceof Error ? e.message : L("Merge failed.", "合并失败。"));
+    }
+  }
+
+  return { open, close, confirm, run, subject, bodyEdit, method, useDefaultMethod };
+}
+
+// The dialogs' fields: in the system sheet on iOS (`FormSheet`), in a centered card elsewhere.
+// The sheet's follow iOS's grouped forms: a quiet header, inset to the text of the field under it.
+export const fieldLabel = (): TextStyle => usesFormSheet
+  ? { fontSize: 13, lineHeight: 18, color: colors.muted, paddingHorizontal: 16 }
+  : { fontSize: 13, fontWeight: "600", color: colors.text };
+export const fieldBox = (): ViewStyle => ({
+  borderRadius: usesFormSheet ? 20 : 10,
+  borderCurve: "continuous",
+  backgroundColor: isDark() ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)",
+  paddingHorizontal: usesFormSheet ? 16 : 12,
+  paddingVertical: usesFormSheet ? 13 : 10,
+});
+
+/** The confirmation: the commit's title and description, and a warning for a PR nobody approved. */
+export function PrMergeDialog(props: { bridge: PrsHubBridge; merge: PrMerge; pr: PrItem }) {
+  const m = props.merge;
+  const pr = () => props.pr;
+  const ready = () => isPrReadyToMerge(pr());
+  const merging = () => prPending(props.bridge, pr().id) === "merge";
+  const mergeFields = () => (
+    <>
+      <If when={!ready()}>
+        <View
+          testID="pr-merge-bypass-warn"
+          style={{
+            flexDirection: "row",
+            alignItems: "flex-start",
+            gap: 8,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            borderRadius: 10,
+            borderCurve: "continuous",
+            backgroundColor: tints.warn,
+          }}
+        >
+          <View style={{ marginTop: 1.5 }}><Icon name="alert-triangle" size={14} tint={colors.warn} /></View>
+          <Text style={{ flex: 1, fontSize: usesFormSheet ? 14 : 12.5, lineHeight: usesFormSheet ? 20 : 18, color: colors.text }}>
+            {pr().reviewStatus === "changes_requested"
+              ? L("This PR currently has Request Changes. Confirm to bypass review and merge anyway.", "该 PR 当前为 Request Changes 状态，确认跳过评审直接合并。")
+              : L("This PR has not been approved yet. Confirm to bypass review and merge anyway.", "该 PR 尚未通过 Approved 评审，确认跳过评审直接合并。")}
+          </Text>
+        </View>
+      </If>
+      <View style={{ gap: 6 }}>
+        <Text style={fieldLabel()}>
+          {L("Commit message", "提交标题")}
+        </Text>
+        <View style={{ ...fieldBox(), ...(usesFormSheet ? {} : { paddingVertical: 0, height: 36, justifyContent: "center" }) }}
+        >
+          <BaseInput
+            testID="pr-merge-subject-input"
+            // the sheet shows the whole title, wrapped; Return ends it, as a commit's title is one line
+            multiline={usesFormSheet}
+            submitBehavior={usesFormSheet ? "blurAndSubmit" : undefined}
+            value={m.subject()}
+            placeholder={pr().title}
+            autoCorrect={false}
+            class="placeholder:text-faint"
+            onChange={({ value }) => m.subject.set(value)}
+            style={{
+              ...(usesFormSheet ? { lineHeight: 22 } : { height: 36 }),
+              paddingHorizontal: 0,
+              paddingVertical: 0,
+              borderWidth: 0,
+              backgroundColor: "transparent",
+              color: colors.text,
+              fontSize: usesFormSheet ? 16 : 13.5,
+            }}
+          />
+        </View>
+      </View>
+
+      <If when={m.method() !== "rebase"}>
+        <View style={{ gap: 6 }}>
+          <Text style={fieldLabel()}>
+            {L("Extended description", "详细说明")}
+          </Text>
+          <View style={fieldBox()}>
+            <BaseInput
+              testID="pr-merge-body-input"
+              multiline
+              value={(m.bodyEdit() ?? pr().body)}
+              placeholder={L("Add an optional extended description…", "可选的提交详细说明…")}
+              class="placeholder:text-faint"
+              onChange={({ value }) => m.bodyEdit.set(value)}
+              style={{
+                minHeight: 112,
+                // the sheet scrolls, so the text does not scroll inside it as well
+                maxHeight: usesFormSheet ? undefined : 200,
+                paddingHorizontal: 0,
+                paddingVertical: 0,
+                borderWidth: 0,
+                backgroundColor: "transparent",
+                color: colors.text,
+                fontSize: usesFormSheet ? 16 : 13.5,
+                lineHeight: usesFormSheet ? 22 : 20,
+              }}
+            />
+          </View>
+        </View>
+      </If>
+    </>
+  );
+  // the bar names the method and its button is one short word; elsewhere the button says both
+  if (usesFormSheet) return (
+    <FormSheet
+      testID="pr-merge-confirm"
+      open={m.open()}
+      onClose={() => m.close()}
+      closeLabel={L("Close", "关闭")}
+      closeTestID="pr-merge-cancel"
+      title={!ready() ? L("Bypass review", "跳过评审合并") : m.method() === "squash" ? L("Squash and merge", "Squash 合并") : m.method() === "rebase" ? L("Rebase and merge", "Rebase 合并") : L("Merge pull request", "合并 Pull Request")}
+      action={{
+        testID: "pr-merge-confirm-btn",
+        label: L("Merge", "合并"),
+        tone: "success",
+        loading: merging(),
+        disabled: !m.subject().trim(),
+        onPress: () => void m.run(pr()),
+      }}
+    >
+      {mergeFields()}
+    </FormSheet>
+  );
+  return (
+    <Dialog
+      open={m.open()}
+      animation="fade"
+      backdropClass="bg-scrim"
+      onOpenChange={({ open }) => !open && m.close()}
+      style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16, pointerEvents: "box-none" }}
+    >
+      <View
+        testID="pr-merge-confirm"
+        style={{
+          width: "100%",
+          maxWidth: 560,
+          borderRadius: 16,
+          borderCurve: "continuous",
+          backgroundColor: colors.popover,
+          overflow: "hidden",
+          boxShadow: isDark()
+            ? "0 20px 56px rgba(0,0,0,0.58), 0 0 0 0.5px rgba(255,255,255,0.10)"
+            : "0 18px 48px rgba(15,23,42,0.16), 0 0 0 0.5px rgba(15,23,42,0.08)",
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 20, paddingRight: 10, height: 48, borderBottomWidth: 0.5, borderBottomColor: colors.line }}>
+          <Text role="header" style={{ flex: 1, fontSize: 15, fontWeight: "600", color: colors.text }}>
+            {L("Confirm merge", "确认合并")}
+          </Text>
+          <CloseButton testID="pr-merge-close" label={L("Close", "关闭")} shortcut="Esc" onPress={() => m.close()} />
+        </View>
+        <View style={{ padding: 20, gap: 16 }}>
+          {mergeFields()}
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8, paddingTop: 2 }}>
+            <Button variant="secondary" pill glass label={L("Cancel", "取消")} onPress={() => m.close()} />
+            <Button
+              testID="pr-merge-confirm-btn"
+              pill
+              glass
+              variant={ready() ? "success" : "danger"}
+              label={
+                !ready()
+                  ? (m.method() === "squash"
+                    ? L("Bypass & squash merge", "跳过评审并 Squash 合并")
+                    : m.method() === "rebase"
+                      ? L("Bypass & rebase merge", "跳过评审并 Rebase 合并")
+                      : L("Bypass & merge", "跳过评审并合并"))
+                  : (m.method() === "squash"
+                    ? L("Confirm squash and merge", "确认 Squash 合并")
+                    : m.method() === "rebase"
+                      ? L("Confirm rebase and merge", "确认 Rebase 合并")
+                      : L("Confirm merge", "确认合并"))
+              }
+              loading={merging()}
+              disabled={!m.subject().trim() || merging()}
+              onPress={() => void m.run(pr())}
+            />
+          </View>
+        </View>
+      </View>
+    </Dialog>
+  );
+}

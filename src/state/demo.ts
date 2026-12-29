@@ -667,6 +667,9 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     emit({ ...at(40), from: "dev@linux-box", kind: "notice", ref: "T-0116", text: L("Fixed: the test raced the session cookie. PR #42 waits for it; 50 CI runs passed. [Report](/media/demo-report.md)", "修好了：测试和 session cookie 有竞争。PR #42 改为等待 cookie，CI 连跑 50 次全过。[报告](/media/demo-report.md)") });
     const d = cards[0];
     emit({ ...at(39), from: "hub", kind: "decision", ref: d.id, text: L(`${d.question}\n\nThe fix is small and CI is green. Recommended: A`, `${d.question}\n\n改动很小，CI 全绿。建议：A`), options: d.options });
+    emit({ ...at(30), from: "dev@linux-box", kind: "notice", text: L(
+      "Went through the open pull requests. https://github.com/longbridge/nsh/pull/8625 is approved and can be merged. https://github.com/longbridge/nsh/pull/8631 has conflicts with main, and https://github.com/longbridge/nsh/pull/8559 still slows down plain text.",
+      "看完了开放的 PR：https://github.com/longbridge/nsh/pull/8625 已通过，可以合并；https://github.com/longbridge/nsh/pull/8631 和 main 有冲突；https://github.com/longbridge/nsh/pull/8559 仍会拖慢纯文本。") });
     emit({ ...at(20), from: "hub", kind: "proposals", ref: "P-0007", text: L("Routines I could take over. Pick the ones to approve:\n1. Check broken links on the website every day\n2. Post a Friday summary of finished work", "这些例行工作我可以接手，选你要批准的：\n1. 每天检查网站死链\n2. 每周五总结完成的工作"), options: cards[1].options });
     emit({ ...at(5), from: "hub", kind: "notice", ref: "T-0117", channel: "website", text: L("Started T-0117: drafting the launch blog post.", "开始 T-0117：起草发布博客。") });
   }

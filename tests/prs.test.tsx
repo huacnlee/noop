@@ -338,3 +338,74 @@ describe("Pull Requests workspace in the app", () => {
     }
   });
 });
+
+describe("Pull requests under a message", () => {
+  const demo = async (options: Parameters<typeof open>[1]) => {
+    const app = await open("../App.tsx", { network: {}, ...options });
+    await app.waitFor("id:try-demo");
+    await app.press("id:try-demo");
+    await app.waitFor("id:msg-prs");
+    return app;
+  };
+
+  test("a reply shows each PR it names with its state, and merges one after the usual confirmation", async () => {
+    const app = await demo({ width: 1280, height: 820, platform: "macos" });
+    // one action each: merge what is approved, resolve what conflicts, and none for a PR with changes requested
+    await app.waitFor("id:msg-pr-merge-nsh#8625");
+    expect(app.shows("id:msg-pr-resolve-nsh#8631")).toBe(true);
+    expect(app.shows("id:msg-pr-merge-nsh#8631")).toBe(false);
+    expect(app.shows("id:msg-pr-open-nsh#8559")).toBe(true);
+    expect(app.shows("id:msg-pr-merge-nsh#8559")).toBe(false);
+    // compact: one line a PR
+    expect(app.layout("id:msg-pr-nsh#8625")!.height).toBeLessThanOrEqual(36);
+
+    await app.press("id:msg-pr-merge-nsh#8625");
+    await app.waitFor("id:pr-merge-confirm-btn");
+    expect(app.shows("id:pr-merge-bypass-warn")).toBe(false);
+    await app.press("id:pr-merge-confirm-btn");
+    // still in the conversation, and the row says it is merged
+    await app.waitUntil(() => !app.shows("id:msg-pr-merge-nsh#8625"));
+    await app.waitFor("text:Merged");
+    expect(app.shows("id:msg-pr-nsh#8625")).toBe(true);
+    expect(app.shows("id:prs-page")).toBe(false);
+  });
+
+  test("conflicts go to an agent once, and the row opens the PR over the conversation", async () => {
+    const app = await demo({ width: 1280, height: 820, platform: "macos" });
+    await app.press("id:msg-pr-resolve-nsh#8631");
+    await app.waitUntil(() => !app.shows("id:msg-pr-resolve-nsh#8631"));
+    await app.waitFor("text:Agent on the conflicts");
+    // a PR the list's own filter would leave out opens too
+    await app.press("id:msg-pr-open-nsh#8559");
+    await app.waitFor("id:pr-detail-title");
+    expect(app.shows("id:prs-list-column")).toBe(false);
+    await app.press("Back to Channel");
+    await app.waitFor("id:msg-prs");
+  });
+
+  test("a merge that asks for no approval says so; keys do not answer a card from under the confirmation", async () => {
+    const app = await demo({ width: 1280, height: 820, platform: "macos" });
+    await app.press("id:msg-pr-menu-nsh#8559");
+    await app.waitFor("id:msg-pr-bypass-merge");
+    await app.press("id:msg-pr-bypass-merge");
+    await app.waitFor("id:pr-merge-bypass-warn");
+    await app.keyboard.press("alt+1");
+    await app.press("id:pr-merge-close");
+    await app.waitUntil(() => !app.shows("id:pr-merge-confirm"));
+    // the same key answers the card once the confirmation is gone
+    expect(app.shows("id:recall-send")).toBe(false);
+    await app.keyboard.press("alt+1");
+    await app.waitFor("id:recall-send");
+  });
+
+  test("on a phone the rows fit, and Merge opens the system sheet", async () => {
+    const app = await demo({ width: 390, height: 844, platform: "ios" });
+    const row = app.layout("id:msg-pr-nsh#8625")!;
+    expect(row.x + row.width).toBeLessThanOrEqual(390);
+    expect(row.height).toBeLessThanOrEqual(48);
+    await app.press("id:msg-pr-merge-nsh#8625");
+    await app.waitFor("id:pr-merge-subject-input");
+    await app.press("id:pr-merge-confirm-btn");
+    await app.waitUntil(() => !app.shows("id:msg-pr-merge-nsh#8625"));
+  });
+});

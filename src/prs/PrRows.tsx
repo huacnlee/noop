@@ -1,0 +1,179 @@
+/**
+ * The open pull requests a message names, under it: one compact row each, with where it stands and the one thing to do
+ * next (Merge, Resolve conflicts). The rest is one press away: the row opens the PR's page, the menu has the other actions.
+ */
+import { openUrl, signal, Text, untracked, View, windowSize } from "nsh";
+import { Menu } from "nsh/base";
+import { L } from "../state/i18n";
+import { isPrMergeRequested, isPrReadyToMerge, shortRepoName, type PrActionKind, type PrItem } from "../state/prs";
+import { alpha, Button, colors, corner, focusRing, Icon, isDark, Spinner, touch, type IconName } from "../ui";
+import { menuBox, menuEnter, MenuPanel, MenuRow, MenuSep } from "../ui/menu";
+import { cleanTitle, mergedHere, mergeLabel, prPending, sendPrAction } from "./merge";
+import type { PrsHubBridge } from "./PrsPage";
+
+/** What the rows need from the app; `onMerge` asks for the confirmation. */
+export type PrRowsHost = { bridge: PrsHubBridge; onOpen: (id: string) => void; onMerge: (pr: PrItem) => void };
+
+/** Rows shown before "Show N more": a summary that names a dozen stays a message. */
+const SHOWN = 4;
+/** PRs as last seen: the list drops one as it merges, and its row stays to say so. */
+const seen = new Map<string, PrItem>();
+/** Conflicts handed to an agent from here and when, by PR and head: new commits may bring new ones. */
+const handed = signal<ReadonlyMap<string, number>>(new Map());
+/** How long a handed-over conflict counts as taken up before the PR names its task. */
+const TAKE_UP_MS = 120_000;
+const headKey = (pr: PrItem) => `${pr.id}@${pr.headSha}`;
+
+export function PrRows(props: { host: PrRowsHost; ids: string[] }) {
+  const all = signal(false);
+  const snap = () => props.host.bridge.prs();
+  const live = (id: string) => snap().items.find((p) => p.id.toLowerCase() === id);
+/** Gone from the open ones after its merge was asked for; a request the host stopped at (`held`) does not count. */
+  const merged = (id: string) => {
+    const last = seen.get(id);
+    return !!last && (isPrMergeRequested(last) || (!last.merge && mergedHere().has(last.id)));
+  };
+  const rows = () => props.ids.filter((id) => {
+    const pr = live(id);
+    if (pr) seen.set(id, pr);
+    return !!pr || merged(id);
+  });
+  const more = () => (all() ? 0 : Math.max(0, rows().length - SHOWN));
+  return (
+    <If when={rows().length}>
+      <View testID="msg-prs" style={{ width: "100%", maxWidth: 680, marginTop: 6, padding: 3, borderRadius: corner.item + 3, borderCurve: "continuous", backgroundColor: alpha(colors.text, isDark() ? 0.05 : 0.032) }}>
+        <Each of={more() ? rows().slice(0, SHOWN) : rows()} key={(id) => id}>
+          {(id) => <PrRow host={props.host} pr={live(id()) ?? seen.get(id())!} merged={!live(id())} />}
+        </Each>
+        <If when={more()}>
+          <View role="button" testID="msg-prs-more" onPress={() => all.set(true)} hoverStyle={{ backgroundColor: alpha(colors.text, 0.05) }} focusStyle={focusRing()}
+            style={{ height: touch ? 40 : 28, justifyContent: "center", paddingLeft: 32, borderRadius: corner.item, borderCurve: "continuous", cursor: "default" }}>
+            <Text style={{ fontSize: 12.5, color: colors.muted }}>{L(`Show ${more()} more`, `还有 ${more()} 个`)}</Text>
+          </View>
+        </If>
+      </View>
+    </If>
+  );
+}
+
+function PrRow(props: { host: PrRowsHost; pr: PrItem; merged: boolean }) {
+  const b = props.host.bridge;
+  const pr = () => props.pr;
+  const busy = signal(false);
+  /** Two short lines on a phone, one line where there is room. */
+  const narrow = () => windowSize().width < 700;
+  const under = () => (props.merged ? null : prPending(b, pr().id));
+  const conflict = () => pr().mergeable === "CONFLICTING";
+  const solving = () => {
+    const at = handed().get(headKey(pr()));
+    return conflict() && at !== undefined && (!!pr().activeTask || Date.now() - at < TAKE_UP_MS);
+  };
+  const spinning = () => !!under() || solving() || busy();
+
+  const icon = (): { name: IconName; tint: string } => {
+    const p = pr();
+    if (props.merged) return { name: "git-merge", tint: colors.up };
+    if (p.isDraft) return { name: "git-pr-draft", tint: colors.faint };
+    if (p.reviewStatus === "approved") return { name: "check-circle", tint: colors.up };
+    if (p.reviewStatus === "changes_requested") return { name: "x-circle", tint: colors.danger };
+    if (p.reviewStatus === "needs_decision") return { name: "clock", tint: colors.warn };
+    return { name: "git-pr", tint: colors.info };
+  };
+  /** The one thing to know before pressing, the most pressing first. */
+  const note = (): { text: string; tint: string } => {
+    const p = pr();
+    if (props.merged) return { text: L("Merged", "已合并"), tint: colors.up };
+    if (under() === "merge") return { text: mergeLabel(p), tint: colors.up };
+    if (under() === "override") return { text: L("Updating…", "更新中…"), tint: colors.warn };
+    if (solving()) return { text: L("Agent on the conflicts", "Agent 解决冲突中"), tint: colors.muted };
+    if (p.merge?.state === "held") return { text: L("Not merged", "未合并"), tint: colors.warn };
+    if (conflict()) return { text: L("Conflicts", "有冲突"), tint: colors.warn };
+    if (p.ci.state === "failed") return { text: L("CI failed", "CI 失败"), tint: colors.danger };
+    if (p.isDraft) return { text: "Draft", tint: colors.faint };
+    if (p.reviewStatus === "changes_requested") return { text: "Request Changes", tint: colors.danger };
+    if (p.reviewStatus === "needs_decision") return { text: L("Needs call", "待拍板"), tint: colors.warn };
+    if (p.reviewStale) return { text: L("New commits since review", "评审后有新提交"), tint: colors.warn };
+    if (p.ci.state === "pending") return { text: L("CI running", "CI 运行中"), tint: colors.muted };
+    if (p.reviewStatus === "approved") return { text: "Approved", tint: colors.up };
+    return { text: L("Awaiting review", "待评审"), tint: colors.muted };
+  };
+  const ref = () => `${shortRepoName(pr().repo)}#${pr().number}`;
+
+  async function act(action: PrActionKind) {
+    if (untracked(busy)) return;
+    const p = untracked(pr);
+    busy.set(true);
+    const r = await sendPrAction(b, p, action);
+    busy.set(false);
+    if (r.ok && action.startsWith("resolve_conflict")) handed.update((m) => new Map(m).set(headKey(p), Date.now()));
+    b.onToast?.(r.text, r.ok ? "success" : "danger");
+  }
+
+  return (
+    <View testID={`msg-pr-${ref()}`} style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingRight: 3 }}>
+      <View
+        role="button"
+        testID={`msg-pr-open-${ref()}`}
+        accessibilityLabel={`${ref()} ${cleanTitle(pr().title)}, ${note().text}`}
+        accessibilityState={{ disabled: props.merged }}
+        onPress={() => !props.merged && props.host.onOpen(pr().id)}
+        hoverStyle={props.merged ? undefined : { backgroundColor: alpha(colors.text, 0.05) }}
+        activeStyle={props.merged ? undefined : { backgroundColor: alpha(colors.text, 0.09) }}
+        focusStyle={focusRing()}
+        style={{ flex: 1, minWidth: 0, minHeight: touch ? 46 : narrow() ? 42 : 34, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 9, borderRadius: corner.item, borderCurve: "continuous", cursor: "default" }}
+      >
+        <If when={spinning()} else={<Icon name={icon().name} size={14} weight={2.3} tint={icon().tint} />}>
+          <Spinner size={14} tint={under() === "merge" ? colors.up : colors.muted} />
+        </If>
+        <View style={{ flex: 1, minWidth: 0, gap: 1, ...(narrow() ? {} : { flexDirection: "row", alignItems: "center", gap: 10 }) }}>
+          <Text style={{ minWidth: 0, ...(narrow() ? {} : { flex: 1 }), fontSize: touch ? 14 : 13, lineHeight: 18, fontWeight: "500", color: props.merged ? colors.muted : colors.text, numberOfLines: 1 }}>{cleanTitle(pr().title)}</Text>
+          <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: narrow() ? 6 : 10 }}>
+            <Text style={{ fontSize: 12, lineHeight: 16, color: colors.faint, fontVariant: ["tabular-nums"] }}>{ref()}</Text>
+            <Text testID={`msg-pr-note-${ref()}`} style={{ flexShrink: 1, fontSize: 12, lineHeight: 16, color: note().tint, numberOfLines: 1 }}>{note().text}</Text>
+          </View>
+        </View>
+      </View>
+      <If when={!props.merged}>
+        <If when={!under() && conflict() && !solving()}>
+          <Button testID={`msg-pr-resolve-${ref()}`} size="sm" pill variant="secondary" label={L("Resolve", "解决冲突")} accessibilityLabel={L(`Resolve conflicts of ${ref()}`, `解决 ${ref()} 的冲突`)} disabled={busy()} onPress={() => void act("resolve_conflict")} />
+        </If>
+        <If when={!under() && isPrReadyToMerge(pr())}>
+          <Button testID={`msg-pr-merge-${ref()}`} size="sm" pill variant="success" label={L("Merge", "合并")} accessibilityLabel={L(`Merge ${ref()}`, `合并 ${ref()}`)} disabled={busy()} onPress={() => props.host.onMerge(pr())} />
+        </If>
+        <Menu
+          placement="bottom"
+          align="end"
+          offset={6}
+          margin={8}
+          popupStyle={menuBox()}
+          popupStartingStyle={menuEnter("bottom")}
+          trigger={
+            <View role="button" testID={`msg-pr-menu-${ref()}`} accessibilityLabel={L(`More actions for ${ref()}`, `${ref()} 的更多操作`)}
+              hoverStyle={{ backgroundColor: alpha(colors.text, 0.07) }} activeStyle={{ backgroundColor: alpha(colors.text, 0.11) }} focusStyle={focusRing()}
+              style={{ width: touch ? 36 : 26, height: touch ? 36 : 26, alignItems: "center", justifyContent: "center", borderRadius: corner.item, borderCurve: "continuous", cursor: "default" }}>
+              <Icon name="ellipsis" size={15} tint={colors.muted} />
+            </View>
+          }
+        >
+          <MenuPanel style={{ minWidth: 176 }}>
+            <If when={isPrMergeRequested(pr())}>
+              <MenuRow testID="msg-pr-cancel-merge" icon="x-circle" label={L("Cancel merge", "取消合并")} onSelect={() => void act("cancel_merge")} />
+            </If>
+            <If when={conflict() && !under()}>
+              <MenuRow testID="msg-pr-resolve-merge" icon="git-merge" label={L("Resolve & merge", "解决冲突并合并")} onSelect={() => void act("resolve_conflict_and_merge")} />
+            </If>
+            <If when={!isPrReadyToMerge(pr()) && !conflict() && !pr().isDraft && !under()}>
+              <MenuRow testID="msg-pr-bypass-merge" icon="git-merge" label={L("Merge without approval…", "跳过评审直接合并…")} onSelect={() => props.host.onMerge(pr())} />
+            </If>
+            <MenuRow testID="msg-pr-review" icon="refresh" label={pr().reviewStatus === "pending" ? L("Ask Agent to review", "派 Agent 审查") : L("Re-review", "重新审查")} onSelect={() => void act("review")} />
+            <If when={pr().ci.state === "failed" && !conflict()}>
+              <MenuRow testID="msg-pr-fix-ci" icon="alert-triangle" label={L("Fix CI", "修复 CI")} onSelect={() => void act("fix_ci")} />
+            </If>
+            <MenuSep />
+            <MenuRow testID="msg-pr-github" icon="external-link" label={L("Open on GitHub", "在 GitHub 中打开")} onSelect={() => void openUrl(pr().url).catch(() => {})} />
+          </MenuPanel>
+        </Menu>
+      </If>
+    </View>
+  );
+}
