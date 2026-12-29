@@ -272,9 +272,7 @@ describe("Pull Requests workspace in the app", () => {
     expect(app.shows("text:/Not this/")).toBe(false);
 
     await app.clear("id:pr-merge-subject-input");
-    await app.press("id:pr-merge-confirm-btn");
-    await app.wait(100);
-    expect(app.shows("id:pr-merge-subject-input")).toBe(true); // nothing merges without a title
+    expect(app.accessibility("id:pr-merge-confirm-btn")?.disabled).toBe(true); // nothing merges without a title
     await app.type("id:pr-merge-subject-input", "android: Skip the preview (#8625)");
     await app.press("id:pr-merge-confirm-btn");
     await app.waitFor("id:prs-list-column");
