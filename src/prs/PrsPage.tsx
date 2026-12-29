@@ -15,7 +15,7 @@
  *   6. Concise "How we got here" timeline.
  *   7. Balanced single-row bottom action bar with numbered shortcuts (`1 / 2 / 3`) that never wraps.
  */
-import type { InputRef, ViewStyle } from "nsh";
+import type { InputRef, JSX, ViewStyle } from "nsh";
 import { cleanup, computed, effect, Image, Keyboard, keyboardFrame, keymap, List, openUrl, reduceMotion, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Dialog, Input as BaseInput, Menu, Submenu, TextView } from "nsh/base";
 import { parseHubMarkdown } from "../state/markdown";
@@ -317,6 +317,16 @@ const drafts = new Map<string, string>();
 /** The last merge or override result told in a toast: the list and a PR's own page may both be mounted. */
 let toastedAt = 0;
 
+/** What a page on a phone shows in the navigation bar instead of in its own content. */
+export type PrsBar = {
+  /** Replaces the page's title. */
+  title?: () => JSX.Element;
+  /** The bar's trailing end. */
+  right: () => JSX.Element;
+  /** The list: iOS draws these two itself, in place of `right`. */
+  list?: { search: () => void; refresh: () => void; refreshing: () => boolean };
+};
+
 /**
  * The list with the selected PR beside it (`wide`), the list by itself, or one PR by itself (`alone`), as the page the
  * list opens where there is no room for both. The app owns the selection: with the list by itself, it opens that page.
@@ -329,8 +339,17 @@ export function PrsPage(props: {
   onSelect: (id: string | null) => void;
   /** The PR shown by itself is no longer there (merged, closed). */
   onGone?: () => void;
+  /** Given, and the list or the PR has the page to itself: its actions go to the page's navigation bar (null: none any more). */
+  onBar?: (bar: PrsBar | null) => void;
 }) {
   const b = props.bridge;
+  const inBar = () => !props.wide && !!props.onBar;
+  /** Shows `bar` in the page's navigation bar for as long as the caller is there. */
+  const useBar = (bar: PrsBar) => effect(() => {
+    if (!inBar()) return;
+    untracked(() => props.onBar!(bar));
+    cleanup(() => untracked(() => props.onBar?.(null)));
+  });
   const filter = signal<PrFilter>(rememberedFilter);
   const savedRepo = signal<string>(rememberedRepo);
   const query = signal("");
@@ -949,6 +968,133 @@ export function PrsPage(props: {
     );
   };
 
+  const toggleSearch = () => {
+    if (searchOpen() && !query()) {
+      searchOpen.set(false);
+    } else if (searchOpen()) {
+      searchRef?.focus();
+    } else {
+      searchOpen.set(true);
+      setTimeout(() => searchRef?.focus(), 20);
+    }
+  };
+  const refreshList = () => void b.onRefresh(true, activeRepo() || undefined);
+  const listButtons = () => (
+    <>
+      <IconButton
+        testID="prs-search-toggle"
+        icon="search"
+        size="sm"
+        selected={searchOpen() || !!query()}
+        label={L("Search PRs", "搜索 PR")}
+        onPress={toggleSearch}
+      />
+      <If
+        when={!!snap().refreshing}
+        else={
+          <IconButton
+            testID="prs-refresh"
+            icon="refresh"
+            size="sm"
+            label={activeRepo()
+              ? L(`Refresh ${shortRepoName(activeRepo())}`, `刷新 ${shortRepoName(activeRepo())}`)
+              : L("Refresh PRs", "刷新 PR 列表")}
+            onPress={refreshList}
+          />
+        }
+      >
+        <View
+          testID="prs-refresh"
+          accessibilityLabel={L("Refreshing pull requests…", "正在刷新 PR…")}
+          style={{
+            width: touch ? 36 : 28,
+            height: touch ? 36 : 28,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Spinner size={14} tint={colors.muted} />
+        </View>
+      </If>
+    </>
+  );
+  const repoMenu = (align: "start" | "center", trigger: () => JSX.Element) => (
+    <Menu
+      placement="bottom"
+      align={align}
+      offset={6}
+      margin={8}
+      popupStyle={menuBox()}
+      popupStartingStyle={menuEnter("bottom")}
+      trigger={trigger()}
+    >
+      <MenuPanel style={{ minWidth: 210 }}>
+        <If
+          when={reposList().length > 10}
+          else={
+            <Each of={reposList()} key={(r) => r}>
+              {(r) => {
+                const n = () => repoPrCount(snap().items, r());
+                return (
+                  <MenuRow
+                    testID={`prs-repo-${r().replace("/", "-")}`}
+                    label={shortRepoName(r())}
+                    right={n() ? <Text style={{ fontSize: 11.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{String(n())}</Text> : undefined}
+                    checked={activeRepo() === r()}
+                    onSelect={() => pickRepo(r())}
+                  />
+                );
+              }}
+            </Each>
+          }
+        >
+          <Scroll
+            style={{ maxHeight: 300, marginHorizontal: -4, marginVertical: -4 }}
+            contentStyle={{ padding: 4, paddingRight: 10 }}
+          >
+            <Each of={reposList()} key={(r) => r}>
+              {(r) => {
+                const n = () => repoPrCount(snap().items, r());
+                return (
+                  <MenuRow
+                    testID={`prs-repo-${r().replace("/", "-")}`}
+                    label={shortRepoName(r())}
+                    right={n() ? <Text style={{ fontSize: 11.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{String(n())}</Text> : undefined}
+                    checked={activeRepo() === r()}
+                    onSelect={() => pickRepo(r())}
+                  />
+                );
+              }}
+            </Each>
+          </Scroll>
+        </If>
+      </MenuPanel>
+    </Menu>
+  );
+
+  if (!props.alone) useBar({
+    title: () => (
+      <If when={reposList().length > 0} else={<Text style={{ fontSize: 17, fontWeight: "600", color: colors.text }}>Pull Requests</Text>}>
+        {repoMenu("center", () => (
+          <View
+            role="button"
+            testID="prs-repo-menu"
+            accessibilityLabel={L(`Pull Requests in ${shortRepoName(activeRepo())}, switch repository`, `${shortRepoName(activeRepo())} 的 Pull Requests，切换项目`)}
+            activeStyle={{ opacity: 0.6 }}
+            style={{ height: 44, maxWidth: 170, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", gap: 5 }}
+          >
+            <Text style={{ flexShrink: 1, fontSize: 17, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>
+              {activeRepo() ? shortRepoName(activeRepo()) : L("Select repo", "选择项目")}
+            </Text>
+            <Icon name="chevron-down" size={14} weight={2.5} tint={colors.muted} />
+          </View>
+        ))}
+      </If>
+    ),
+    right: () => <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>{listButtons()}</View>,
+    list: { search: toggleSearch, refresh: refreshList, refreshing: () => !!snap().refreshing },
+  });
+
   const listColumn = () => (
     <View
       testID="prs-list-column"
@@ -979,17 +1125,11 @@ export function PrsPage(props: {
         />
 
         {/* Single compact row: per-project Dropdown Menu (no cross-repo "All" view) + search & single-repo refresh */}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 28 }}>
-          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}>
-            <If when={reposList().length > 0}>
-              <Menu
-                placement="bottom"
-                align="start"
-                offset={6}
-                margin={8}
-                popupStyle={menuBox()}
-                popupStartingStyle={menuEnter("bottom")}
-                trigger={
+        <If when={!inBar()}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 28 }}>
+            <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}>
+              <If when={reposList().length > 0}>
+                {repoMenu("start", () => (
                   <View
                     role="button"
                     testID="prs-repo-menu"
@@ -1023,97 +1163,12 @@ export function PrsPage(props: {
                     </Text>
                     <Icon name="chevron-down" size={12} tint={colors.muted} />
                   </View>
-                }
-              >
-                <MenuPanel style={{ minWidth: 210 }}>
-                  <If
-                    when={reposList().length > 10}
-                    else={
-                      <Each of={reposList()} key={(r) => r}>
-                        {(r) => {
-                          const n = () => repoPrCount(snap().items, r());
-                          return (
-                            <MenuRow
-                              testID={`prs-repo-${r().replace("/", "-")}`}
-                              label={shortRepoName(r())}
-                              right={n() ? <Text style={{ fontSize: 11.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{String(n())}</Text> : undefined}
-                              checked={activeRepo() === r()}
-                              onSelect={() => pickRepo(r())}
-                            />
-                          );
-                        }}
-                      </Each>
-                    }
-                  >
-                    <Scroll
-                      style={{ maxHeight: 300, marginHorizontal: -4, marginVertical: -4 }}
-                      contentStyle={{ padding: 4, paddingRight: 10 }}
-                    >
-                      <Each of={reposList()} key={(r) => r}>
-                        {(r) => {
-                          const n = () => repoPrCount(snap().items, r());
-                          return (
-                            <MenuRow
-                              testID={`prs-repo-${r().replace("/", "-")}`}
-                              label={shortRepoName(r())}
-                              right={n() ? <Text style={{ fontSize: 11.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{String(n())}</Text> : undefined}
-                              checked={activeRepo() === r()}
-                              onSelect={() => pickRepo(r())}
-                            />
-                          );
-                        }}
-                      </Each>
-                    </Scroll>
-                  </If>
-                </MenuPanel>
-              </Menu>
-            </If>
-          </View>
-          <IconButton
-            testID="prs-search-toggle"
-            icon="search"
-            size="sm"
-            selected={searchOpen() || !!query()}
-            label={L("Search PRs", "搜索 PR")}
-            onPress={() => {
-              if (searchOpen() && !query()) {
-                searchOpen.set(false);
-              } else if (searchOpen()) {
-                searchRef?.focus();
-              } else {
-                searchOpen.set(true);
-                setTimeout(() => searchRef?.focus(), 20);
-              }
-            }}
-          />
-          <If
-            when={!!snap().refreshing}
-            else={
-              <IconButton
-                testID="prs-refresh"
-                icon="refresh"
-                size="sm"
-                label={activeRepo()
-                  ? L(`Refresh ${shortRepoName(activeRepo())}`, `刷新 ${shortRepoName(activeRepo())}`)
-                  : L("Refresh PRs", "刷新 PR 列表")}
-                onPress={() => void b.onRefresh(true, activeRepo() || undefined)}
-              />
-            }
-          >
-            <View
-              testID="prs-refresh"
-              accessibilityLabel={L("Refreshing pull requests…", "正在刷新 PR…")}
-              style={{
-                width: touch ? 36 : 28,
-                height: touch ? 36 : 28,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Spinner size={14} tint={colors.muted} />
+                ))}
+              </If>
             </View>
-          </If>
-        </View>
+            {listButtons()}
+          </View>
+        </If>
 
         {/* On-demand search field (auto-focuses when opened) */}
         <If when={searchOpen() || !!query()}>
@@ -1292,6 +1347,180 @@ export function PrsPage(props: {
         : m === "rebase" ? L("Rebase and merge", "Rebase 合并")
           : L("Create a merge commit", "Merge commit");
 
+    const moreMenu = (trigger: () => JSX.Element) => (
+      <Menu
+        placement="bottom"
+        align="end"
+        offset={6}
+        margin={8}
+        popupStyle={menuBox()}
+        popupStartingStyle={menuEnter("bottom")}
+        trigger={trigger()}
+      >
+        <MenuPanel style={{ minWidth: 156 }}>
+          <If when={inBar() && conflict()}>
+            <MenuRow
+              testID="pr-resolve-and-merge-btn"
+              icon="git-merge"
+              label={L("Resolve & merge", "解决冲突并合并")}
+              disabled={!!busyOp()}
+              onSelect={() => void runAction(pr(), "resolve_conflict_and_merge")}
+            />
+          </If>
+          <If when={!ready() && !conflict() && !pr().isDraft}>
+            <MenuRow
+              testID="pr-bypass-merge-item"
+              icon="git-merge"
+              label={merging() ? L("Merging…", "合并中…") : L("Merge without approval…", "跳过评审直接合并…")}
+              disabled={merging() || !!busyOp()}
+              onSelect={() => openMergeConfirm(pr())}
+            />
+          </If>
+          <If when={!conflict() && !pr().isDraft && pr().allowedMethods.length > 1}>
+            <Submenu
+              offset={4}
+              trigger={
+                <View
+                  testID="pr-merge-method"
+                  hoverStyle={menuRowHover()}
+                  activeStyle={menuRowHover()}
+                  style={{
+                    minHeight: menuRow.height,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: menuRow.gap,
+                    paddingHorizontal: menuRow.padX,
+                    borderRadius: menuRowCorner,
+                    borderCurve: "continuous",
+                    cursor: "default",
+                  }}
+                >
+                  <Icon name="git-merge" size={menuRow.icon} tint={colors.muted} />
+                  <Text style={{ flex: 1, minWidth: 0, ...menuRow.label, color: colors.text, numberOfLines: 1 }}>{L("Merge method", "合并方式")}</Text>
+                  <Text style={{ fontSize: 12, color: colors.muted }}>{mergeMethod()}</Text>
+                  <Icon name="chevron" size={12} tint={colors.faint} />
+                </View>
+              }
+              back={
+                <View
+                  style={{
+                    minHeight: menuRow.height,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: menuRow.gap,
+                    paddingHorizontal: menuRow.padX,
+                    borderRadius: menuRowCorner,
+                    borderCurve: "continuous",
+                  }}
+                >
+                  <Icon name="back" size={menuRow.icon} tint={colors.muted} />
+                  <Text style={{ ...menuRow.label, color: colors.text }}>{L("Back", "返回")}</Text>
+                </View>
+              }
+            >
+              <MenuPanel style={{ minWidth: 180 }}>
+                <Each of={pr().allowedMethods} key={(m) => m}>
+                  {(m) => (
+                    <MenuRow
+                      testID={`pr-method-${m()}`}
+                      label={mergeMethodLabel(m())}
+                      checked={mergeMethod() === m()}
+                      onSelect={() => mergeMethod.set(m())}
+                    />
+                  )}
+                </Each>
+              </MenuPanel>
+            </Submenu>
+            <MenuSep />
+          </If>
+          <MenuRow
+            testID="pr-edit-title-item"
+            icon="pencil"
+            label={L("Edit title…", "修改标题…")}
+            onSelect={() => openEditTitle(pr())}
+          />
+          <MenuRow
+            testID="pr-override-btn"
+            icon="sliders"
+            label={pr().reviewStatus === "approved" ? L("Request changes…", "改为打回…") : L("Approve…", "改为通过…")}
+            onSelect={() => openOverride(pr())}
+          />
+          <MenuRow
+            testID="pr-review-btn"
+            icon="refresh"
+            label={L("Re-review", "重新审查")}
+            disabled={!!busyOp()}
+            onSelect={() => void runAction(pr(), "review")}
+          />
+          <If when={ci().state === "failed" && !conflict()}>
+            <MenuRow
+              testID="pr-fix-ci-btn"
+              icon="alert-triangle"
+              label={L("Fix CI", "修复 CI")}
+              disabled={!!busyOp()}
+              onSelect={() => void runAction(pr(), "fix_ci")}
+            />
+          </If>
+          <If when={inBar()}>
+            <MenuSep />
+            <MenuRow
+              testID="pr-open-github"
+              icon="external-link"
+              label={L("Open on GitHub", "在 GitHub 中打开")}
+              onSelect={() => void openUrl(pr().url).catch(() => {})}
+            />
+          </If>
+        </MenuPanel>
+      </Menu>
+    );
+
+    /** The one next step, as a bar has room for: a short word, its full name for screen readers. */
+    const nextStep = (): { id: string; label: string; name: string; tone: "success" | "primary"; busy: boolean; run: () => void } => {
+      const act = (kind: PrActionKind) => ({ busy: busyOp() === kind, run: () => void runAction(pr(), kind) });
+      if (conflict()) return { id: "pr-resolve-conflict-btn", label: L("Resolve", "解决冲突"), name: L("Resolve conflicts", "派 Agent 解决冲突"), tone: "primary", ...act("resolve_conflict") };
+      if (staleRc()) return { id: "pr-followup-stale-btn", label: L("Follow up", "推进"), name: L("Push to Approve", "派 Agent 推进通过"), tone: "primary", ...act("followup_stale") };
+      if (ready()) return {
+        id: "pr-merge-btn", label: L("Merge", "合并"), name: merging() ? L("Merging pull request…", "正在合并 PR…") : L("Merge pull request", "合并 PR"),
+        tone: "success", busy: merging(), run: () => openMergeConfirm(pr()),
+      };
+      return pr().reviewStatus === "changes_requested"
+        ? { id: "pr-ask-review-btn", label: L("Re-review", "重审"), name: L("Re-review", "重新审查"), tone: "primary", ...act("review") }
+        : { id: "pr-ask-review-btn", label: L("Review", "审查"), name: L("Ask Agent to review", "派 Agent 审查"), tone: "primary", ...act("review") };
+    };
+    // iOS sets the bar's own glass around these: the pill is a plain fill in it, not glass on glass
+    useBar({
+      right: () => {
+        const off = () => nextStep().busy || merging() || !!busyOp();
+        const ink = () => (nextStep().tone === "success" ? colors.prApprovedFg : colors.onAccent);
+        return (
+          <View testID="pr-action-bar" style={{ height: 44, flexDirection: "row", alignItems: "center", paddingLeft: 5 }}>
+            <View
+              role="button"
+              testID={nextStep().id}
+              accessibilityLabel={nextStep().name}
+              accessibilityState={{ disabled: off() }}
+              onPress={() => !off() && nextStep().run()}
+              hitSlop={{ top: 5, bottom: 5 }}
+              activeStyle={off() ? undefined : { opacity: 0.8 }}
+              style={{
+                height: 34, minWidth: 60, paddingHorizontal: 14, borderRadius: 17, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
+                backgroundColor: nextStep().tone === "success" ? colors.prApproved : colors.accentFill, opacity: off() ? 0.6 : 1,
+              }}
+            >
+              <If when={nextStep().busy}><Spinner size={12} tint={ink()} /></If>
+              <Text style={{ fontSize: 15, fontWeight: "600", color: ink(), numberOfLines: 1 }}>{nextStep().label}</Text>
+            </View>
+            {moreMenu(() => (
+              <View role="button" testID="pr-more-btn" accessibilityLabel={L("More actions", "更多操作")} activeStyle={{ opacity: 0.6 }}
+                style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+                <Icon name="ellipsis" size={20} tint={colors.text} />
+              </View>
+            ))}
+          </View>
+        );
+      },
+    });
+
     const prActionButtons = () => (
       <View testID="pr-action-bar" style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
         {/* Primary action adapts strictly to PR state: only Approved PRs get the green Merge primary button */}
@@ -1453,130 +1682,25 @@ export function PrsPage(props: {
           </View>
         </If>
 
-        <Menu
-          placement="bottom"
-          align="end"
-          offset={6}
-          margin={8}
-          popupStyle={menuBox()}
-          popupStartingStyle={menuEnter("bottom")}
-          trigger={
-            <View
-              role="button"
-              testID="pr-more-btn"
-              accessibilityLabel={L("More actions", "更多操作")}
-              activeStyle={{ transform: [{ scale: 0.96 }] }}
-              focusStyle={focusRing()}
-              style={{
-                width: touch ? 34 : 30,
-                height: touch ? 34 : 30,
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "default",
-                ...liquidGlassButton("secondary", !!busyOp()),
-              }}
-            >
-              <Icon name="ellipsis" size={15} tint={colors.text} />
-            </View>
-          }
-        >
-          <MenuPanel style={{ minWidth: 156 }}>
-            <If when={!ready() && !conflict() && !pr().isDraft}>
-              <MenuRow
-                testID="pr-bypass-merge-item"
-                icon="git-merge"
-                label={merging() ? L("Merging…", "合并中…") : L("Merge without approval…", "跳过评审直接合并…")}
-                disabled={merging() || !!busyOp()}
-                onSelect={() => openMergeConfirm(pr())}
-              />
-            </If>
-            <If when={!conflict() && !pr().isDraft && pr().allowedMethods.length > 1}>
-              <Submenu
-                offset={4}
-                trigger={
-                  <View
-                    testID="pr-merge-method"
-                    hoverStyle={menuRowHover()}
-                    activeStyle={menuRowHover()}
-                    style={{
-                      minHeight: menuRow.height,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: menuRow.gap,
-                      paddingHorizontal: menuRow.padX,
-                      borderRadius: menuRowCorner,
-                      borderCurve: "continuous",
-                      cursor: "default",
-                    }}
-                  >
-                    <Icon name="git-merge" size={menuRow.icon} tint={colors.muted} />
-                    <Text style={{ flex: 1, minWidth: 0, ...menuRow.label, color: colors.text, numberOfLines: 1 }}>{L("Merge method", "合并方式")}</Text>
-                    <Text style={{ fontSize: 12, color: colors.muted }}>{mergeMethod()}</Text>
-                    <Icon name="chevron" size={12} tint={colors.faint} />
-                  </View>
-                }
-                back={
-                  <View
-                    style={{
-                      minHeight: menuRow.height,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: menuRow.gap,
-                      paddingHorizontal: menuRow.padX,
-                      borderRadius: menuRowCorner,
-                      borderCurve: "continuous",
-                    }}
-                  >
-                    <Icon name="back" size={menuRow.icon} tint={colors.muted} />
-                    <Text style={{ ...menuRow.label, color: colors.text }}>{L("Back", "返回")}</Text>
-                  </View>
-                }
-              >
-                <MenuPanel style={{ minWidth: 180 }}>
-                  <Each of={pr().allowedMethods} key={(m) => m}>
-                    {(m) => (
-                      <MenuRow
-                        testID={`pr-method-${m()}`}
-                        label={mergeMethodLabel(m())}
-                        checked={mergeMethod() === m()}
-                        onSelect={() => mergeMethod.set(m())}
-                      />
-                    )}
-                  </Each>
-                </MenuPanel>
-              </Submenu>
-              <MenuSep />
-            </If>
-            <MenuRow
-              testID="pr-edit-title-item"
-              icon="pencil"
-              label={L("Edit title…", "修改标题…")}
-              onSelect={() => openEditTitle(pr())}
-            />
-            <MenuRow
-              testID="pr-override-btn"
-              icon="sliders"
-              label={pr().reviewStatus === "approved" ? L("Request changes…", "改为打回…") : L("Approve…", "改为通过…")}
-              onSelect={() => openOverride(pr())}
-            />
-            <MenuRow
-              testID="pr-review-btn"
-              icon="refresh"
-              label={L("Re-review", "重新审查")}
-              disabled={!!busyOp()}
-              onSelect={() => void runAction(pr(), "review")}
-            />
-            <If when={ci().state === "failed" && !conflict()}>
-              <MenuRow
-                testID="pr-fix-ci-btn"
-                icon="alert-triangle"
-                label={L("Fix CI", "修复 CI")}
-                disabled={!!busyOp()}
-                onSelect={() => void runAction(pr(), "fix_ci")}
-              />
-            </If>
-          </MenuPanel>
-        </Menu>
+        {moreMenu(() => (
+          <View
+            role="button"
+            testID="pr-more-btn"
+            accessibilityLabel={L("More actions", "更多操作")}
+            activeStyle={{ transform: [{ scale: 0.96 }] }}
+            focusStyle={focusRing()}
+            style={{
+              width: touch ? 34 : 30,
+              height: touch ? 34 : 30,
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "default",
+              ...liquidGlassButton("secondary", !!busyOp()),
+            }}
+          >
+            <Icon name="ellipsis" size={15} tint={colors.text} />
+          </View>
+        ))}
       </View>
     );
 
@@ -1900,10 +2024,10 @@ export function PrsPage(props: {
               <GithubAvatar login={pr().author} avatarUrl={pr().authorAvatar} size={18} />
               <Text style={{ fontSize: 13, fontWeight: "500", color: colors.muted, flexShrink: 0 }}>{pr().author}</Text>
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>·</Text>
-              <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 1, minWidth: 0, numberOfLines: 1 }}>{`${pr().repo} #${pr().number}`}</Text>
+              <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 1, minWidth: 0, numberOfLines: 1 }}>{inBar() ? pr().repo : `${pr().repo} #${pr().number}`}</Text>
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>·</Text>
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>{agoPhrase(pr().updatedAt)}</Text>
-              <If when={!props.wide}>
+              <If when={!props.wide && !inBar()}>
                 <View style={{ marginLeft: "auto", flexShrink: 0 }}>
                   <IconButton testID="pr-open-github" icon="external-link" size="sm" label={L("Open on GitHub", "在 GitHub 中打开")} onPress={() => void openUrl(pr().url).catch(() => {})} />
                 </View>
@@ -1940,7 +2064,7 @@ export function PrsPage(props: {
                 </If>
                 <Text style={{ fontSize: 12.5, color: colors.faint }}>{verdictCaption()}</Text>
               </View>
-              {prActionButtons()}
+              <If when={!inBar()}>{prActionButtons()}</If>
             </View>
 
             <View style={{ marginTop: 2 }}>

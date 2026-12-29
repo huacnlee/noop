@@ -223,7 +223,7 @@ describe("Pull Requests workspace in the app", () => {
       await app.waitFor("id:pr-row-longbridge-nsh-8631");
       await app.press("id:pr-row-longbridge-nsh-8631");
       await app.waitFor("id:pr-detail-title");
-      expect(app.shows("id:pr-open-github")).toBe(true);
+      expect(app.shows("id:pr-open-github")).toBe(platform === "android"); // iOS has it in the bar's menu
       await app.back();
       await app.waitFor("id:pr-row-longbridge-nsh-8631");
       expect(app.shows("id:pr-detail-title")).toBe(false);
@@ -244,6 +244,43 @@ describe("Pull Requests workspace in the app", () => {
       expect(app.shows("id:prs-list-column")).toBe(false);
     });
   }
+
+  test("iOS keeps a PR page's actions in the navigation bar: the repository, search and refresh over the list, the next step and the rest over a PR", async () => {
+    const app = await open("../App.tsx", { network: {}, width: 390, height: 844, platform: "ios" });
+    await app.waitFor("id:try-demo");
+    await app.press("id:try-demo");
+    await app.waitFor("label:Menu");
+    await app.press("label:Menu");
+    await app.waitFor("id:sidebar-prs");
+    await app.press("id:sidebar-prs");
+    await app.waitFor("id:pr-row-longbridge-nsh-8625");
+    const above = (a: string, b: string) => { const x = app.layout(a)!; return x.y + x.height <= app.layout(b)!.y; };
+    for (const id of ["id:prs-repo-menu", "id:prs-search-toggle", "id:prs-refresh"]) expect(above(id, "id:prs-filter-ready")).toBe(true);
+    await app.press("id:prs-search-toggle");
+    await app.waitFor("id:prs-search");
+    await app.type("id:prs-search", "nothing like this");
+    await app.waitUntil(() => !app.shows("id:pr-row-longbridge-nsh-8625"));
+    await app.clear("id:prs-search");
+    await app.press("id:pr-row-longbridge-nsh-8625");
+    await app.waitFor("id:pr-merge-btn");
+    for (const id of ["id:pr-merge-btn", "id:pr-more-btn"]) expect(above(id, "id:pr-sticky-header")).toBe(true);
+    await app.press("id:pr-more-btn");
+    await app.waitFor("id:pr-open-github");
+    expect(app.shows("id:pr-resolve-and-merge-btn")).toBe(false);
+    await app.press("id:pr-override-btn");
+    await app.waitFor("id:pr-override-cancel");
+    await app.press("id:pr-override-cancel");
+    await app.back();
+
+    // conflicts: resolving is the next step, resolving and merging is in the menu
+    await app.waitFor("id:prs-filter-conflicts");
+    await app.press("id:prs-filter-conflicts");
+    await app.waitFor("id:pr-row-longbridge-nsh-8631");
+    await app.press("id:pr-row-longbridge-nsh-8631");
+    await app.waitFor("id:pr-resolve-conflict-btn");
+    await app.press("id:pr-more-btn");
+    await app.waitFor("id:pr-resolve-and-merge-btn");
+  });
 
   test("iOS confirms a merge in the system sheet: close, title and Merge in its bar, the whole commit message under it", async () => {
     const app = await open("../App.tsx", { network: {}, width: 390, height: 844, platform: "ios" });
