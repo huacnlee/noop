@@ -1,10 +1,11 @@
 import type { JSX } from "nsh";
 import { effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton, Dialog } from "nsh/base";
-import { liquidGlassButton } from "./glass";
+import { liquidGlassButton, sheetWash } from "./glass";
 import { Icon } from "./icons";
 import { Spinner } from "./index";
 import { alpha, colors, isDark } from "./theme";
+import { duration } from "./tokens";
 
 /** iPhone and iPad: a form or a confirmation is a `FormSheet` there, and the app's own centered card elsewhere. */
 export const usesFormSheet = platform.os === "ios";
@@ -26,6 +27,7 @@ export type FormSheetAction = {
  * iOS: a form or a confirmation as the system's own sheet. The bar holds close, the title and the filled action, so it
  * stays in reach with the keyboard up; the fields scroll under it. The sheet rests at half height (`full`: at full
  * height), is dragged to full height or down to close, and goes to full height by itself once the keyboard is up.
+ * At half height it is the system's Liquid Glass (iOS 26), at full height opaque.
  */
 export function FormSheet(props: {
   testID?: string;
@@ -66,7 +68,7 @@ export function FormSheet(props: {
       grabber
       accessibilityLabel={props.title}
       onOpenChange={({ open }) => !open && props.onClose()}
-      style={{ flex: 1, backgroundColor: colors.popover }}
+      style={{ flex: 1, ...sheetWash(detent() === "large"), transitionProperty: "background-color", transitionDuration: duration.settle }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 10 }}>
         {/* equal sides keep the title in the middle of the sheet */}
