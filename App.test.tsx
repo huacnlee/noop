@@ -970,6 +970,30 @@ describe("channel", () => {
     expect(cancels[1]).toEqual({ id: "T-0007", done: true });
   });
 
+  test("ending a task locks its buttons until it ended; refused, they say so and work again", async () => {
+    let calls = 0, answer!: (r: { status?: number; body: unknown }) => void;
+    const app = await open("./App.tsx", {
+      storage: STORAGE, width: 1200, height: 800, platform: "macos",
+      network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, active: [{ ...status.active[0], state: "active" }] } }, [`POST ${URL}/api/tasks/cancel`]: () => { calls++; return new Promise<{ status?: number; body: unknown }>((ok) => { answer = ok; }); } },
+    });
+    const told: string[] = [];
+    app.onDialog((d) => { told.push(d.title ?? ""); return d.title === "Cancel T-0007?" ? "Cancel task" : "OK"; });
+    await app.waitFor("text:截图检查 gallery >> nth=0");
+    await app.press("text:截图检查 gallery >> nth=0");
+    await app.waitFor("id:cancel-task");
+    await app.press("id:cancel-task");
+    await app.waitUntil(() => calls === 1);
+    await app.waitUntil(() => !app.shows("id:cancel-task"));
+    await app.rightClick("text:截图检查 gallery >> nth=0");
+    await expect(app.press("id:side-cancel-T-0007")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+    await app.keyboard.press("escape");
+    answer({ status: 503, body: {} });
+    await app.waitFor("id:cancel-task");
+    await app.wait(300);
+    expect(told).toEqual(["Cancel T-0007?", "Could not cancel T-0007"]);
+    expect(calls).toBe(1);
+  });
+
   test("Other instructions replies to the item from the composer", async () => {
     const posts: { text: string; reply_to?: string }[] = [];
     const app = await open("./App.tsx", { storage: STORAGE, network: hub(posts), width: 1200, height: 800, platform: "macos" });

@@ -9,6 +9,10 @@ export type PrActionKind =
   | "followup_stale"
   | "review"
   | "fix_ci"
+  /** Changing what a review asked for: started with Request Changes, not by a button of its own. */
+  | "fix_review"
+  /** Telling the author what a Request Changes is about, without changing the PR. */
+  | "write_review"
   | "cancel_merge"
   | "custom";
 
@@ -200,9 +204,11 @@ export function isPrMergeRequested(pr: PrItem): boolean {
 }
 
 const OPEN_TASK = new Set(["active", "inbox", "waiting", "parked", "blocked"]);
+/** Both change the PR until its review is met. */
+const FIXES_REVIEW = new Set<PrActionKind | undefined>(["followup_stale", "fix_review"]);
 /** A task that does `does` covers a press of `action`: another agent for it would only do the work twice. */
 export function coversPrAction(does: PrActionKind | undefined, action: PrActionKind): boolean {
-  return does === action || (action === "resolve_conflict" && does === "resolve_conflict_and_merge");
+  return does === action || (action === "resolve_conflict" && does === "resolve_conflict_and_merge") || ((FIXES_REVIEW.has(action) || action === "write_review") && FIXES_REVIEW.has(does));
 }
 
 /** The open task that already does this for the PR. */

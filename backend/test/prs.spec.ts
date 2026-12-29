@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { filterPrs, isPrReadyToMerge, isStaleRc, prCounts, prExcerpt, sortPrs } from "../../src/state/prs";
-import { newTask, P, writeDoc } from "../src/core";
+import { list, newTask, P, readDoc, writeDoc } from "../src/core";
 import {
   buildPrGraphqlQueries,
   configuredPrRepos,
@@ -305,6 +305,103 @@ describe("ownerMergePr, ownerOverridePr & dispatchPrAction", () => {
       expect(body).toContain("NEVER rebase or force-push");
       expect(body).toContain("wait_kind");
       try { rmSync(taskFile, { force: true }); } catch {}
+    }
+  });
+
+  /** The open tasks of a PR, by their files. */
+  const openTasks = (pr: string) => list(P("tasks", "inbox"), /^T-.*\.md$/).map((p) => ({ p, ...readDoc(p) })).filter((t) => t.meta.pr === pr);
+
+  test("Request Changes with a fix, pressed twice, posts one review and asks one agent; more words go to that agent", async () => {
+    const reviews: string[][] = [];
+    setPrRunners({ gh: async (args) => {
+      if (args[1] === "review") reviews.push(args);
+      if (args[1] === "view") await Bun.sleep(20);
+      return { code: 0, out: args[1] === "view" ? JSON.stringify({ headRefOid: "cafebabe123456", author: { login: "contrib" } }) : "", err: "" };
+    } });
+    const pr = "longbridge/nsh#88887", input = { repo: "longbridge/nsh", number: 88887, status: "changes_requested" as const, dispatchFix: true };
+    try {
+      const [a, b] = await Promise.all([
+        ownerOverridePr({ owner: { github: "huacnlee" } }, { ...input, reason: "Slower by 4%", opId: "override:1" }),
+        ownerOverridePr({ owner: { github: "huacnlee" } }, { ...input, reason: "Slower by 4%", opId: "override:2" }),
+      ]);
+      if (!a.ok || !b.ok) throw new Error("not changed");
+      expect(reviews.length).toBe(1);
+      // the owner's words stay in the team: GitHub gets the state, the agent words the rest for the author
+      expect(reviews[0].at(-1)).toBe("Changes requested by owner. The details follow in a comment.");
+      expect(b.taskId).toBe(a.taskId!);
+      // each press hears how it ended
+      for (const id of ["override:1", "override:2"]) expect(getPrSnapshot().ops!.find((o) => o.id === id)?.state).toBe("done");
+      expect(openTasks(pr).map((t) => [t.meta.id, t.meta.pr_action])).toEqual([[a.taskId!, "fix_review"]]);
+
+      const more = await ownerOverridePr({ owner: { github: "huacnlee" } }, { ...input, reason: "And the API is too wide" });
+      expect(more).toMatchObject({ ok: true, taskId: a.taskId! });
+      expect(reviews.length).toBe(2);
+      // the other button that has the review met finds the same agent
+      expect(await dispatchPrAction({}, { repo: "longbridge/nsh", number: 88887, action: "followup_stale" })).toMatchObject({ reused: true, taskId: a.taskId! });
+      const [task, ...others] = openTasks(pr);
+      expect(others).toEqual([]);
+      expect(task.body).toContain("Slower by 4%");
+      expect(task.body.split("## Owner follow-up")[1]).toContain("And the API is too wide");
+    } finally {
+      for (const t of openTasks(pr)) rmSync(t.p, { force: true });
+      rmSync(ledgerPath("longbridge/nsh", 88887), { force: true });
+    }
+  });
+
+  test("what the owner writes with a review never reaches GitHub; an agent words a request for the author", async () => {
+    const calls: string[][] = [];
+    let author = "contrib";
+    setPrRunners({ gh: async (args) => {
+      calls.push(args);
+      return { code: 0, out: args[1] === "view" ? JSON.stringify({ headRefOid: "cafebabe123456", author: { login: author } }) : "", err: "" };
+    } });
+    const pr = "longbridge/nsh#88885", cfg = { owner: { github: "huacnlee" } };
+    const press = (status: "approved" | "changes_requested", reason: string, dispatchFix = false) => ownerOverridePr(cfg, { repo: "longbridge/nsh", number: 88885, status, reason, dispatchFix });
+    const posted = () => calls.filter((a) => a[1] === "review" || a[1] === "comment").map((a) => a.at(-1));
+    try {
+      const asked = await press("changes_requested", "这个性价比不行，打回");
+      expect(openTasks(pr).map((t) => [t.meta.id, t.meta.pr_action])).toEqual([[(asked as { taskId: string }).taskId, "write_review"]]);
+      expect(openTasks(pr)[0].body).toContain("这个性价比不行，打回");
+      expect(openTasks(pr)[0].meta.title).not.toContain("性价比");
+      author = "huacnlee"; // GitHub takes no review of one's own PR, so it is a comment
+      expect(await press("changes_requested", "命名也不行")).toMatchObject({ taskId: (asked as { taskId: string }).taskId });
+      await press("approved", "这次可以了");
+      author = "contrib";
+      await press("approved", "这次可以了");
+      await press("changes_requested", "");
+      expect(posted()).toEqual([
+        "Changes requested by owner. The details follow in a comment.",
+        "❌ Changes requested by owner. The details follow in a comment.",
+        "✅ Approved by owner.",
+        "Approved by owner.",
+        "Changes requested by owner.",
+      ]);
+      expect(calls.flat().join(" ")).not.toMatch(/性价比|命名|可以了/);
+      expect(openTasks(pr).length).toBe(1);
+      expect(openTasks(pr)[0].body).toContain("命名也不行");
+      // whoever makes the changes tells the author too: no second agent for the words alone
+      const fix = await press("changes_requested", "Slower by 4%", true);
+      rmSync(openTasks(pr).find((t) => t.meta.pr_action === "write_review")!.p);
+      expect(await press("changes_requested", "And the API is too wide")).toMatchObject({ taskId: (fix as { taskId: string }).taskId });
+      expect(openTasks(pr).map((t) => t.meta.pr_action)).toEqual(["fix_review"]);
+    } finally {
+      for (const t of openTasks(pr)) rmSync(t.p, { force: true });
+      rmSync(ledgerPath("longbridge/nsh", 88885), { force: true });
+    }
+  });
+
+  test("presses that arrive together start one agent, and so do two messages to it", async () => {
+    setPrRunners({ gh: async () => ({ code: 0, out: "{}", err: "" }), git: async () => { await Bun.sleep(10); return { code: 1, out: "tree\nsrc/a.rs\n", err: "" }; } });
+    const pr = "longbridge/nsh#88886", ask = (action: "resolve_conflict" | "custom", note?: string) => dispatchPrAction({}, { repo: "longbridge/nsh", number: 88886, action, note });
+    try {
+      const [a, b] = await Promise.all([ask("resolve_conflict"), ask("resolve_conflict")]);
+      expect(b).toMatchObject({ ok: true, reused: true, taskId: (a as { taskId: string }).taskId });
+      const [c, d] = await Promise.all([ask("custom", "Check Android 16"), ask("custom", "And Android 15")]);
+      expect(d).toMatchObject({ ok: true, reused: true, taskId: (c as { taskId: string }).taskId });
+      expect(openTasks(pr).length).toBe(2);
+      expect(openTasks(pr).find((t) => t.meta.pr_action === "custom")!.body).toContain("And Android 15");
+    } finally {
+      for (const t of openTasks(pr)) rmSync(t.p, { force: true });
     }
   });
 

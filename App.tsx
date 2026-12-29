@@ -2623,20 +2623,11 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
     if (r.ok) older.set(r.data as TaskInfo); else missing.set(true);
   });
   const cancellable = () => ["active", "inbox", "nohost", "waiting", "parked", "blocked", "proposed"].includes(t()?.state ?? "");
-  const cancelling = signal(false);
-  async function cancel() {
-    if (!(await confirmEndTask(props.id, false, t()?.state === "active"))) return;
-    cancelling.set(true);
-    try { await props.hub.api("POST", "/api/tasks/cancel", { id: props.id }); }
-    catch { cancelling.set(false); }
-  }
+  // it ended: talked to again, it can be ended again
+  effect(() => { if (t() && !cancellable()) untracked(() => taskEnded(props.id)); });
+  const cancel = () => endTask(props.hub, props.id, false, t()?.state === "active");
   // the owner already finished it himself (merged by hand, …): end it as done, not cancelled
-  async function finish() {
-    if (!(await confirmEndTask(props.id, true, t()?.state === "active"))) return;
-    cancelling.set(true);
-    try { await props.hub.api("POST", "/api/tasks/cancel", { id: props.id, done: true }); }
-    catch { cancelling.set(false); }
-  }
+  const finish = () => endTask(props.hub, props.id, true, t()?.state === "active");
   // the task is its own conversation: what the owner and the team said about it, and a box to keep talking
   const saying = signal<HubEvent[]>([]);
   const talk = computed(() => {
@@ -2729,7 +2720,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   });
   cleanup(() => props.onFold?.(null));
   // Done and Cancel sit in the page's bar, with its other buttons; the state reads in the head, under the title.
-  const acts = computed(() => (cancelling() ? "busy" : cancellable() ? "open" : null));
+  const acts = computed(() => (!cancellable() ? null : endingTasks().has(props.id) ? "busy" : "open"));
   effect(() => {
     const a = acts();
     untracked(() => props.onActions?.(a === null ? null : { busy: a === "busy", finish: () => void finish(), cancel: () => void cancel() }));
@@ -3151,6 +3142,24 @@ async function confirmEndTask(id: string, done: boolean, running: boolean): Prom
   return r.action === "end";
 }
 
+/** Tasks being ended from here, until they are: Done and Cancel take no second press, on the page and in the sidebar. */
+const endingTasks = signal<ReadonlySet<string>>(new Set());
+const taskEnded = (id: string) => { if (untracked(endingTasks).has(id)) endingTasks.update((s) => { const next = new Set(s); next.delete(id); return next; }); };
+/** Ends a task the owner confirms: canceled, or done. */
+async function endTask(hub: Hub, id: string, done: boolean, running: boolean): Promise<void> {
+  if (untracked(endingTasks).has(id) || !(await confirmEndTask(id, done, running)) || untracked(endingTasks).has(id)) return;
+  endingTasks.update((s) => new Set(s).add(id));
+  const r = await hub.api("POST", "/api/tasks/cancel", done ? { id, done: true } : { id });
+  // a host that never took it up must not lock the buttons
+  if (r.ok) return void setTimeout(() => taskEnded(id), 120_000);
+  taskEnded(id);
+  await showAlert({
+    title: done ? L(`Could not mark ${id} as done`, `没能把 ${id} 标记为完成`) : L(`Could not cancel ${id}`, `没能取消 ${id}`),
+    description: r.status ? L(`The server returned ${r.status}. Try again.`, `服务器返回 ${r.status}，请重试。`) : L("Couldn’t reach the server. Try again.", "连不上服务器，请重试。"),
+    actions: [{ id: "ok", label: L("OK", "好") }],
+  });
+}
+
 /** How far the wide layout's floating sidebar sits from the window's edges. */
 const sidebarInset = 8;
 /**
@@ -3202,13 +3211,10 @@ function Sidebar(props: {
   const recentOpen = signal(false);
   const waits = computed(() => { const done = props.answered?.() ?? answeredIds(props.hub.events()); return waiting(s()).filter((d) => !done.has(d.id)); });
   // the sidebar's right-click menu: end a task that can't go on without opening it
-  const endTask = async (id: string, done: boolean) => {
-    const running = (s()?.active ?? []).some((a) => a.id === id);
-    if (await confirmEndTask(id, done, running)) await props.hub.api("POST", "/api/tasks/cancel", done ? { id, done: true } : { id }).catch(() => {});
-  };
+  const end = (id: string, done: boolean) => void endTask(props.hub, id, done, (s()?.active ?? []).some((a) => a.id === id));
   const taskItems = (id: string) => [
-    <MenuRow testID={`side-done-${id}`} icon="check" label={L("Mark as done", "标记完成")} onSelect={() => void endTask(id, true)} />,
-    <MenuRow testID={`side-cancel-${id}`} icon="close" danger label={L("Cancel task", "取消任务")} onSelect={() => void endTask(id, false)} />,
+    <MenuRow testID={`side-done-${id}`} icon="check" label={L("Mark as done", "标记完成")} disabled={endingTasks().has(id)} onSelect={() => end(id, true)} />,
+    <MenuRow testID={`side-cancel-${id}`} icon="close" danger label={L("Cancel task", "取消任务")} disabled={endingTasks().has(id)} onSelect={() => end(id, false)} />,
   ];
   const queue = () => {
     const q = s()?.tasks;
@@ -7903,6 +7909,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const canSend = () => !!draft().trim() || attachments().length > 0;
   const compactComposer = () => !focused() && !draft() && !attachments().length && !replyTo() && speech() === "off";
   const answer = (ref: string, c: string) => {
+    if (untracked(answeredAll).has(ref)) return; // a second press before the card has locked
     clearNotification(ref);
     return send(`${ref} ${c}`, null, undefined, [], true);
   };

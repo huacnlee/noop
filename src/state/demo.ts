@@ -39,6 +39,8 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   const files = new Map<string, { content: string; updated: string }>();
   const docs = new Map<string, string>();
   let demoPrs: PrItem[] = [];
+  /** As the settings list them: the page stays on its repository whatever happens to the PRs. */
+  let demoRepos: string[] = [];
   let demoPrOps: NonNullable<PrSnapshot["ops"]> = [];
   let demoSecrets: { name: string; updated: string }[] = [{ name: "DISCORD_BOT_TOKEN", updated: iso(60 * 24 * 3) }, { name: "SLACK_APP_TOKEN", updated: iso(60 * 24 * 3) }, { name: "SLACK_USER_TOKEN", updated: iso(60 * 24 * 3) }];
   const DEMO_IP = "203.0.113.7";
@@ -627,6 +629,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         involvesMe: true,
       },
     ]);
+    demoRepos = [...new Set(demoPrs.map((x) => x.repo))];
 
     settingsView = {
       current: {},
@@ -797,7 +800,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       }
       case "GET /api/status": return ok(status());
       case "GET /api/prs": {
-        const repos = [...new Set(demoPrs.map((x) => x.repo))];
+        const repos = demoRepos;
         const repoUpdatedAt = Object.fromEntries(repos.map((r) => [r, iso(0)]));
         return ok({
           items: demoPrs.map((x) => (x.detailFetchedAt ? x : { ...x, detailFetchedAt: iso(0) })),
@@ -809,7 +812,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         } satisfies PrSnapshot);
       }
       case "POST /api/prs/refresh": {
-        const repos = [...new Set(demoPrs.map((x) => x.repo))];
+        const repos = demoRepos;
         const repoUpdatedAt = Object.fromEntries(repos.map((r) => [r, iso(0)]));
         const snap: PrSnapshot = {
           items: demoPrs.map((x) => (x.detailFetchedAt ? x : { ...x, detailFetchedAt: iso(0) })),
@@ -835,13 +838,13 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         if (hit.mergeable === "CONFLICTING") {
           const note = L("An agent is resolving the conflicts", "Agent 正在解决冲突");
           demoPrs = demoPrs.map((x) => (x.id === prId ? { ...x, merge: { state: "resolving", note, at: iso(0) } } : x));
-          push({ $prs: { items: demoPrs, repos: [...new Set(demoPrs.map((x) => x.repo))], updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
+          push({ $prs: { items: demoPrs, repos: demoRepos, updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
           return ok({ ok: true, waiting: true, message: `${prId}: ${note}` });
         }
         demoPrs = demoPrs.filter((x) => x.id !== prId);
         const msg = L(`Merged ${prId} (${String(b.method ?? "squash")})`, `已合并 ${prId}（${String(b.method ?? "squash")}）`);
         demoPrOps = [{ id: `merge:${prId}`, prId, kind: "merge" as const, state: "done" as const, message: msg, at: iso(0) }, ...demoPrOps].slice(0, 10);
-        push({ $prs: { items: demoPrs, repos: [...new Set(demoPrs.map((x) => x.repo))], updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
+        push({ $prs: { items: demoPrs, repos: demoRepos, updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
         say({ from: "hub", kind: "notice", text: `🔀 ${msg} — ${hit.title}` });
         return ok({ ok: true, message: msg });
       }
@@ -852,7 +855,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         demoPrs = demoPrs.map((x) => (x.id === prId ? { ...x, title } : x));
         const msg = L(`Updated title for ${prId}`, `已更新 ${prId} 标题`);
         demoPrOps = [{ id: `title:${prId}:${Date.now()}`, prId, kind: "action" as const, state: "done" as const, message: msg, at: iso(0) }, ...demoPrOps].slice(0, 10);
-        push({ $prs: { items: demoPrs, repos: [...new Set(demoPrs.map((x) => x.repo))], updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
+        push({ $prs: { items: demoPrs, repos: demoRepos, updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
         return ok({ ok: true, title, message: msg });
       }
       case "POST /api/prs/override": {
@@ -867,17 +870,26 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           staleRcDays: 0,
           ledger: { date: iso(0).slice(0, 10), headSha: x.headSha.slice(0, 9), verdict: nextStatus === "approved" ? "approve" : "changes_requested", summary: reason || `Owner override: ${nextStatus}`, ownerOverride: true, matchesHead: true },
         }));
+        const fixing = nextStatus === "changes_requested" && b.dispatchFix === true;
+        const pr = demoPrs.find((x) => x.id === prId);
+        const id = pr?.activeTask?.action === "fix_review" ? pr.activeTask.id : `T-${String(++taskSeq).padStart(4, "0")}`;
+        if (fixing && pr && pr.activeTask?.id !== id) {
+          const title = L(`Make the requested changes on ${prId}`, `按意见修改 ${prId}`);
+          tasks.unshift({ id, title, agent: "dev", state: "active", host: "linux-box", created: iso(0), started: iso(0), updated: iso(0), cli: "claude", activity: { at: iso(0), step: "gh pr diff", steps: 1 } });
+          demoPrs = demoPrs.map((x) => (x.id === prId ? { ...x, activeTask: { id, title, state: "active", agent: "dev", action: "fix_review", step: "gh pr diff" } } : x));
+          pushStatus();
+        }
         const msg = nextStatus === "approved" ? L(`Marked ${prId} as Approved`, `已将 ${prId} 改为 Approved`) : L(`Marked ${prId} as Request Changes`, `已将 ${prId} 改为 Request Changes`);
         demoPrOps = [{ id: `override:${prId}:${Date.now()}`, prId, kind: "override" as const, state: "done" as const, message: msg, at: iso(0) }, ...demoPrOps].slice(0, 10);
-        push({ $prs: { items: demoPrs, repos: [...new Set(demoPrs.map((x) => x.repo))], updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
-        return ok({ ok: true, message: msg });
+        push({ $prs: { items: demoPrs, repos: demoRepos, updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
+        return ok({ ok: true, message: msg, ...(fixing ? { taskId: id } : {}) });
       }
       case "POST /api/prs/action": {
         const prId = `${String(b.repo ?? "").toLowerCase()}#${Number(b.number)}`;
         const action = String(b.action ?? "review");
         if (action === "cancel_merge") {
           demoPrs = demoPrs.map((x) => (x.id === prId ? { ...x, merge: undefined } : x));
-          push({ $prs: { items: demoPrs, repos: [...new Set(demoPrs.map((x) => x.repo))], updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
+          push({ $prs: { items: demoPrs, repos: demoRepos, updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
           return ok({ ok: true, taskId: "", message: L(`Merge of ${prId} canceled`, `已取消合并 ${prId}`) });
         }
         const id = `T-${String(++taskSeq).padStart(4, "0")}`;
@@ -892,7 +904,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           ...(action === "resolve_conflict_and_merge" ? { merge: { state: "resolving" as const, note: L("An agent is resolving the conflicts", "Agent 正在解决冲突"), at: iso(0), taskId: id } } : {}) });
         const msg = L(`Dispatched ${id}`, `已派发任务 ${id}`);
         demoPrOps = [{ id: `action:${prId}:${Date.now()}`, prId, kind: "action" as const, state: "done" as const, message: msg, taskId: id, at: iso(0) }, ...demoPrOps].slice(0, 10);
-        push({ $prs: { items: demoPrs, repos: [...new Set(demoPrs.map((x) => x.repo))], updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
+        push({ $prs: { items: demoPrs, repos: demoRepos, updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
         pushStatus();
         return ok({ ok: true, taskId: id, message: msg });
       }

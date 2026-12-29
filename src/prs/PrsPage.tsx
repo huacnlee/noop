@@ -68,7 +68,7 @@ import {
   touch,
   usesFormSheet,
 } from "../ui";
-import { cleanTitle, createPrMerge, fieldBox, mergeLabel, prActionOn, prActionOnLabel, PrMergeDialog, prPending, sendPrAction, tellPrOp } from "./merge";
+import { cleanTitle, createPrMerge, fieldBox, markPrAction, mergeLabel, prActionOn, prActionOnLabel, prHeld, PrMergeDialog, prPending, sendPrAction, tellPrOp } from "./merge";
 
 export type PrsHubBridge = {
   prs: () => PrSnapshot;
@@ -628,7 +628,7 @@ export function PrsPage(props: {
   }
 
   async function runAction(pr: PrItem, action: PrActionKind, note = "") {
-    if (busyOp() || untracked(() => prActionOn(pr, action))) return;
+    if (busyOp() || untracked(() => prHeld(b, pr.id) || prActionOn(pr, action))) return;
     busyOp.set(action);
     feedback.set(null);
     try {
@@ -699,7 +699,7 @@ export function PrsPage(props: {
   }
 
   async function submitOverride(pr: PrItem) {
-    if (pendingKindOf(pr.id)) return;
+    if (untracked(() => prHeld(b, pr.id))) return;
     feedback.set(null);
     const status = untracked(overrideTarget);
     const reason = untracked(overrideReason).trim();
@@ -708,10 +708,12 @@ export function PrsPage(props: {
     overrideOpen.set(false);
     overrideReason.set("");
     b.onMarkPrOpPending?.(pr.id, "override");
+    const undoFix = dispatchFix ? markPrAction(pr, "fix_review") : null;
     try {
       const r = await b.api("POST", "/api/prs/override", { repo: pr.repo, number: pr.number, status, reason, dispatchFix });
       if (!r.ok) {
         b.onClearPrOpPending?.(pr.id);
+        undoFix?.();
         const err = String(r.data.error ?? L("Update failed.", "改判失败。"));
         feedback.set({ tone: "danger", text: err });
         b.onToast?.(err, "danger");
@@ -725,6 +727,7 @@ export function PrsPage(props: {
       }
     } catch (e) {
       b.onClearPrOpPending?.(pr.id);
+      undoFix?.();
       const err = e instanceof Error ? e.message : L("Update failed.", "改判失败。");
       feedback.set({ tone: "danger", text: err });
       b.onToast?.(err, "danger");
@@ -732,6 +735,7 @@ export function PrsPage(props: {
   }
 
   function openOverride(pr: PrItem) {
+    if (untracked(() => prHeld(b, pr.id))) return;
     if (usesFormSheet) Keyboard.dismiss(); // the composer's keyboard would cover the sheet
     overrideTarget.set(pr.reviewStatus === "approved" ? "changes_requested" : "approved");
     overrideReason.set("");
@@ -773,7 +777,7 @@ export function PrsPage(props: {
         else if (slot === 2) openOverride(pr);
         else if (slot === 3) detailTab.set("chat");
       } else {
-        if (slot === 1) void runAction(pr, "review");
+        if (slot === 1) { if (!untracked(() => prActionOn(pr, "fix_review"))) void runAction(pr, "review"); }
         else if (slot === 2) openOverride(pr);
         else if (slot === 3 && !pr.isDraft) merge.confirm(pr);
       }
@@ -1217,6 +1221,9 @@ export function PrsPage(props: {
     const conflict = () => pr().mergeable === "CONFLICTING";
     const on = (action: PrActionKind) => prActionOn(pr(), action);
     const solving = () => on("resolve_conflict");
+    const fixing = () => on("fix_review");
+    /** A press is on its way, or the review is being changed: the PR's actions wait. */
+    const held = () => !!busyOp() || prHeld(b, pr().id);
     const ready = () => isPrReadyToMerge(pr());
     const staleRc = () => isStaleRc(pr());
     const hasRisk = () => hasPrRisk(pr());
@@ -1335,12 +1342,12 @@ export function PrsPage(props: {
     /** What the menu leads with: taking a merge request back, or merging a PR nobody approved. */
     const mergeActions = (): MoreAction[] => [
       ...(isPrMergeRequested(pr())
-        ? [{ id: "pr-cancel-merge-item", icon: "x-circle", symbol: "xmark.circle", label: L("Cancel merge", "取消合并"), run: () => void runAction(pr(), "cancel_merge") } as MoreAction]
+        ? [{ id: "pr-cancel-merge-item", icon: "x-circle", symbol: "xmark.circle", label: on("cancel_merge") ? prActionOnLabel("cancel_merge") : L("Cancel merge", "取消合并"), disabled: held() || on("cancel_merge"), run: () => void runAction(pr(), "cancel_merge") } as MoreAction]
         : []),
       ...(!ready() && !conflict() && !pr().isDraft && !merging()
         ? [{
           id: "pr-bypass-merge-item", icon: "git-merge", symbol: "arrow.triangle.merge",
-          label: L("Merge without approval…", "跳过评审直接合并…"), disabled: !!busyOp(), run: () => merge.confirm(pr()),
+          label: L("Merge without approval…", "跳过评审直接合并…"), disabled: held(), run: () => merge.confirm(pr()),
         } as MoreAction]
         : []),
     ];
@@ -1349,11 +1356,11 @@ export function PrsPage(props: {
       { id: "pr-edit-title-item", icon: "pencil", symbol: "pencil", label: L("Edit title…", "修改标题…"), run: () => openEditTitle(pr()) },
       {
         id: "pr-override-btn", icon: "sliders", symbol: "slider.horizontal.3",
-        label: pr().reviewStatus === "approved" ? L("Request changes…", "改为打回…") : L("Approve…", "改为通过…"), run: () => openOverride(pr()),
+        label: pr().reviewStatus === "approved" ? L("Request changes…", "改为打回…") : L("Approve…", "改为通过…"), disabled: held(), run: () => openOverride(pr()),
       },
-      { id: "pr-review-btn", icon: "refresh", symbol: "arrow.clockwise", label: on("review") ? prActionOnLabel("review") : L("Re-review", "重新审查"), disabled: !!busyOp() || on("review"), run: () => void runAction(pr(), "review") },
+      { id: "pr-review-btn", icon: "refresh", symbol: "arrow.clockwise", label: on("review") ? prActionOnLabel("review") : L("Re-review", "重新审查"), disabled: held() || on("review"), run: () => void runAction(pr(), "review") },
       ...(ci().state === "failed" && !conflict()
-        ? [{ id: "pr-fix-ci-btn", icon: "alert-triangle", symbol: "exclamationmark.triangle", label: on("fix_ci") ? prActionOnLabel("fix_ci") : L("Fix CI", "修复 CI"), disabled: !!busyOp() || on("fix_ci"), run: () => void runAction(pr(), "fix_ci") } as MoreAction]
+        ? [{ id: "pr-fix-ci-btn", icon: "alert-triangle", symbol: "exclamationmark.triangle", label: on("fix_ci") ? prActionOnLabel("fix_ci") : L("Fix CI", "修复 CI"), disabled: held() || on("fix_ci"), run: () => void runAction(pr(), "fix_ci") } as MoreAction]
         : []),
     ];
     const openOnGithub = () => void openUrl(pr().url).catch(() => {});
@@ -1483,11 +1490,12 @@ export function PrsPage(props: {
                 glass
                 label={on("review")
                   ? prActionOnLabel("review")
+                  : fixing() ? prActionOnLabel("fix_review")
                   : pr().reviewStatus === "changes_requested"
                     ? L("Re-review", "重新审查")
                     : L("Ask Agent to review", "派 Agent 审查")}
-                loading={on("review")}
-                disabled={!!busyOp() || on("review")}
+                loading={on("review") || fixing()}
+                disabled={held() || on("review") || fixing()}
                 onPress={() => void runAction(pr(), "review")}
               />
             }>
@@ -1495,9 +1503,9 @@ export function PrsPage(props: {
                 role="button"
                 testID="pr-merge-btn"
                 accessibilityLabel={merging() ? L("Merging pull request…", "正在合并 PR…") : L("Merge pull request", "合并 PR")}
-                accessibilityState={{ disabled: merging() || !!busyOp() }}
-                onPress={() => !merging() && !busyOp() && merge.confirm(pr())}
-                activeStyle={merging() || !!busyOp() ? undefined : { transform: [{ scale: 0.98 }], opacity: 0.88 }}
+                accessibilityState={{ disabled: merging() || held() }}
+                onPress={() => !merging() && !held() && merge.confirm(pr())}
+                activeStyle={merging() || held() ? undefined : { transform: [{ scale: 0.98 }], opacity: 0.88 }}
                 focusStyle={focusRing()}
                 style={{
                   minWidth: 92,
@@ -1507,9 +1515,9 @@ export function PrsPage(props: {
                   alignItems: "center",
                   justifyContent: "center",
                   gap: 6,
-                  opacity: merging() || !!busyOp() ? 0.65 : 1,
+                  opacity: merging() || held() ? 0.65 : 1,
                   cursor: "default",
-                  ...liquidGlassButton("success", merging() || !!busyOp()),
+                  ...liquidGlassButton("success", merging() || held()),
                 }}
               >
                 <If when={merging()}>
@@ -1529,7 +1537,7 @@ export function PrsPage(props: {
               glass
               label={on("followup_stale") ? prActionOnLabel("followup_stale") : L("Push to Approve", "派 Agent 推进通过")}
               loading={on("followup_stale")}
-              disabled={!!busyOp() || on("followup_stale")}
+              disabled={held() || on("followup_stale")}
               onPress={() => void runAction(pr(), "followup_stale")}
             />
           </If>
@@ -1541,16 +1549,16 @@ export function PrsPage(props: {
               height: touch ? 34 : 30,
               padding: 2,
               overflow: "hidden",
-              opacity: !!busyOp() && !solving() ? 0.5 : 1,
-              ...liquidGlassButton(solving() ? "secondary" : "primary", !!busyOp() && !solving()),
+              opacity: held() && !solving() ? 0.5 : 1,
+              ...liquidGlassButton(solving() ? "secondary" : "primary", held() && !solving()),
             }}
           >
             <View
               role="button"
               testID="pr-resolve-conflict-btn"
               accessibilityLabel={solving() ? prActionOnLabel("resolve_conflict") : L("Resolve conflicts", "派 Agent 解决冲突")}
-              accessibilityState={{ disabled: !!busyOp() || solving() }}
-              onPress={() => !busyOp() && !solving() && void runAction(pr(), "resolve_conflict")}
+              accessibilityState={{ disabled: held() || solving() }}
+              onPress={() => !held() && !solving() && void runAction(pr(), "resolve_conflict")}
               onMouseEnter={() => splitHover.set("left")}
               onMouseLeave={() => splitHover.set(null)}
               hoverStyle={solving() ? undefined : { backgroundColor: isDark() ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.14)" }}
@@ -1626,7 +1634,7 @@ export function PrsPage(props: {
                   testID="pr-resolve-and-merge-btn"
                   icon="git-merge"
                   label={solving() ? L("Merge once resolved", "解决后合并") : L("Resolve & merge", "解决冲突并合并")}
-                  disabled={!!busyOp() || on("resolve_conflict_and_merge")}
+                  disabled={held() || on("resolve_conflict_and_merge")}
                   onSelect={() => void runAction(pr(), "resolve_conflict_and_merge")}
                 />
               </MenuPanel>
@@ -1648,7 +1656,7 @@ export function PrsPage(props: {
                 alignItems: "center",
                 justifyContent: "center",
                 cursor: "default",
-                ...liquidGlassButton("secondary", !!busyOp()),
+                ...liquidGlassButton("secondary", held()),
               }}
             >
               <Icon name="ellipsis" size={15} tint={colors.text} />
@@ -1667,7 +1675,10 @@ export function PrsPage(props: {
       if (next) props.onSelect(next.id);
     };
 
-    const reasonHint = () => L("Reason (e.g. perf regression, API needs simplification)…", "原因（如：性能回退、Public API 需简化）…");
+    // what is typed here never reaches GitHub as it is
+    const reasonHint = () => (overrideTarget() === "approved"
+      ? L("Note for the team, not posted on GitHub…", "备注，只给团队看，不发到 GitHub…")
+      : L("What to change; an agent words it for the author…", "要改什么，由 Agent 改写后告诉作者…"));
     const titleField = () => (
       <View style={fieldBox()}>
         <BaseInput
@@ -1785,6 +1796,7 @@ export function PrsPage(props: {
             testID: "pr-override-confirm",
             label: L("Apply", "确认"),
             tone: overrideTarget() === "approved" ? "success" : undefined,
+            disabled: held(),
             onPress: () => void submitOverride(pr()),
           }}
         >
@@ -2657,6 +2669,7 @@ export function PrsPage(props: {
                     glass
                     variant={overrideTarget() === "approved" ? "success" : "primary"}
                     label={L("Apply", "确认改判")}
+                    disabled={held()}
                     onPress={() => void submitOverride(pr())}
                   />
                 </View>

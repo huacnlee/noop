@@ -40,15 +40,33 @@ export function tellPrOp(b: PrsHubBridge) {
   if (!s || s.at <= toldAt) return;
   toldAt = s.at;
   if (s.ok && s.gone && s.kind === "merge") mergedHere.update((m) => new Set(m).add(s.prId));
+  // the review was not changed, so nobody was asked to work on it either
+  if (!s.ok && s.kind === "override") for (const key of untracked(sent).keys()) if (key.startsWith(`${s.prId}@`) && key.endsWith(" fix_review")) forget(key);
   b.onToast?.(s.message, s.ok ? "success" : "danger");
 }
 
+/** What is going on with a PR that its own buttons wait for: a press on this device still on its way, or a new review state.
+ *  A kept merge request is not: the owner may still change their mind about it. */
+export function prHeld(b: PrsHubBridge, prId: string): boolean {
+  const kept = b.prs().items.some((x) => x.id === prId && isPrMergeRequested(x));
+  const local = b.pendingPrOps?.()?.[prId]?.kind;
+  return local === "override" || (local === "merge" && !kept) || (b.prs().ops ?? []).some((o) => o.prId === prId && o.kind === "override" && o.state === "running");
+}
+
 /** What was asked for on this device, by PR, head and action, until the PR names the task that took it up. */
-const sent = signal<ReadonlyMap<string, PrActionKind>>(new Map());
+const sent = signal<ReadonlyMap<string, { action: PrActionKind }>>(new Map());
 /** How long to wait for that task: a press the host never got must not lock the button. */
 const TAKE_UP_MS = 120_000;
 const headKey = (pr: PrItem) => `${pr.id}@${pr.headSha} `;
 const forget = (key: string) => sent.update((m) => { const next = new Map(m); next.delete(key); return next; });
+/** `action` was asked for: its button is locked until the host answers for it. Returns the way to take that back. */
+export function markPrAction(pr: PrItem, action: PrActionKind): () => void {
+  const key = headKey(pr) + action, press = { action };
+  sent.update((m) => new Map(m).set(key, press));
+  const undo = () => { if (untracked(sent).get(key) === press) forget(key); };
+  setTimeout(undo, TAKE_UP_MS);
+  return undo;
+}
 /** Another hub, or a sign-out, starts with none of the last one's. */
 export function forgetPrActions() {
   sent.set(new Map());
@@ -58,7 +76,8 @@ export function forgetPrActions() {
 export function prActionOn(pr: PrItem, action: PrActionKind): boolean {
   // a merge is on while its request is, not while the task is: canceled, it can be asked for again
   if (action !== "resolve_conflict_and_merge" && prTaskFor(pr, action)) return true;
-  for (const [key, did] of sent()) if (key.startsWith(headKey(pr)) && coversPrAction(did, action)) return true;
+  if (action === "cancel_merge" && !isPrMergeRequested(pr)) return false;
+  for (const [key, did] of sent()) if (key.startsWith(headKey(pr)) && coversPrAction(did.action, action)) return true;
   return false;
 }
 
@@ -67,17 +86,18 @@ export const prActionOnLabel = (action: PrActionKind) =>
   action === "review" ? L("Reviewing…", "审查中…")
     : action === "fix_ci" ? L("Fixing CI…", "修复 CI 中…")
       : action === "followup_stale" ? L("Following up…", "推进中…")
-        : L("Resolving conflicts…", "解决冲突中…");
+        : action === "fix_review" ? L("Making the changes…", "按意见修改中…")
+          : action === "cancel_merge" ? L("Canceling…", "取消中…")
+            : L("Resolving conflicts…", "解决冲突中…");
 
 /** Asks the team for something on a PR. `text`: what came of it, in words. */
 export async function sendPrAction(b: PrsHubBridge, pr: PrItem, action: PrActionKind, note = ""): Promise<{ ok: boolean; taskId: string; text: string }> {
   if (action === "cancel_merge") forget(`${headKey(pr)}resolve_conflict_and_merge`);
-  if (action === "cancel_merge" || action === "custom") return postPrAction(b, pr, action, note);
-  const key = headKey(pr) + action;
-  sent.update((m) => new Map(m).set(key, action));
-  setTimeout(() => forget(key), TAKE_UP_MS);
+  if (action === "resolve_conflict_and_merge") forget(`${headKey(pr)}cancel_merge`);
+  if (action === "custom") return postPrAction(b, pr, action, note);
+  const undo = markPrAction(pr, action);
   const r = await postPrAction(b, pr, action, note);
-  if (!r.ok) forget(key);
+  if (!r.ok) undo();
   return r;
 }
 
@@ -136,6 +156,7 @@ export function createPrMerge(b: PrsHubBridge, onError?: (text: string | null) =
   async function run(pr: PrItem) {
     if (untracked(() => prPending(b, pr.id))) return;
     onError?.(null);
+    forget(`${headKey(pr)}cancel_merge`);
     const line = untracked(subject).replace(/\s*\n\s*/g, " ").trim(); // one line, though the sheet's field takes pasted breaks
     // the list carries no descriptions: one that has not arrived is left to GitHub's default, not sent as an empty one
     const body = untracked(bodyEdit) ?? (pr.body || (pr.detailFetchedAt ? "" : undefined));
@@ -194,7 +215,8 @@ export function PrMergeDialog(props: { bridge: PrsHubBridge; merge: PrMerge }) {
   const m = props.merge;
   const pr = () => m.pr()!;
   const ready = () => !!m.pr() && isPrReadyToMerge(pr());
-  const merging = () => !!m.pr() && prPending(props.bridge, pr().id) === "merge";
+  const under = () => (m.pr() ? prPending(props.bridge, pr().id) : null);
+  const merging = () => under() === "merge";
   const mergeFields = () => (
     <If when={!!m.pr()}>
       <If when={!ready()}>
@@ -293,7 +315,7 @@ export function PrMergeDialog(props: { bridge: PrsHubBridge; merge: PrMerge }) {
         label: L("Merge", "合并"),
         tone: "success",
         loading: merging(),
-        disabled: !m.subject().trim(),
+        disabled: !m.subject().trim() || !!under(),
         onPress: () => void m.run(pr()),
       }}
     >
@@ -351,7 +373,7 @@ export function PrMergeDialog(props: { bridge: PrsHubBridge; merge: PrMerge }) {
                       : L("Confirm merge", "确认合并"))
               }
               loading={merging()}
-              disabled={!m.subject().trim() || merging()}
+              disabled={!m.subject().trim() || !!under()}
               onPress={() => void m.run(pr())}
             />
           </View>

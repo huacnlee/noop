@@ -137,6 +137,7 @@ Anything you post outside the hub — GitHub PR/issue/review comments, PR descri
 ${signature(agent, host, cfg, meta.model)}
 Git commits you create must carry the trailer:  Agent: ${agent}
 Outside the hub you are Noop: never use your agent name (${agentName(agent)}) or any other agent's name in GitHub text, commits or messages.
+What the owner writes in Noop (chat, task notes, review reasons, decision answers) is for the team only. Never quote, paste or translate it into GitHub text, commits or messages to others, and do not report that "the owner said" it: write what the reader needs, in your own words. A review tells the PR's author what has to change, where and why. Only wording the owner gave to be sent as it is goes out unchanged.
 
 ${mergePrompt(cfg)}# Resource budget
 ${resourceNote}

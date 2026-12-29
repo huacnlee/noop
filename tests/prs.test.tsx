@@ -280,6 +280,46 @@ describe("Pull Requests workspace in the app", () => {
     await app.waitFor("id:prs-filter-merging");
   });
 
+  test("Request Changes with a fix locks the PR's button until its agent is through, and leaves another review possible", async () => {
+    const app = await open("../App.tsx", { network: {}, width: 1280, height: 820, platform: "macos" });
+    await app.waitFor("id:try-demo");
+    await app.press("id:try-demo");
+    await app.waitFor("id:sidebar-prs");
+    await app.press("id:sidebar-prs");
+    await app.waitFor("id:pr-row-longbridge-nsh-8625");
+    await app.press("id:pr-row-longbridge-nsh-8625");
+    const shot = async (name: string) => { if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/${name}.png`); };
+    const requestChanges = async (why: string) => {
+      await app.press("id:pr-more-btn");
+      await app.waitFor("id:pr-override-btn");
+      await app.press("id:pr-override-btn");
+      await app.waitFor("id:pr-override-confirm");
+      await app.type("id:pr-override-reason", why);
+      await app.press("id:pr-override-confirm");
+      await app.waitUntil(() => !app.shows("id:pr-override-confirm"));
+    };
+    await requestChanges("Slower on Android 16");
+    await app.press("id:prs-filter-pending");
+    await app.waitFor("id:pr-row-longbridge-nsh-8625");
+    await app.press("id:pr-row-longbridge-nsh-8625");
+    await app.waitFor("text:Making the changes…");
+    const agent = app.texts("id:pr-active-task-id")[0];
+    await expect(app.press("id:pr-ask-review-btn")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+    await app.keyboard.press("alt+1");
+    await app.wait(50);
+    expect(app.texts("id:pr-active-task-id")[0]).toBe(agent);
+    await shot("fixing-dark");
+    await app.press("id:pr-more-btn");
+    await app.waitFor("id:pr-review-btn");
+    await shot("fixing-menu");
+    await app.press("id:pr-review-btn");
+    await app.waitFor("text:Reviewing…");
+    // in the conversation its row says so as well
+    await app.press("text:Channel");
+    await app.waitFor("id:msg-pr-nsh#8625");
+    expect(app.shows("id:msg-pr-merge-nsh#8625")).toBe(false);
+  });
+
   test("iOS PR detail stays strictly within 390pt viewport without horizontal page overflow", async () => {
     const app = await open("../App.tsx", { network: {}, width: 390, height: 844, platform: "ios" });
     await app.waitFor("id:try-demo");
@@ -499,6 +539,21 @@ describe("Pull requests under a message", () => {
     expect(app.shows("id:prs-list-column")).toBe(false);
     await app.press("Back to Channel");
     await app.waitFor("id:msg-prs");
+  });
+
+  test("a PR whose requested changes an agent is making says so in its row", async () => {
+    const app = await demo({ width: 1280, height: 820, platform: "macos" });
+    await app.press("id:msg-pr-open-nsh#8625");
+    await app.waitFor("id:pr-more-btn");
+    await app.press("id:pr-more-btn");
+    await app.waitFor("id:pr-override-btn");
+    await app.press("id:pr-override-btn");
+    await app.waitFor("id:pr-override-confirm");
+    await app.press("id:pr-override-confirm");
+    await app.waitFor("text:Making the changes…");
+    await app.press("Back to Channel");
+    await app.waitFor("text:Agent on the changes");
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/fixing-row.png`);
   });
 
   test("a merge that asks for no approval says so; keys do not answer a card from under the confirmation", async () => {
