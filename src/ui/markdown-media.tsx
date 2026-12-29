@@ -3,7 +3,7 @@ import type { VideoRef, ViewRef, ViewStyle } from "nsh";
 import { effect, Image, openUrl, signal, Text, untracked, Video, View } from "nsh";
 import type { TextViewDocument, TextViewImage } from "nsh/base";
 import { L } from "../state/i18n";
-import { mediaOf } from "../state/markdown-media";
+import { loadable, mediaOf } from "../state/markdown-media";
 import { Icon } from "./icons";
 import { type MediaItem, MediaMenu, openMedia } from "./media-viewer";
 import { alpha, colors, radius } from "./theme";
@@ -18,8 +18,8 @@ function openIn(doc: TextViewDocument, src: string, from?: ViewRef, at?: number)
 export function MarkdownImage(props: { image: TextViewImage; linked?: boolean; doc: () => TextViewDocument }) {
   let box: ViewRef | undefined;
   const natural = signal<{ width: number; height: number } | null>(null);
-  // a source no image loads from (an email's `cid:`, a path in a repository) shows its alt text, as a failed one does
-  const gone = signal(untracked(() => !/^(https?|data|blob|file):/i.test(props.image.src)));
+  // a source no image loads from shows its alt text, as one that failed does
+  const gone = signal(untracked(() => !loadable(props.image.src)));
   effect(() => {
     const src = props.image.src;
     if (!untracked(gone)) void Image.getSize(src).then((s) => natural.set({ width: s.width, height: s.height }), () => {}); // `onError` says that it failed

@@ -253,7 +253,7 @@ function Pager(props: { items: MediaItem[]; start: number; from?: Box }) {
     position: "absolute", top: "50%", marginTop: -20, [left ? "left" : "right"]: 8, width: 40, height: 40, borderRadius: 20,
     alignItems: "center", justifyContent: "center", backgroundColor: alpha("#000000", 0.45), cursor: "pointer",
   });
-  const inset = (edge: "top" | "right" | "bottom") => 8 + (phone ? safeArea()[edge] : 0);
+  const inset = (edge: "top" | "right") => 8 + (phone ? safeArea()[edge] : 0);
   return (
     <Carousel testID="image-viewer" index={index()} looping={loops} onChange={({ index: i }) => index.set(i)} accessibilityLabel={L("Images", "图片")} style={{ flex: 1 }}>
       <CarouselContent style={{ flex: 1 }}>
@@ -323,7 +323,8 @@ function Pager(props: { items: MediaItem[]; start: number; from?: Box }) {
         </View>
       </If>
       <If when={many}>
-        <View style={{ position: "absolute", bottom: inset("bottom"), alignSelf: "center", paddingHorizontal: 10, height: 24, borderRadius: 12, justifyContent: "center", backgroundColor: alpha("#000000", 0.45), backdropFilter: "blur(12px)" }}>
+        {/* at the top: a video's controls are along the bottom */}
+        <View style={{ position: "absolute", top: inset("top") + (touch ? 8 : 4), alignSelf: "center", paddingHorizontal: 10, height: 24, borderRadius: 12, justifyContent: "center", backgroundColor: alpha("#000000", 0.45), backdropFilter: "blur(12px)" }}>
           <Text style={{ fontSize: 12, color: "#ffffff", fontVariant: ["tabular-nums"] }}>{`${index() + 1} / ${items.length}`}</Text>
         </View>
       </If>

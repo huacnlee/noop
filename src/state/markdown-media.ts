@@ -2,6 +2,9 @@
 import type { TextViewBlock, TextViewDocument, TextViewInline } from "nsh/base";
 import { isVideo } from "./hub";
 
+/** A URL an image loads from: an email's `cid:` or a path in a repository is none. */
+export const loadable = (src: string) => /^(https?|data|blob|file):/i.test(src);
+
 /** The name of the document node that is a video; its `src` attribute is the URL. */
 export const VIDEO = "noop-video";
 
@@ -81,7 +84,7 @@ export function mediaOf(doc: TextViewDocument): { src: string; video: boolean }[
     if (!value || typeof value !== "object") return;
     const n = value as Record<string, unknown> & { type?: string };
     if (n.type === "link") return;
-    if (n.type === "image") out.push({ src: String(n.src), video: false });
+    if (n.type === "image") { if (loadable(String(n.src))) out.push({ src: String(n.src), video: false }); }
     else if (n.type === "custom" && n.name === VIDEO) out.push({ src: String((n.attributes as Record<string, string>).src), video: true });
     else for (const key of ["summary", "content", "children", "items", "head", "rows"]) walk(n[key]);
   };
