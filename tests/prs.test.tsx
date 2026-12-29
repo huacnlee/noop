@@ -280,6 +280,16 @@ describe("Pull Requests workspace in the app", () => {
     expect(app.shows("id:pr-row-longbridge-nsh-8625")).toBe(false);
   });
 
+  test("a merged PR's page keeps its content until the page is gone, not empty behind the closing sheet", async () => {
+    const app = await open("./fixtures/pr-page.tsx", { width: 390, height: 844, platform: "ios" });
+    await app.waitFor("id:pr-merge-btn");
+    await app.press("id:pr-merge-btn");
+    await app.waitFor("id:pr-merge-confirm-btn");
+    await app.press("id:pr-merge-confirm-btn");
+    await app.waitFor("text:page asked to go");
+    expect(app.shows("id:pr-detail-title")).toBe(true);
+  });
+
   test("iOS edits a PR's title and overrides its review in sheets too; Android keeps the centered card", async () => {
     for (const platform of ["ios", "android"] as const) {
       const app = await open("../App.tsx", { network: {}, width: 390, height: 844, platform });

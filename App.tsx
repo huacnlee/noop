@@ -9322,7 +9322,7 @@ function FormDialog(props: {
   const cancelID = props.testID.replace(/-editor$/, "-cancel");
   const noteID = props.noteTestID ?? props.testID.replace(/-editor$/, "-note");
   if (usesFormSheet) return (
-    <FormSheet testID={props.testID} open={props.open} title={props.title} action={props.action} onClose={props.onClose}
+    <FormSheet full testID={props.testID} open={props.open} title={props.title} action={props.action} onClose={props.onClose}
       closeLabel={L("Close", "关闭")} closeTestID={cancelID} note={props.note} noteTestID={noteID}>
       <If when={props.subtitle}>
         <Text testID={`${props.testID}-subtitle`} style={{ fontSize: 14, lineHeight: 20, color: colors.muted, ...(props.mono ? { fontFamily: MONO } : {}) }}>{props.subtitle}</Text>

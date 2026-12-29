@@ -456,10 +456,13 @@ export function PrsPage(props: {
   );
 
   // Preserve selection by domain ID across filter/refresh; auto-select first on wide desktop
+  // By itself, a PR stays open when its state moves it to another filter
+  const alonePr = computed<PrItem | null>(() => (props.alone && snap().items.find((p) => p.id === props.selectedId)) || null);
+  // ...and once it is merged or closed, its page keeps showing it until the page is gone: not empty behind a closing sheet
+  let lastAlone: PrItem | null = null;
   const current = computed<PrItem | null>(() => {
     const id = props.selectedId;
-    // by itself, a PR stays open when its state moves it to another filter
-    if (props.alone) return snap().items.find((p) => p.id === id) ?? null;
+    if (props.alone) return (lastAlone = alonePr() ?? lastAlone);
     if (!props.wide) return null;
     const list = filtered();
     if (id) {
@@ -482,7 +485,7 @@ export function PrsPage(props: {
   let shown = false;
   effect(() => {
     if (!props.alone) return;
-    if (current()) shown = true;
+    if (alonePr()) shown = true;
     else if (shown) { shown = false; untracked(() => props.onGone?.()); }
   });
 
@@ -1789,6 +1792,7 @@ export function PrsPage(props: {
           {mergeFields()}
         </FormSheet>
         <FormSheet
+          full
           testID="pr-edit-title-dialog"
           open={editTitleOpen()}
           onClose={() => editTitleOpen.set(false)}
