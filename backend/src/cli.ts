@@ -10,7 +10,7 @@ import {
   type Cfg, type HostBeat, P, ROOT, _commitPush, _pull, agentName, asText, chooseCli, claim, commitPush, guardMemory, heartbeat, hostCaps, hostName, journal,
   atFollowupLimit, list, loadConfig, locked, lastSeen, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, benchRunning, benchSlots, benchTasks, isBench, pull, readDoc, remember, workerDisabled, writeDoc,
 } from "./core";
-import { amendDecision, closeDecision, commitWithdrawal, IGNORE, ignoreDecision, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision, isWithdrawn, tellWithdrawn, withdrawDecision } from "./decisions";
+import { amendDecision, closeDecision, commitWithdrawal, IGNORE, ignoreDecision, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision, isWithdrawn, judge, tellWithdrawn, withdrawDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
 import { type Brief, briefFor } from "./briefing";
 import { startScopes } from "./scope";
@@ -34,7 +34,7 @@ import { githubStarved } from "./github";
 import { prMergeCmd, pushCmd } from "./merge";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
-import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, onSettingsSaved, startServer, status as hubStatus } from "./server";
+import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, onAnswer, onSettingsSaved, startServer, status as hubStatus } from "./server";
 import { addFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, ClaudeModel, FallbackModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
 import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
@@ -564,15 +564,29 @@ const CORRECTION = /^## Owner correction to /m; // decisions.ts amendDecision
 
 /** Chat answers are dropped from the on-disk queue only after the loop: a restart mid-loop hands them to the next daemon
  * (a card already answered is not answered twice), and one that throws is not replayed every tick. */
-async function handleReplies(cfg: Cfg, host: string) {
-  const queued = pendingInbound();
-  try { await answerReplies(cfg, host, queued); } finally { ackInbound(queued.length); }
+export function handleReplies(cfg: Cfg, host: string): Promise<void> {
+  // one at a time: a tick and an answer that just came in would both take the same queue
+  return replying = replying.catch(() => {}).then(async () => {
+    const queued = pendingInbound();
+    try { await answerReplies(cfg, host, queued); } finally { ackInbound(queued.length); }
+  });
 }
+let replying: Promise<void> = Promise.resolve();
 
 async function answerReplies(cfg: Cfg, host: string, queued: ReturnType<typeof pendingInbound>) {
   const open = openDecisionIds();
   const judged = recentJudgeIds();
   const replies = [...queued, ...await pollReplies(cfg, new Set([...open, ...judged, ...pendingLoginIds()]))];
+  /** Close a card and send its task on its way; false when the card is gone by now (withdrawn, or answered twice).
+   *  A sync that fails must not lose the answer: it is applied here and goes up with the next commit. */
+  const settle = (id: string, close: () => boolean, line: string) => locked(async () => {
+    const synced = (e: unknown) => console.error(`answer ${id}: sync failed, the next commit carries it: ${e}`);
+    await _pull().catch(synced);
+    if (!close()) return false;
+    journal(host, line);
+    await _commitPush(`[${host}] answer ${id}`).catch(synced);
+    return true;
+  });
   for (const r of replies) {
     if (r.id.startsWith("P-")) {
       if (resolveProposals(r.id, r.answer, `owner(${r.source})`)) {
@@ -593,13 +607,9 @@ async function answerReplies(cfg: Cfg, host: string, queued: ReturnType<typeof p
       } else await handleOwnerMessage(r.answer, undefined, true);
       continue;
     }
-    if (open.has(r.id) && r.answer.trim() === IGNORE) {
-      ignoreDecision(r.id, `owner(${r.source})`);
-      journal(host, `🙈 ${r.id} owner ignored it`);
+    if (open.has(r.id) && r.answer.trim() === IGNORE && await settle(r.id, () => ignoreDecision(r.id, `owner(${r.source})`), `🙈 ${r.id} owner ignored it`)) {
       await notify(L(`Ignored ${r.id}: the task continues, the agent decides and will not ask again`, `已忽略 ${r.id}：任务继续，由 agent 自己判断，不再追问`), cfg);
-    } else if (open.has(r.id)) {
-      closeDecision(r.id, r.answer, `owner(${r.source})`);
-      journal(host, `✔ ${r.id} owner answered via ${r.source}: ${r.answer}`);
+    } else if (open.has(r.id) && await settle(r.id, () => closeDecision(r.id, r.answer, `owner(${r.source})`), `✔ ${r.id} owner answered via ${r.source}: ${r.answer}`)) {
       await notify(L(`Got ${r.id}: ${r.answer} — task requeued`, `收到 ${r.id}：${r.answer} — 任务已重新排队`), cfg);
     } else if (wordsToAnsweredCard(r.id, r.answer) && !/^override\b/i.test(r.answer)) {
       // words to a card answered in the meantime (or from another channel): a new message about it, not a duplicate answer
@@ -1158,6 +1168,14 @@ function maybeSupervise(cfg: Cfg, host: string) {
   try { supervise(cfg, host, undefined, undefined, undefined, withdrawnCards); } catch (e) { journal(host, `💥 supervisor: ${e}`); }
 }
 
+/** What an open card asks, to tell whether it changed while the judge read it; "" once it is closed. */
+function cardAsks(id: string): string {
+  const f = P("decisions", "open", `${id}.md`);
+  if (!existsSync(f)) return "";
+  const { meta, body } = readDoc(f);
+  return JSON.stringify([meta.question, meta.options, meta.recommendation, body]);
+}
+
 export async function tick(cfg: Cfg, background = false) {
   const host = hostName(cfg);
   // first thing: a measurement whose process died (or overran) must not leave the other agents paused (backend/src/bench.ts)
@@ -1196,7 +1214,15 @@ export async function tick(cfg: Cfg, background = false) {
       .filter((m) => !m.held && m.kind !== "proposals").map((m) => m.id)];
     for (const id of new Set(toRoute)) {
       if (!require("node:fs").existsSync(P("decisions", "open", `${id}.md`))) continue;
-      await locked(async () => { await _pull(); await routeDecision(id, cfg, host); await _commitPush(`[${host}] route ${id}`); });
+      // the judge thinks for minutes when accounts are out of quota: outside the lock, or the owner's answers and chat wait for it
+      const asked = cardAsks(id);
+      const verdict = await judge(id, cfg);
+      await locked(async () => {
+        await _pull();
+        if (cardAsks(id) !== asked) return; // answered, or its task asks something new: that card is judged on the next tick
+        await routeDecision(id, cfg, host, verdict);
+        await _commitPush(`[${host}] route ${id}`);
+      });
     }
   }
   // resource governor: disk first, then adaptive parallelism
@@ -1545,6 +1571,8 @@ async function daemon(cfg: Cfg) {
     } finally { chatNow = null; }
     logBrain(m, out, got);
   });
+  // an answer is handled as it comes in, not after the planner and the judge of the current tick are done
+  if (isPrimary(cfg, host)) onAnswer(() => void track(handleReplies(loadConfig(), host).then(wakeDaemon).catch((e) => console.error("answer failed", e))));
   startScopes(); // before the recovery below: it ends agents a killed daemon left running
   await locked(async () => { // recover tasks this host was running when it died/restarted
     await _pull();
