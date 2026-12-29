@@ -15,7 +15,7 @@
  *   6. Concise "How we got here" timeline.
  *   7. Balanced single-row bottom action bar with numbered shortcuts (`1 / 2 / 3`) that never wraps.
  */
-import type { InputRef, ViewStyle } from "nsh";
+import type { InputRef, TextStyle, ViewStyle } from "nsh";
 import { cleanup, computed, effect, Image, Keyboard, keyboardFrame, keymap, List, openUrl, reduceMotion, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Dialog, Input as BaseInput, Menu, Submenu, TextView } from "nsh/base";
 import { parseHubMarkdown } from "../state/markdown";
@@ -1589,6 +1589,10 @@ export function PrsPage(props: {
     };
 
     // ---- The dialogs' fields: in the system sheet on iOS (`FormSheet`), in a centered card elsewhere
+    // the sheet's follow iOS's grouped forms: a quiet header, inset to the text of the field under it
+    const fieldLabel = (): TextStyle => usesFormSheet
+      ? { fontSize: 13, lineHeight: 18, color: colors.muted, paddingHorizontal: 16 }
+      : { fontSize: 13, fontWeight: "600", color: colors.text };
     const mergeFields = () => (
       <>
         <If when={!ready()}>
@@ -1614,16 +1618,16 @@ export function PrsPage(props: {
           </View>
         </If>
         <View style={{ gap: 6 }}>
-          <Text style={{ fontSize: usesFormSheet ? 14 : 13, fontWeight: "600", color: colors.text }}>
+          <Text style={fieldLabel()}>
             {L("Commit message", "提交标题")}
           </Text>
           <View
             style={{
-              borderRadius: 10,
+              borderRadius: usesFormSheet ? 20 : 10,
               borderCurve: "continuous",
               backgroundColor: isDark() ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)",
-              paddingHorizontal: 12,
-              ...(usesFormSheet ? { paddingVertical: 11 } : { height: 36, justifyContent: "center" }),
+              paddingHorizontal: usesFormSheet ? 16 : 12,
+              ...(usesFormSheet ? { paddingVertical: 13 } : { height: 36, justifyContent: "center" }),
             }}
           >
             <BaseInput
@@ -1651,16 +1655,16 @@ export function PrsPage(props: {
 
         <If when={mergeMethod() !== "rebase"}>
           <View style={{ gap: 6 }}>
-            <Text style={{ fontSize: usesFormSheet ? 14 : 13, fontWeight: "600", color: colors.text }}>
+            <Text style={fieldLabel()}>
               {L("Extended description", "详细说明")}
             </Text>
             <View
               style={{
-                borderRadius: 10,
+                borderRadius: usesFormSheet ? 20 : 10,
                 borderCurve: "continuous",
                 backgroundColor: isDark() ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)",
-                paddingHorizontal: 12,
-                paddingVertical: 10,
+                paddingHorizontal: usesFormSheet ? 16 : 12,
+                paddingVertical: usesFormSheet ? 13 : 10,
               }}
             >
               <BaseInput
@@ -1691,11 +1695,11 @@ export function PrsPage(props: {
     const titleField = () => (
       <View
         style={{
-          borderRadius: 10,
+          borderRadius: usesFormSheet ? 20 : 10,
           borderCurve: "continuous",
           backgroundColor: isDark() ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)",
-          paddingHorizontal: 12,
-          paddingVertical: 10,
+          paddingHorizontal: usesFormSheet ? 16 : 12,
+          paddingVertical: usesFormSheet ? 13 : 10,
         }}
       >
         <BaseInput
@@ -1780,6 +1784,7 @@ export function PrsPage(props: {
           action={{
             testID: "pr-merge-confirm-btn",
             label: L("Merge", "合并"),
+            tone: "success",
             loading: merging(),
             disabled: !mergeSubjectDraft().trim(),
             onPress: () => void runMerge(pr(), { subject: mergeSubjectDraft(), body: mergeBodyDraft() }),
@@ -1815,6 +1820,7 @@ export function PrsPage(props: {
           action={{
             testID: "pr-override-confirm",
             label: L("Apply", "确认"),
+            tone: overrideTarget() === "approved" ? "success" : undefined,
             onPress: () => void submitOverride(pr()),
           }}
         >
