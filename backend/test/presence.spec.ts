@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { idleMsFrom, ownerActive } from "../src/presence";
+import { idleMs, idleMsFrom, ownerActive } from "../src/presence";
 import { allowedParallel, heldForOwner } from "../src/resources";
 
 // huacnlee-macbook at 2026-12-29 22:07: two agents building, an iOS simulator starting, the owner scrolling a list.
@@ -9,6 +9,16 @@ const cfg = { host: { max_parallel: 20 } } as any;
 test("idle time comes from the HIDIdleTime line, in nanoseconds", () => {
   expect(idleMsFrom('  |   "HIDIdleTime" = 10252963083\n')).toBe(10252);
   expect(idleMsFrom("")).toBeNull();
+});
+
+test("a query that times out keeps the last known input, which goes on ageing", () => {
+  const t = Date.now() + 86_400_000; // past anything cached
+  const line = (ms: number) => () => `"HIDIdleTime" = ${ms * 1e6}`;
+  expect(idleMs(t, line(5_000))).toBe(5_000);
+  expect(idleMs(t + 10_000, line(0))).toBe(15_000); // cached for 30 s
+  expect(idleMs(t + 60_000, () => "")).toBe(65_000);
+  expect(idleMs(t + 700_000, () => "")).toBe(705_000);
+  expect(idleMs(t + 800_000, line(1_000))).toBe(1_000);
 });
 
 test("the owner counts as present for ten minutes after the last input, on a Mac that is not unattended", () => {
