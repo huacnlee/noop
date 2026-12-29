@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { type Cfg, AGENT_CLIS, L, P, allowedClis, cliName, failoverAllowed, hm, hostName, journal, setBeatAccounts, HOME_DIR } from "./core";
 import { notify } from "./notify";
 import { cachedSecrets, secretsLoaded, sharedSecrets } from "./secrets";
+import { serverNow } from "./sync";
 
 const HOME = join(HOME_DIR, "accounts");
 const STATE = join(HOME, "state.json");
@@ -15,7 +16,7 @@ const STATE = join(HOME, "state.json");
 export type Account = { cli: string; name: string; dir: string; default?: boolean; auth?: "oauth" | "api";
   /** A named account from Settings → Keys: the <NAME> of its CLAUDE_ACCOUNT_<NAME>_* keys. */ shared?: string };
 type AState = { cooldown_until?: string; needs_login?: boolean; last_error?: string; login_id?: string; token?: string; cred?: number; told?: string; login_fails?: number; login_tried?: number; key?: string;
-  /** When the cooldown was last set: compared with the owner's switch-on time (AccountPref.on_at). */ limited_at?: string };
+  /** When the cooldown was last set, on the server's clock: compared with the owner's switch-on time (AccountPref.on_at). */ limited_at?: string };
 type State = { accounts: Record<string, AState>; seq: number; alerted?: Record<string, string>; modes?: Record<string, AuthMode> };
 
 const load = (): State => (existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : { accounts: {}, seq: 0 });
@@ -456,7 +457,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
   const sharedToken = kind === "auth" && !gateway && !!st.key;
   if (kind === "quota") {
     st.cooldown_until = quotaCooldownUntil(st.cooldown_until, output);
-    st.limited_at = new Date().toISOString();
+    st.limited_at = serverNow().toISOString();
     journal(host, `${key(a)} hit usage limit → cooldown until ${hm(st.cooldown_until)}`);
     if (st.told !== st.cooldown_until) {
       st.told = st.cooldown_until;
@@ -479,7 +480,7 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     // the account forever (L-0288…L-0310 for claude, L-0019…L-0073 for a codex gateway).
     st.needs_login = false;
     st.cooldown_until = new Date(Date.now() + 60 * 60_000).toISOString();
-    st.limited_at = new Date().toISOString();
+    st.limited_at = serverNow().toISOString();
     const day = new Date().toISOString().slice(0, 10);
     if (st.told !== `gateway:${day}`) {
       st.told = `gateway:${day}`;

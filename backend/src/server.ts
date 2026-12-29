@@ -28,6 +28,7 @@ import { localStore } from "./brain";
 import { type Brief, briefFeedback } from "./briefing";
 import { ensureWebClient } from "./webclient";
 import { localSecretList, localSecretPut, localSecretReveal } from "./secrets";
+import { serverNow } from "./sync";
 import { checkSlack, OLD_MARK, SLACK_MANIFEST, slackOn, slackStatus } from "./slack";
 import { DISCORD_PERMISSIONS, discordRules, discordStatus } from "./discord";
 import { type McpServer, mcpProblem, mcpServers } from "../../src/state/mcp-servers";
@@ -407,7 +408,7 @@ export function accountPrefsPatch(v: unknown): Record<string, unknown> {
 }
 
 /** Stamp the accounts this save switches back on, so every machine forgets the limit each hit before (accounts.ts, dropOldLimits). */
-export function stampSwitchedOn(cur: unknown, patch: Record<string, any>, now = new Date()): Record<string, any> {
+export function stampSwitchedOn(cur: unknown, patch: Record<string, any>, now = serverNow()): Record<string, any> {
   const was = (cur ?? {}) as Record<string, any>;
   return Object.fromEntries(Object.entries(patch).map(([n, p]) => [n, p.enabled === true && was[n]?.enabled === false ? { ...p, on_at: now.toISOString() } : p]));
 }
