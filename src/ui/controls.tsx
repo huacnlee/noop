@@ -280,6 +280,43 @@ export function IconButton(props: {
 }
 
 /**
+ * Closes a dialog or the settings, at the end of the header: a quiet filled circle. A dialog gives its first control
+ * the focus as it opens, often this one, so the ring is the keyboard's only: a click that opens the dialog shows none.
+ */
+export function CloseButton(props: { label: string; shortcut?: string; onPress: () => void; testID?: string }) {
+  return (
+    <View
+      role="button"
+      testID={props.testID}
+      accessibilityLabel={props.label}
+      onPress={() => props.onPress()}
+      tooltip={touch ? undefined : <Tooltip label={props.label} shortcut={props.shortcut} />}
+      hitSlop={(size.control - size.close) / 2}
+      hoverStyle={wash(fill.hover)}
+      activeStyle={{ ...wash(fill.press), transform: [{ scale: give.control }] }}
+      focusVisibleStyle={focusRing()}
+      style={{
+        width: size.close,
+        height: size.close,
+        flexShrink: 0,
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: size.close / 2,
+        borderWidth: 1,
+        borderColor: "transparent",
+        cursor: "default",
+        transitionProperty: "background-color, transform",
+        transitionDuration: duration.settle,
+        transitionTimingFunction: "ease-out",
+        ...wash(fill.rest),
+      }}
+    >
+      <Icon name="close" size={touch ? 16 : 14} tint={colors.text} />
+    </View>
+  );
+}
+
+/**
  * An icon button's glyph: when it swaps (copy → check), the new one pops in from a little smaller. A single icon is kept and re-scaled
  * in place: swapping keyed children let the outgoing glyph linger beside the incoming one, so copy and check showed overlapped.
  */

@@ -10,6 +10,7 @@ import {
   colors,
   Count,
   font,
+  CloseButton,
   IconButton,
   Indicator,
   Input,
@@ -70,11 +71,13 @@ function Preview() {
         <Group title="IconButton · md, sm, selected, disabled, send">
           <IconButton icon="sidebar" label="Show sidebar" shortcut="⌘B" onPress={() => {}} />
           <IconButton icon="sliders" label="Settings" selected onPress={() => {}} />
-          <IconButton icon="close" label="Close" shortcut="Esc" onPress={() => {}} />
           <IconButton size="sm" icon="copy" label="Copy" onPress={() => {}} />
           <IconButton size="sm" icon="reply" label="Reply" onPress={() => {}} />
           <IconButton disabled icon="trash" label="Delete" onPress={() => {}} />
           <IconButton variant="primary" icon="arrow-up" label="Send" shortcut="Enter" onPress={() => {}} />
+        </Group>
+        <Group title="CloseButton">
+          <CloseButton label="Close" shortcut="Esc" onPress={() => {}} />
         </Group>
         <Group title="Input · with a md button">
           <Input value={text()} onChange={text.set} placeholder="Channel name" style={{ width: 320 }} />
