@@ -155,6 +155,8 @@ describe("Pull Requests workspace in the app", () => {
     await app.waitFor("id:pr-row-longbridge-gpui-kit-5259");
     await app.press("id:pr-row-longbridge-gpui-kit-5259");
     await app.waitFor("id:pr-risk-banner");
+    // The banner says what the review wrote, with no label of its own in front that could contradict it
+    expect(app.shows("text:/Public API change —|涉及 Public API 变更/")).toBe(false);
     await app.waitFor("id:pr-followup-stale-btn");
 
     // Switch back to nsh → non-Approved PR (#8559) lives under Review tab, hides green Merge button and requires explicit bypass via ··· menu

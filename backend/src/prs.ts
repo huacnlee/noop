@@ -207,9 +207,19 @@ function shaMatches(recorded: string | undefined, current: string): boolean {
   return a.length >= 7 && (b.startsWith(a) || a.startsWith(b));
 }
 
-const NO_API_RE = /\bno\s+(?:public\s+)?api(?:\s+change)?\b|无\s*(?:public\s*)?api\s*(?:变更|改动)|api:\s*none/i;
+/** Ways a review says the public API stays as it is: "No new public API", "Public API: none", "no source/API change", "无公开 API 变化", "公开 API 不变". */
+const NO_API_RE = new RegExp([
+  String.raw`\b(?:no|without)\s+(?:(?:any|new|added|other|further|additional|app-facing)\s+)*(?:[\w-]+\s*\/\s*)*(?:public\s+api|api|pub\s+(?:name|item)s?)\b`,
+  String.raw`\bapi\b[^\n:：]{0,24}[:：]\s*\**\s*(?:none\b(?!\s+of)|no(?=\s*(?:$|[\n.,;(—-]|changes?\b|new\b|additions?\b))|n\/a|unchanged|无|没有)`,
+  String.raw`\bapi\s+(?:is\s+|stays\s+)?unchanged\b|\bapi\s+does\s+not\s+change\b`,
+  String.raw`(?:无|没有|未)(?:新增|新的|变更|改动|改变|增加|引入|涉及|任何|公开|对外|public|[\s/、或])*api`,
+  String.raw`不(?:涉及|改变|影响)(?:任何|公开|对外|public|\s)*api`,
+  String.raw`api\s*(?:不变|没变|没有变|无变|未变)`,
+].join("|"), "i");
 const API_CHANGE_RE = /\bpublic\s+api\b|\bnew\s+pub\b|\bapi\s+(?:card|shape|change|addition|breaking)\b|新增\s*(?:public\s*)?api|公开\s*api/i;
-const PERF_REGRESSION_RE = /(?:regression|slower|性能回退|变慢|zero\s+regression|not\s+accepted|costs?\s*\+|peak\s+memory|instructions\s*\+|could\s+not\s+measure|未实测)/i;
+const PERF_REGRESSION_RE = /(?:important\s*\(perf|important:[^\n]*\+\d+(?:\.\d+)?\s*%|regression|slower|性能回退|变慢|zero\s+regression|not\s+accepted|costs?\s*\+|peak\s+memory|instructions\s*\+|could\s+not\s+measure|未实测)/i;
+/** Words that match PERF_REGRESSION_RE and report no slowdown: a "regression test", "not a regression", "没有变慢". */
+const PERF_HARMLESS_RE = /\bregression[\s-]+(?:pixel\s+)?(?:tests?|fixtures?|coverage)\b|\bnot\s+a\s+regression\b|\bzero[\s-]+regression\s+rule\b|\b(?:not|no(?:\s+(?:case|row|shape|file)s?)?)\s+slower\b|\bpeak\s+memory\s+(?:is\s+)?(?:equal|unchanged|the\s+same|level|at\s+or\s+below)\b|(?:无|没有|未见?)(?:任何|场景|性能|\s)*(?:变慢|回退)/gi;
 const PERF_CLEAN_RE = /\b0\s+of\s+\d+\s+files?\s+slower\b|\ball\s+shapes\s*[≤<=]\s*main\b|无性能回退|no\s+(?:perf(?:ormance)?\s+)?regression/i;
 
 /** Parse `reviews/<owner>__<repo>#<n>.md` into the latest entry, all rounds, private report paths, and API/perf/security signals. */
@@ -219,6 +229,8 @@ export function parseReviewLedger(content: string, currentHeadSha: string): {
   reportPaths: string[];
   risks: PrRiskFlags;
   unreviewedHead?: boolean;
+  /** The entry `risks` were read from: an older round says nothing about what a later head changed. */
+  latestText?: string;
 } {
   const risks: PrRiskFlags = { apiChange: false, perfRegression: false };
   const rawSections = content.split(/^##\s+/m).slice(1);
@@ -285,24 +297,26 @@ export function parseReviewLedger(content: string, currentHeadSha: string): {
   // Latest decisive entry (or latest entry if none decisive)
   const latest = [...entries].reverse().find((e) => e.verdict !== "note") ?? entries.at(-1);
   if (latest) {
-    const latestText = latest.raw;
-    if (API_CHANGE_RE.test(latestText) && !NO_API_RE.test(latestText)) {
+    // The heading names the task, head and verdict, so it can raise a flag but is never the text shown for it.
+    const [heading = "", ...lines] = latest.raw.split("\n");
+    const saysApi = (l: string) => API_CHANGE_RE.test(l);
+    const saysSlower = (l: string) => PERF_REGRESSION_RE.test(l.replace(PERF_HARMLESS_RE, ""));
+    const shown = (l?: string) => l?.replace(/^-\s*/, "").trim().slice(0, 140);
+    if (!NO_API_RE.test(latest.raw) && [heading, ...lines].some(saysApi)) {
       risks.apiChange = true;
-      const line = latestText.split("\n").find((l) => API_CHANGE_RE.test(l) && !NO_API_RE.test(l));
-      risks.apiSummary = line?.replace(/^-\s*/, "").trim().slice(0, 140);
+      risks.apiSummary = shown(lines.find(saysApi));
     }
-    if (PERF_REGRESSION_RE.test(latestText) && !PERF_CLEAN_RE.test(latestText)) {
+    if (!PERF_CLEAN_RE.test(latest.raw) && [heading, ...lines].some(saysSlower)) {
       risks.perfRegression = true;
-      const line = latestText.split("\n").find((l) => PERF_REGRESSION_RE.test(l) && !PERF_CLEAN_RE.test(l));
-      risks.perfSummary = line?.replace(/^-\s*/, "").trim().slice(0, 140);
+      risks.perfSummary = shown(lines.find(saysSlower));
     }
     if (latest.matchesHead && !/NOT REVIEWED YET/i.test(latest.raw)) unreviewedHead = false;
   }
 
   const rounds = entries.map(({ raw: _, ...e }) => e).reverse().slice(0, 6);
   if (!latest) return { rounds, reportPaths: [...reportPaths], risks, unreviewedHead };
-  const { raw: _, ...entry } = latest;
-  return { entry, rounds, reportPaths: [...reportPaths], risks, unreviewedHead };
+  const { raw: latestText, ...entry } = latest;
+  return { entry, rounds, reportPaths: [...reportPaths], risks, unreviewedHead, latestText };
 }
 
 /** Also inspect PR body for explicit `## Public API` sections or slower perf rows when ledger didn't explicitly clear them. */
@@ -311,9 +325,10 @@ export function detectBodyRisks(body: string, base: PrRiskFlags, ledgerText = ""
   const ledgerClearsApi = NO_API_RE.test(ledgerText);
   if (!risks.apiChange && !ledgerClearsApi) {
     const apiSec = body.match(/^#{1,3}\s*Public API[^\n]*\n([\s\S]*?)(?=^#{1,3}\s|$)/im)?.[1]?.trim() ?? "";
-    if (apiSec && !/^(?:none|n\/a|无|no public api(?:\s+change)?\.?)$/i.test(apiSec.replace(/^[-*]\s*/, "").trim())) {
+    const first = apiSec.split("\n")[0].replace(/^[-*]\s*/, "").trim();
+    if (first && !NO_API_RE.test(first) && !/^\**(?:none\b(?!\s+of)|n\/a|unchanged|no(?:\s+(?:new\s+names?|changes?))?\W*$|无|没有)/i.test(first)) {
       risks.apiChange = true;
-      risks.apiSummary = apiSec.split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 140);
+      risks.apiSummary = first.slice(0, 140);
     }
   }
   return risks;
@@ -720,7 +735,7 @@ export function normalizePrNode(
   const parsedLedger = ledgerRaw
     ? parseReviewLedger(ledgerRaw, headSha)
     : { rounds: [], reportPaths: [], risks: { apiChange: false, perfRegression: false } };
-  const risks = detectBodyRisks(body, parsedLedger.risks, ledgerRaw ?? "");
+  const risks = detectBodyRisks(body, parsedLedger.risks, parsedLedger.latestText);
 
   const resolved = resolveReviewStatus({
     author,

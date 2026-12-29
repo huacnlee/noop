@@ -1979,8 +1979,7 @@ export function PrsPage(props: {
                 <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
                   <View style={{ marginTop: 2 }}><Icon name="shield-alert" size={15} tint={colors.warn} /></View>
                   <Text style={{ flex: 1, fontSize: 13.5, lineHeight: 20, color: colors.text }}>
-                    <Text style={{ fontWeight: "600", color: colors.warn }}>{L("Public API change — ", "涉及 Public API 变更：")}</Text>
-                    {cleanProse(pr().risks.apiSummary || L("Confirm the API surface is necessary before merging.", "合并前请确认 API 设计是否必要且简洁。"))}
+                    {cleanProse(pr().risks.apiSummary || L("Changes the public API: confirm it is needed before merging.", "有公开 API 变更，合并前请确认是否必要。"))}
                   </Text>
                 </View>
               </If>
@@ -1988,8 +1987,7 @@ export function PrsPage(props: {
                 <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
                   <View style={{ marginTop: 2 }}><Icon name="gauge" size={15} tint={colors.danger} /></View>
                   <Text style={{ flex: 1, fontSize: 13.5, lineHeight: 20, color: colors.text }}>
-                    <Text style={{ fontWeight: "600", color: colors.danger }}>{L("Performance concern — ", "性能回退警示：")}</Text>
-                    {cleanProse(pr().risks.perfSummary || L("Slower path or unmeasured hot path noted in review.", "评审中发现变慢或未实测热路径。"))}
+                    {cleanProse(pr().risks.perfSummary || L("The review found a slower or unmeasured path.", "评审发现有变慢或没有实测的路径。"))}
                   </Text>
                 </View>
               </If>
