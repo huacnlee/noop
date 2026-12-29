@@ -96,6 +96,8 @@ import {
   type IconName,
   isDark,
   noBackdropBlur,
+  macPaneFill,
+  macWindowBase,
   paneGlassEdge,
   radius,
   scrollbarTheme,
@@ -821,25 +823,25 @@ function AppearanceSegments(props: { glass?: boolean; testID: string }) {
 const LIST_FADE = 14;
 /** Shared edge for controls and grouped settings surfaces. */
 const surfaceEdge = () => colors.line;
-/** The desktops whose window has a system material behind it (`nsh.json` `window.backdrop`): macOS's sidebar material,
- * Windows 11's Acrylic. */
+/** The desktops whose surfaces are drawn for a window with a material behind it. Only Windows 11 keeps one (Acrylic);
+ * macOS drops it when the app starts. */
 const windowMaterial = hasWindow && (platform.os === "macos" || platform.os === "windows");
 /**
- * The chat as a floating pane on the window's glass (macOS, wide): inset from the window's top, right and bottom
+ * The chat as a floating pane on the window's base (macOS, wide): inset from the window's top, right and bottom
  * edges (and its left with the sidebar folded) as far as the sidebar's header is from the top, with corners nested in the window's. The
- * card is a pane of clear Liquid Glass under a wash of the page's color: the window's material (the desktop blurred
- * through it) still shows, and the channel reads as the same page as the opaque ones; a faint hairline rim marks its edge.
+ * card has a plain fill (`macPaneFill`), and a faint hairline rim marks its edge.
  */
 const paneGlass = (): ViewStyle => {
-  const glass = platform.os === "macos";
-  // Nex-grade directional specular edge over clear Liquid Glass on macOS; clean thin wash on Windows Acrylic.
-  const rim = alpha(colors.text, glass ? (isDark() ? 0.08 : 0.05) : (isDark() ? 0.12 : 0.08));
+  const mac = platform.os === "macos";
+  // Nex-grade directional specular edge on macOS, with no glass under it: a pane-sized one is blurred again on every
+  // frame of a scroll. Clean thin wash on Windows Acrylic.
+  const rim = alpha(colors.text, mac ? (isDark() ? 0.08 : 0.05) : (isDark() ? 0.12 : 0.08));
   return {
     marginTop: sidebarInset, marginRight: sidebarInset, marginBottom: sidebarInset,
     borderRadius: 12, borderTopLeftRadius: 12, borderBottomLeftRadius: 12, borderTopRightRadius: 12, borderBottomRightRadius: 12,
     borderCurve: "continuous",
-    borderWidth: glass ? 0 : 1, borderLeftWidth: glass ? 0 : 1, borderColor: rim, borderLeftColor: rim,
-    ...(glass ? { backgroundColor: alpha(colors.background, isDark() ? 0.6 : 0.7), glassEffect: "clear", boxShadow: paneGlassEdge() }
+    borderWidth: mac ? 0 : 1, borderLeftWidth: mac ? 0 : 1, borderColor: rim, borderLeftColor: rim,
+    ...(mac ? { backgroundColor: macPaneFill(), boxShadow: paneGlassEdge() }
       : windowMaterial ? { backgroundColor: alpha(colors.background, isDark() ? 0.28 : 0.32) }
       : { backgroundColor: colors.background, boxShadow: paneGlassEdge() }),
   };
@@ -2131,7 +2133,7 @@ function Message(props: {
             style={{
               marginTop: 6,
               borderRadius: radius.card,
-              // the see-through pane is near the card's own color (macOS, Windows), so there the card is a wash over it
+              // the pane is near the card's own color (macOS, Windows), so there the card is a wash over it
               backgroundColor: windowMaterial ? cardFill() : colors.surface,
               opacity: 1,
               overflow: "hidden",
@@ -3201,7 +3203,7 @@ async function endTask(hub: Hub, id: string, done: boolean, running: boolean): P
 const sidebarInset = 8;
 /**
  * A desktop window (macOS, Windows, Linux): the sidebar and a floating chat card on the window's base, with the compact
- * header row, the same layout on all three. macOS draws the base as its sidebar material and the card as Liquid Glass;
+ * header row, the same layout on all three. macOS fills the base and the card with plain colors;
  * Windows and Linux draw both as solid fills.
  */
 const desktopChrome = hasWindow && (platform.os === "macos" || platform.os === "windows" || platform.os === "linux");
@@ -7449,8 +7451,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     if (list >= 0 && routes.some((r, i) => i > list && r.name === "pr")) nav.setRoutes(routes.filter((r, i) => i < list || r.name !== "pr"));
   });
   /**
-   * macOS, wide: the chat floats as a pane of clear Liquid Glass inset from the window's edges, on the window's glass (the
-   * sidebar material), with no fill of its own, a faint hairline rim drawing its edge, and no shadow (a shadow under a
+   * macOS, wide: the chat floats as a pane inset from the window's edges, on the window's base, both plain fills, a faint
+   * hairline rim drawing its edge, and no shadow (a shadow under a
    * see-through pane is a mask the window server redraws on every frame of a resize).
    */
   // The same card with the sidebar folded away, inset on its left too, so its bar and title do not move.
@@ -8719,7 +8721,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         // edge as from its top and bottom, give or take.
         paddingRight: (hasWindow ? titleBar().right : 0) + (macHead() ? 8 : wide() ? 16 : 8),
         borderBottomWidth: 0.5,
-        // In the floating pane a see-through hairline, as the pane's rim, so the glass shows through it too.
+        // In the floating pane a see-through hairline, as the pane's rim, so what is under it shows through.
         borderBottomColor: floating() ? alpha(colors.text, isDark() ? 0.1 : 0.06) : surfaceEdge(),
         backgroundColor: seeThrough(p.route) ? "transparent" : pageColor(p.route),
       }}
@@ -8852,15 +8854,9 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         if (!onChannel()) nav.popToRoot();
         void attachUris(uris);
       }}
-      // macOS and Windows: a tint over the window's material (the sidebar material, Acrylic), which shows through
-      // around the floating pane
-      style={{ flex: 1, flexDirection: "row", backgroundColor: windowMaterial ? alpha(colors.sidebar, platform.os === "macos" ? 0.6 : 0.93) : colors.sidebar, overflow: "hidden" }}
+      // Windows: a tint over the window's Acrylic, which shows through around the floating pane. macOS: a plain fill
+      style={{ flex: 1, flexDirection: "row", backgroundColor: platform.os === "macos" ? macWindowBase() : windowMaterial ? alpha(colors.sidebar, 0.93) : colors.sidebar, overflow: "hidden" }}
     >
-      <If when={platform.os === "macos" && hasWindow}>
-        {/* Liquid Glass over the window's material, behind the sidebar and around the floating pane; tinted enough to read
-            as the window's base, so the brighter pane and the selected row's raised capsule stand on it (as Rex's) */}
-        <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, ...glass(colors.sidebar, 0), backgroundColor: alpha(colors.sidebar, 0.45), borderWidth: 0, boxShadow: "none", pointerEvents: "none" }} />
-      </If>
       <If when={wide() && sidebarOpen()}>
         <View onTouchStartCapture={() => { if (platform.os === "macos" && focused()) composer?.blur(); }} style={{ width: size.sidebar, paddingTop: sidebarInset }}>{sidebar(false)}</View>
       </If>
@@ -8896,7 +8892,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             headerRight={systemHeader && route === CHANNEL ? <View style={{ flexDirection: "row", alignItems: "center" }}><IconButton icon="sliders" label={L("Settings", "设置")} onPress={openTeam} testID="settings-top" /></View>
               : systemHeader && actsOf(route) ? <TaskActButtons acts={actsOf(route)!} /> : prBarOf(route)?.right()}
             // the page's own opaque fill is the system window's color (macOS's neutral #1e1e1e when dark), not the theme's: it
-            // would hide the pane's material and sit lighter than the cards on it
+            // would hide the pane's fill and sit lighter than the cards on it
             contentBackground={!seeThrough(route)}
             style={{ backgroundColor: seeThrough(route) ? "transparent" : pageColor(route) }}
             // phones: the system header in the page's color (Android's own is a Material grey, off the theme)
@@ -9556,10 +9552,11 @@ function App() {
     // folded sidebar alike, so they also sit inside the chat card's corner when it is folded; centred on the header
     // row (26 pt down).
     currentWindow().set({ title: "Noop", titleBar: { style: "hidden", height: size.bar, ...(platform.os === "macos" ? { controlsOffset: { x: 20, y: 19 } } : {}) } });
-    // The window's background is the system's material (`nsh.json` `window.backdrop`, which Windows needs when the
-    // window is made): macOS's sidebar material and Windows 11's Acrylic, what is behind the window blurred through it
-    // (Mica only tints the window with the wallpaper).
-    if (windowMaterial) currentWindow().set({ backdrop: platform.os === "windows" ? "popover" : "sidebar" });
+    // Windows 11: the window's background is Acrylic, what is behind the window blurred through it (Mica only tints the
+    // window with the wallpaper); `nsh.json` `window.backdrop` asks for a material, which Windows needs when the window is
+    // made. macOS drops it: the root's opaque fill hides it, yet the window server blurs every window behind this one
+    // for it on each frame, which halves the frame rate of a scroll.
+    if (windowMaterial) currentWindow().set({ backdrop: platform.os === "windows" ? "popover" : "none" });
     keepMainWindow();
   }
   Scrollbar.setTheme(scrollbarTheme);

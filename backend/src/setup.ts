@@ -233,7 +233,9 @@ export async function forceToUpstream(dir: string, switchTo: string | null, targ
     const patch = join(backupDir, `${new Date().toISOString().replace(/[:.]/g, "-")}-${head.slice(0, 7)}.patch`);
     try {
       mkdirSync(backupDir, { recursive: true });
-      writeFileSync(patch, (await g("diff", "--binary", "HEAD")).stdout);
+      const diff = await g("diff", "--no-ext-diff", "--no-color", "--binary", "HEAD");
+      if (diff.exitCode !== 0) throw new Error("git diff failed");
+      writeFileSync(patch, diff.stdout);
       notes.push(`discarded local edits ${dirty.join(", ")} (saved to ${patch})`);
     } catch { notes.push(`discarded local edits ${dirty.join(", ")} (could not save a patch)`); }
   }

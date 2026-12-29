@@ -92,11 +92,12 @@ describe("Pull Requests workspace in the app", () => {
     await app.press("id:sidebar-prs");
     await app.waitFor("id:prs-page");
     await app.waitFor("id:pr-detail-title");
-    // GitHub-style default Overview tab: ~1-page Markdown PR description at top with Show more toggle, plus internal review & discussions below
+    // GitHub-style default Overview tab: internal review on top, then the ~1-page Markdown PR description with its Show more toggle, and discussions below
     await app.waitFor("id:pr-description-pane");
     await app.waitFor("id:pr-desc-text");
     await app.waitFor("id:pr-desc-toggle");
     await app.waitFor("id:pr-ledger-summary");
+    expect(app.layout("id:pr-ledger-summary")!.y).toBeLessThan(app.layout("id:pr-description-pane")!.y);
     await app.waitFor("id:pr-discussions");
     await app.waitFor("id:pr-discussion-d-8625-1");
     await app.waitFor("id:prs-repo-menu");
@@ -514,6 +515,20 @@ describe("Pull Requests workspace in the app", () => {
     await app.keyboard.press("f9");
     await app.waitFor("text:Ensures headless text lines do not expand beyond explicit tight lineHeight values.");
     await app.waitUntil(() => !app.shows("id:pr-desc-toggle"));
+  });
+
+  test("a description closed from its end goes back to its card, not to the review above it", async () => {
+    const app = await open("./fixtures/pr-moves-on.tsx", { width: 1280, height: 620, platform: "macos" });
+    await app.waitFor("id:pr-desc-toggle");
+    const closed = app.layout("id:pr-description-pane")!.height;
+    await app.press("id:pr-desc-toggle");
+    await app.waitFor("text:Show less");
+    const pane = app.layout("id:pr-detail-scroll")!;
+    await app.scroll("id:pr-detail-scroll", 5000);
+    expect(app.layout("id:pr-description-pane")!.y).toBeLessThan(pane.y);
+    await app.press("id:pr-desc-toggle");
+    await app.waitUntil(() => app.layout("id:pr-description-pane")!.height === closed);
+    await app.waitUntil(() => Math.abs(app.layout("id:pr-description-pane")!.y - pane.y) < 1);
   });
 
   test("a merged PR's page keeps its content until the page is gone, not empty behind the closing sheet", async () => {

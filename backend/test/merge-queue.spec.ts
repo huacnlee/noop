@@ -36,7 +36,11 @@ const fakeGit = async (_: string, args: string[]) => {
 
 beforeEach(() => {
   resetPrCacheForTest();
-  for (const d of ["inbox", "active", "waiting", "blocked", "done", "failed"]) mkdirSync(P("tasks", d), { recursive: true });
+  for (const d of ["inbox", "active", "waiting", "blocked", "done", "failed"]) {
+    mkdirSync(P("tasks", d), { recursive: true });
+    // the data dir is shared by all spec files, and a self-update reorders them: what ran before may have left tasks
+    for (const p of list(P("tasks", d), /^T-.*\.md$/)) rmSync(p, { force: true });
+  }
   for (const d of ["open", "closed"]) mkdirSync(P("decisions", d), { recursive: true });
   mkdirSync(P("journal"), { recursive: true });
   live = { state: "OPEN", mergeable: "MERGEABLE", headRefOid: HEAD };

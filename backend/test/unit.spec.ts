@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkpointFallback, checkpointRecoveryBody, due, recordRunLimit, validEvery, waitProgressIsNew } from "../src/cli";
@@ -1472,6 +1472,10 @@ test("an update overrides local edits, commits and branches, keeping a copy of e
   writeFileSync(join(dev, "a.ts"), "v1\n");
   await git(dev, "add", "."); await git(dev, "commit", "-qm", "v1"); await git(dev, "push", "-q", "origin", "HEAD:main");
   await $`git clone -q -c core.autocrlf=false ${origin} ${install}`.quiet(); // Git for Windows would check out CRLF
+  const externalDiff = join(root, "external-diff.sh");
+  writeFileSync(externalDiff, "#!/bin/sh\nprintf 'external diff\\n'\n");
+  chmodSync(externalDiff, 0o755);
+  await git(install, "config", "diff.external", externalDiff);
   writeFileSync(join(dev, "a.ts"), "v2\n");
   await git(dev, "commit", "-qam", "v2"); await git(dev, "push", "-q", "origin", "HEAD:main");
   await git(install, "fetch", "-q");

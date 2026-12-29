@@ -9,13 +9,13 @@
  *   1. Human header (author, repo#number, clean title, authoritative verdict).
  *   2. Exception-only risk callout (Public API change or Performance regression — silent when clean).
  *   3. Private Noop internal review conclusion as clean readable prose (never boxed like a log console).
- *   4. Compact collapsible PR summary.
+ *   4. Compact collapsible PR summary, below that conclusion.
  *   5. One crisp inset-grouped Evidence card linking GitHub PR (with branch/diff stats tucked quietly here),
  *      linked Noop Tasks, private Markdown reports, open decision card, and quiet collapsed CI details.
  *   6. Concise "How we got here" timeline.
  *   7. Balanced single-row bottom action bar with numbered shortcuts (`1 / 2 / 3`) that never wraps.
  */
-import type { HeaderItem, InputRef, JSX, ScrollRef, ViewStyle } from "nsh";
+import type { HeaderItem, InputRef, JSX, ViewRef, ViewStyle } from "nsh";
 import { cleanup, computed, effect, Image, Keyboard, keyboardFrame, keymap, List, openUrl, reduceMotion, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Dialog, Input as BaseInput, Menu, Submenu, TextView } from "nsh/base";
 import type { MenuItem } from "nsh/desktop";
@@ -394,12 +394,12 @@ export function PrsPage(props: {
   const descHeight = signal(0);
   const descLong = () => descHeight() > DESC_PREVIEW + DESC_SLACK;
   const descHover = signal(false);
-  let detailScroll: ScrollRef | undefined;
+  let descCard: ViewRef | undefined;
   const toggleDescription = () => {
     const open = !descExpanded();
     descExpanded.set(open);
     // Closing from the end of a long text: back to the card, not to whatever moves up into its place.
-    if (!open) detailScroll?.scrollTo({ y: 0, animated: false });
+    if (!open) descCard?.reveal({ vertical: "nearest", animated: false });
   };
   const detailZoomed = signal(false);
   const zoomed = () => props.wide && detailZoomed();
@@ -2011,7 +2011,6 @@ export function PrsPage(props: {
         {/* No fading edges: the header's hairline ends the top, and the scrim under the composer the bottom. */}
         <Scroll
           testID="pr-detail-scroll"
-          ref={(r) => { detailScroll = r; }}
           style={{ flex: 1, minWidth: 0 }}
         >
           <View
@@ -2089,12 +2088,66 @@ export function PrsPage(props: {
             </View>
           </If>
 
-          {/* TAB 1 (GitHub-style Conversation): ~1-page collapsible PR Description at top, followed by Internal Review & Reviews */}
+          {/* TAB 1 (GitHub-style Conversation): Internal Review on top, then the ~1-page collapsible PR Description and Reviews */}
           <If when={detailTab() === "overview"}>
             <View testID="pr-overview-pane" style={{ width: "100%", minWidth: 0, gap: 16 }}>
+              {/* Private Internal Review Conclusion — calm tonal card, zero AI-style left accent bars; absent until there is one */}
+              <If when={!!pr().ledger}>
+                <View
+                  style={{
+                    borderRadius: 12,
+                    borderCurve: "continuous",
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                    gap: 8,
+                    backgroundColor: pr().ledger?.verdict === "approve"
+                      ? tints.up
+                      : pr().ledger?.verdict === "changes_requested"
+                        ? tints.danger
+                        : isDark() ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.032)",
+                  }}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    {cardTitle(L("Internal review", "内部评审"))}
+                    <If when={(pr().ledgerRounds?.length ?? 0) > 1}>
+                      <View
+                        role="button"
+                        onPress={() => roundsExpanded.set(!roundsExpanded())}
+                        focusStyle={focusRing()}
+                        style={{ marginLeft: "auto", cursor: "default" }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: "500", color: colors.accent }}>
+                          {roundsExpanded()
+                            ? L("Hide earlier", "收起历史")
+                            : L(`${pr().ledgerRounds!.length - 1} earlier`, `前 ${pr().ledgerRounds!.length - 1} 轮`)}
+                        </Text>
+                      </View>
+                    </If>
+                  </View>
+
+                  <PrMarkdown testID="pr-ledger-summary" text={cleanProse(pr().ledger!.summary)} compact />
+
+                  <If when={roundsExpanded() && (pr().ledgerRounds?.length ?? 0) > 1}>
+                    <View style={{ gap: 8, paddingTop: 6, borderTopWidth: 0.5, borderTopColor: colors.line }}>
+                      <Each of={pr().ledgerRounds!.slice(1)} key={(r, i) => `${r.date}-${r.headSha ?? i}`}>
+                        {(r) => (
+                          <View style={{ gap: 2 }}>
+                            <Text style={{ fontSize: 11.5, fontWeight: "500", color: colors.faint }}>
+                              {`${r().date}${r().round ? ` · Round ${r().round}` : ""}`}
+                            </Text>
+                            <Text style={{ fontSize: 13, lineHeight: 19, color: colors.muted }}>{cleanProse(r().summary)}</Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                </View>
+              </If>
+
               {/* PR Description card: shows ~1 page (~320pt) of real Markdown by default, expandable inline when longer */}
               <View
                 testID="pr-description-pane"
+                ref={(r) => { descCard = r; }}
                 style={{
                   width: "100%",
                   minWidth: 0,
@@ -2194,63 +2247,6 @@ export function PrsPage(props: {
                     <Icon name={descExpanded() ? "chevron-up" : "chevron-down"} size={14} tint={descHover() ? colors.text : colors.muted} />
                   </View>
                 </If>
-              </View>
-
-              {/* Private Internal Review Conclusion — calm tonal card, zero AI-style left accent bars */}
-              <View
-                style={{
-                  borderRadius: 12,
-                  borderCurve: "continuous",
-                  paddingHorizontal: 14,
-                  paddingVertical: 12,
-                  gap: 8,
-                  backgroundColor: pr().ledger?.verdict === "approve"
-                    ? tints.up
-                    : pr().ledger?.verdict === "changes_requested"
-                      ? tints.danger
-                      : isDark() ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.032)",
-                }}
-              >
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    {cardTitle(L("Internal review", "内部评审"))}
-                    <If when={(pr().ledgerRounds?.length ?? 0) > 1}>
-                      <View
-                        role="button"
-                        onPress={() => roundsExpanded.set(!roundsExpanded())}
-                        focusStyle={focusRing()}
-                        style={{ marginLeft: "auto", cursor: "default" }}
-                      >
-                        <Text style={{ fontSize: 12, fontWeight: "500", color: colors.accent }}>
-                          {roundsExpanded()
-                            ? L("Hide earlier", "收起历史")
-                            : L(`${pr().ledgerRounds!.length - 1} earlier`, `前 ${pr().ledgerRounds!.length - 1} 轮`)}
-                        </Text>
-                      </View>
-                    </If>
-                  </View>
-
-                  <If when={pr().ledger} else={
-                    <Text testID="pr-ledger-summary" style={{ fontSize: 13.5, lineHeight: 21, color: colors.muted }}>
-                      {L("No internal review yet.", "暂无内部评审。")}
-                    </Text>
-                  }>
-                    <PrMarkdown testID="pr-ledger-summary" text={cleanProse(pr().ledger!.summary)} compact />
-                  </If>
-
-                  <If when={roundsExpanded() && (pr().ledgerRounds?.length ?? 0) > 1}>
-                    <View style={{ gap: 8, paddingTop: 6, borderTopWidth: 0.5, borderTopColor: colors.line }}>
-                      <Each of={pr().ledgerRounds!.slice(1)} key={(r, i) => `${r.date}-${r.headSha ?? i}`}>
-                        {(r) => (
-                          <View style={{ gap: 2 }}>
-                            <Text style={{ fontSize: 11.5, fontWeight: "500", color: colors.faint }}>
-                              {`${r().date}${r().round ? ` · Round ${r().round}` : ""}`}
-                            </Text>
-                            <Text style={{ fontSize: 13, lineHeight: 19, color: colors.muted }}>{cleanProse(r().summary)}</Text>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  </If>
               </View>
 
               {/* GitHub Reviews, Comments & Inline Replies — EACH reply in its own separate card, newest first, with GitHub avatar & TextView Markdown */}
