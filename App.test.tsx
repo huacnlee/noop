@@ -6,8 +6,8 @@ import { URL as ParsedURL } from "url";
 const URL = "http://hub.test:8787";
 // most tests start with the Channels section open; the fold tests clear "hub.channelsOpen"
 const STORAGE = { "hub.url": URL, "hub.token": "tok", "hub.channelsOpen": "1" };
-/** A small picture. */
-const DOT = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mM4YWODFTFQTwIA4k0oAUZvm1sAAAAASUVORK5CYII=";
+/** A small picture, with its width written down: a headless run loads no images, so it has no other. */
+const dot = (alt: string) => `<img width="200" alt="${alt}" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mM4YWODFTFQTwIA4k0oAUZvm1sAAAAASUVORK5CYII=">`;
 const ts = (min: number) => new Date(Date.now() - (60 - min) * 60000).toISOString();
 
 const events = [
@@ -1590,7 +1590,7 @@ describe("images", () => {
   });
 
   test("an image in a message's Markdown opens the same viewer", async () => {
-    const said = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: `改好了：\n\n![对比图](${DOT})` };
+    const said = { id: "i1", ts: ts(8), from: "lead@mac", kind: "notice", text: `改好了：\n\n${dot("对比图")}` };
     const app = await open("./App.tsx", { ...desk, network: { ...hub([], [said]) } });
     await app.waitFor("id:markdown-image");
     await app.press("id:markdown-image");
@@ -1602,7 +1602,7 @@ describe("images", () => {
 
   test("a pull request's screenshots open in the viewer; Escape closes it and not the zoomed pull request", async () => {
     const prs = (await createDemoHub({ pace: 0 }).handle("GET", "/api/prs")).data as PrSnapshot;
-    const items = prs.items.map((p) => ({ ...p, body: `| Before | After |\n|---|---|\n| ![before](${DOT}) | ![after](${DOT}) |` }));
+    const items = prs.items.map((p) => ({ ...p, body: `| Before | After |\n|---|---|\n| ${dot("before")} | ${dot("after")} |` }));
     const app = await open("./App.tsx", { ...desk, network: { ...hub([]), [`GET ${URL}/api/prs`]: { body: { ...prs, items } }, [`POST ${URL}/api/prs/detail`]: { status: 404, body: {} } } });
     await app.waitFor("id:sidebar-prs");
     await app.press("id:sidebar-prs");
