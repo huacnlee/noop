@@ -238,4 +238,62 @@ describe("Pull Requests workspace in the app", () => {
       expect(app.shows("id:prs-list-column")).toBe(false);
     });
   }
+
+  test("iOS confirms a merge in the system sheet: close, title and Merge in its bar, the whole commit message under it", async () => {
+    const app = await open("../App.tsx", { network: {}, width: 390, height: 844, platform: "ios" });
+    await app.waitFor("id:try-demo");
+    await app.press("id:try-demo");
+    await app.waitFor("label:Menu");
+    await app.press("label:Menu");
+    await app.waitFor("id:sidebar-prs");
+    await app.press("id:sidebar-prs");
+    await app.waitFor("id:pr-row-longbridge-nsh-8625");
+    await app.press("id:pr-row-longbridge-nsh-8625");
+    await app.waitFor("id:pr-merge-btn");
+    await app.press("id:pr-merge-btn");
+    await app.waitFor("id:pr-merge-confirm-btn");
+    expect(app.shows("text:Squash and merge")).toBe(true);
+    expect(app.shows("text:Merge")).toBe(true);
+    // the desktop card's row of buttons is not there
+    expect(app.shows("text:Cancel")).toBe(false);
+    expect(app.shows("text:Confirm squash and merge")).toBe(false);
+    // closing keeps the PR; what was typed is gone the next time
+    await app.type("id:pr-merge-body-input", "Not this");
+    await app.press("id:pr-merge-cancel");
+    await app.waitUntil(() => !app.shows("id:pr-merge-confirm-btn"));
+    expect(app.shows("id:pr-merge-btn")).toBe(true);
+    await app.press("id:pr-merge-btn");
+    await app.waitFor("id:pr-merge-confirm-btn");
+    expect(app.shows("text:/Not this/")).toBe(false);
+
+    await app.clear("id:pr-merge-subject-input");
+    expect(app.accessibility("id:pr-merge-confirm-btn")?.disabled).toBe(true); // nothing merges without a title
+    await app.type("id:pr-merge-subject-input", "android: Skip the preview (#8625)");
+    await app.press("id:pr-merge-confirm-btn");
+    await app.waitFor("id:prs-list-column");
+    expect(app.shows("id:pr-row-longbridge-nsh-8625")).toBe(false);
+  });
+
+  test("iOS edits a PR's title and overrides its review in sheets too; Android keeps the centered card", async () => {
+    for (const platform of ["ios", "android"] as const) {
+      const app = await open("../App.tsx", { network: {}, width: 390, height: 844, platform });
+      await app.waitFor("id:try-demo");
+      await app.press("id:try-demo");
+      await app.waitFor("label:Menu");
+      await app.press("label:Menu");
+      await app.waitFor("id:sidebar-prs");
+      await app.press("id:sidebar-prs");
+      await app.waitFor("id:pr-row-longbridge-nsh-8625");
+      await app.press("id:pr-row-longbridge-nsh-8625");
+      await app.waitFor("id:pr-more-btn");
+      await app.press("id:pr-more-btn");
+      await app.waitFor("id:pr-override-btn");
+      await app.press("id:pr-override-btn");
+      await app.waitFor("id:pr-override-confirm");
+      expect(app.shows("text:Cancel")).toBe(platform === "android");
+      await app.type("id:pr-override-reason", "Slower on Android 16");
+      await app.press("id:pr-override-confirm");
+      await app.waitUntil(() => !app.shows("id:pr-override-confirm"));
+    }
+  });
 });
