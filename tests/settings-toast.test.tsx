@@ -17,3 +17,13 @@ for (const platform of ["ios", "macos"] as const) {
     expect(app.shows("id:settings-toast")).toBe(false);
   });
 }
+
+test("ios: swiping a failure up puts it away before its time", async () => {
+  const app = await open("./fixtures/settings-toast.tsx", { platform: "ios", width: 390, height: 700 });
+  await app.press("id:fail");
+  await app.waitFor("id:settings-toast-failed");
+  await app.wait(500);
+  await app.drag("PR has merge conflicts.", { x: 0, y: -60 });
+  await app.wait(1000);
+  expect(app.shows("id:settings-toast")).toBe(false);
+});

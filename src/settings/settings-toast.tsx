@@ -69,6 +69,8 @@ export function SettingsToast(props: { state: ReturnType<typeof createSettingsTo
               testID="settings-toast"
               transitionStatus={entry().status}
               accessibilityLabel={String(entry().value)}
+              swipeDirection={mobile ? "up" : "right"}
+              swipeThreshold={mobile ? 24 : 50}
               onDismissRequest={props.state.dismiss}
               class="transition-all duration-200 motion-reduce:transition-none"
               startingClass={reduceMotion() ? "" : mobile ? "opacity-0 -translate-y-3" : "opacity-0 translate-y-2"}
