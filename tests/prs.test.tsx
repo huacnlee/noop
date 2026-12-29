@@ -35,14 +35,19 @@ describe("PRs demo API", () => {
     const afterMerge = (await hub.handle("GET", "/api/prs")).data as PrSnapshot;
     expect(afterMerge.items.some((p) => p.id === "longbridge/nsh#8625")).toBe(false);
 
-    // Conflicting PR cannot be merged directly, dispatches agent task instead
+    // Merging a conflicting PR keeps the request while an agent resolves the conflicts
     const conflictMerge = await hub.handle("POST", "/api/prs/merge", {
       repo: "longbridge/nsh",
       number: 8631,
       headSha: "1122334455667788",
       method: "squash",
     });
-    expect(conflictMerge.status).toBe(400);
+    expect(conflictMerge.status).toBe(200);
+    const requested = (await hub.handle("GET", "/api/prs")).data as PrSnapshot;
+    expect(requested.items.find((p) => p.id === "longbridge/nsh#8631")?.merge?.state).toBe("resolving");
+    await hub.handle("POST", "/api/prs/action", { repo: "longbridge/nsh", number: 8631, action: "cancel_merge" });
+    const canceled = (await hub.handle("GET", "/api/prs")).data as PrSnapshot;
+    expect(canceled.items.find((p) => p.id === "longbridge/nsh#8631")?.merge).toBe(undefined);
     const conflictFix = await hub.handle("POST", "/api/prs/action", {
       repo: "longbridge/nsh",
       number: 8631,
@@ -182,6 +187,36 @@ describe("Pull Requests workspace in the app", () => {
     await app.waitFor("id:pr-merge-confirm-btn");
     await app.press("id:pr-merge-confirm-btn");
     await app.waitUntil(() => !app.shows("id:pr-row-longbridge-nsh-8625"));
+  });
+
+  test("a PR whose merge was requested leaves the lists that ask for a press, says what is going on, and can be canceled", async () => {
+    const app = await open("../App.tsx", { network: {}, width: 1280, height: 820, platform: "macos" });
+    await app.waitFor("id:try-demo");
+    await app.press("id:try-demo");
+    await app.waitFor("id:sidebar-prs");
+    await app.press("id:sidebar-prs");
+    await app.waitFor("id:prs-page");
+    expect(app.shows("id:prs-filter-merging")).toBe(false);
+    await app.press("id:prs-filter-conflicts");
+    await app.waitFor("id:pr-row-longbridge-nsh-8631");
+    await app.press("id:pr-row-longbridge-nsh-8631");
+    await app.waitFor("id:pr-conflict-more");
+    await app.press("id:pr-conflict-more");
+    await app.waitFor("id:pr-resolve-and-merge-btn");
+    await app.press("id:pr-resolve-and-merge-btn");
+    await app.waitFor("id:prs-filter-merging");
+    expect(app.shows("id:pr-row-longbridge-nsh-8631")).toBe(false);
+    await app.press("id:prs-filter-merging");
+    await app.waitFor("id:pr-row-longbridge-nsh-8631");
+    await app.waitFor("id:pr-merge-note");
+    expect(app.shows("id:pr-resolve-conflict-btn")).toBe(false);
+    expect(app.shows("Merging on GitHub…")).toBe(false);
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/pr-merging.png`);
+    await app.press("id:pr-more-btn");
+    await app.waitFor("id:pr-cancel-merge-item");
+    await app.press("id:pr-cancel-merge-item");
+    await app.press("id:prs-filter-conflicts");
+    await app.waitFor("id:pr-row-longbridge-nsh-8631");
   });
 
   test("iOS PR detail stays strictly within 390pt viewport without horizontal page overflow", async () => {

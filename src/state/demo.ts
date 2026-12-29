@@ -828,7 +828,12 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         const prId = `${String(b.repo ?? "").toLowerCase()}#${Number(b.number)}`;
         const hit = demoPrs.find((x) => x.id === prId);
         if (!hit) return { status: 400, data: { error: "PR not found" } };
-        if (hit.mergeable === "CONFLICTING") return { status: 400, data: { error: L("PR has merge conflicts.", "该 PR 存在代码冲突。") } };
+        if (hit.mergeable === "CONFLICTING") {
+          const note = L("An agent is resolving the conflicts", "Agent 正在解决冲突");
+          demoPrs = demoPrs.map((x) => (x.id === prId ? { ...x, merge: { state: "resolving", note, at: iso(0) } } : x));
+          push({ $prs: { items: demoPrs, repos: [...new Set(demoPrs.map((x) => x.repo))], updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
+          return ok({ ok: true, waiting: true, message: `${prId}: ${note}` });
+        }
         demoPrs = demoPrs.filter((x) => x.id !== prId);
         const msg = L(`Merged ${prId} (${String(b.method ?? "squash")})`, `已合并 ${prId}（${String(b.method ?? "squash")}）`);
         demoPrOps = [{ id: `merge:${prId}`, prId, kind: "merge" as const, state: "done" as const, message: msg, at: iso(0) }, ...demoPrOps].slice(0, 10);
@@ -866,6 +871,11 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       case "POST /api/prs/action": {
         const prId = `${String(b.repo ?? "").toLowerCase()}#${Number(b.number)}`;
         const action = String(b.action ?? "review");
+        if (action === "cancel_merge") {
+          demoPrs = demoPrs.map((x) => (x.id === prId ? { ...x, merge: undefined } : x));
+          push({ $prs: { items: demoPrs, repos: [...new Set(demoPrs.map((x) => x.repo))], updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
+          return ok({ ok: true, taskId: "", message: L(`Merge of ${prId} canceled`, `已取消合并 ${prId}`) });
+        }
         const id = `T-${String(++taskSeq).padStart(4, "0")}`;
         const hit = demoPrs.find((x) => x.id === prId);
         const title = action === "resolve_conflict" || action === "resolve_conflict_and_merge"
@@ -874,7 +884,8 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
             ? L(`Follow up stale RC ${prId}`, `跟进滞留 RC ${prId}`)
             : L(`Review ${prId}`, `审查 ${prId}`);
         tasks.unshift({ id, title, agent: "dev", state: "active", host: "linux-box", created: iso(0), started: iso(0), updated: iso(0), cli: "claude", activity: { at: iso(0), step: "git merge origin/main", steps: 1 } });
-        demoPrs = demoPrs.map((x) => x.id !== prId ? x : { ...x, activeTask: { id, title, state: "active", agent: "dev", step: "git merge origin/main" } });
+        demoPrs = demoPrs.map((x) => x.id !== prId ? x : { ...x, activeTask: { id, title, state: "active", agent: "dev", step: "git merge origin/main" },
+          ...(action === "resolve_conflict_and_merge" ? { merge: { state: "resolving" as const, note: L("An agent is resolving the conflicts", "Agent 正在解决冲突"), at: iso(0), taskId: id } } : {}) });
         const msg = L(`Dispatched ${id}`, `已派发任务 ${id}`);
         demoPrOps = [{ id: `action:${prId}:${Date.now()}`, prId, kind: "action" as const, state: "done" as const, message: msg, taskId: id, at: iso(0) }, ...demoPrOps].slice(0, 10);
         push({ $prs: { items: demoPrs, repos: [...new Set(demoPrs.map((x) => x.repo))], updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
