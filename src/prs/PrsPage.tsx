@@ -16,7 +16,7 @@
  *   7. Balanced single-row bottom action bar with numbered shortcuts (`1 / 2 / 3`) that never wraps.
  */
 import type { InputRef, ViewStyle } from "nsh";
-import { cleanup, computed, effect, Image, keyboardFrame, keymap, List, openUrl, reduceMotion, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Image, Keyboard, keyboardFrame, keymap, List, openUrl, reduceMotion, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
 import { Dialog, Input as BaseInput, Menu, Submenu, TextView } from "nsh/base";
 import { parseHubMarkdown } from "../state/markdown";
 import type { HubEvent } from "../state/hub";
@@ -43,11 +43,13 @@ import {
   alpha,
   Badge,
   Button,
+  CloseButton,
   colors,
   composerGlass,
   corner,
   duration,
   focusRing,
+  FormSheet,
   Icon,
   IconButton,
   Input,
@@ -59,6 +61,7 @@ import {
   Switch,
   tints,
   touch,
+  usesFormSheet,
 } from "../ui";
 
 export type PrsHubBridge = {
@@ -81,7 +84,7 @@ export type PrsHubBridge = {
   onOpenMediaDoc: (path: string, name: string) => void;
   onOpenDecision: (id: string) => void;
   onOpenGithubSettings?: () => void;
-  onToast?: (msg: string) => void;
+  onToast?: (msg: string, tone?: "success" | "danger") => void;
 };
 
 /** Clean display copy: strip markdown inline backticks and leading status emojis so the UI stays refined and editorial. */
@@ -559,12 +562,15 @@ export function PrsPage(props: {
   };
 
   function openMergeConfirm(pr: PrItem) {
+    if (usesFormSheet) Keyboard.dismiss(); // the composer's keyboard would cover the sheet
     mergeSubjectDraft.set(`${cleanTitle(pr.title)} (#${pr.number})`);
     mergeBodyDraft.set(pr.body || "");
     mergeConfirmOpen.set(true);
   }
 
   function openEditTitle(pr: PrItem) {
+    if (usesFormSheet) Keyboard.dismiss(); // the composer's keyboard would cover the sheet
+    feedback.set(null); // the sheet shows this edit's own failure, not an earlier action's
     editTitleDraft.set(pr.title);
     editTitleOpen.set(true);
   }
@@ -574,7 +580,7 @@ export function PrsPage(props: {
   effect(() => {
     const s = b.prOpSettled?.();
     if (!s) return;
-    if (s.at > toastedAt) { toastedAt = s.at; b.onToast?.(s.message); }
+    if (s.at > toastedAt) { toastedAt = s.at; b.onToast?.(s.message, s.ok ? "success" : "danger"); }
     if (s.at <= lastSettledAt) return;
     lastSettledAt = s.at;
     if (!s.ok && current()?.id === s.prId) {
@@ -600,7 +606,7 @@ export function PrsPage(props: {
   async function runMerge(pr: PrItem, opts?: { subject?: string; body?: string }) {
     if (pendingKindOf(pr.id)) return;
     feedback.set(null);
-    const subject = opts?.subject?.trim();
+    const subject = opts?.subject?.replace(/\s*\n\s*/g, " ").trim(); // one line, though the sheet's field takes pasted breaks
     const method = mergeMethod();
     // 0ms non-blocking dialog close + explicit "Merging…" indicator on this PR (never prematurely removes or fakes success)
     mergeConfirmOpen.set(false);
@@ -618,7 +624,7 @@ export function PrsPage(props: {
         b.onClearPrOpPending?.(pr.id);
         const err = String(r.data.error ?? L("Merge failed.", "合并失败。"));
         feedback.set({ tone: "danger", text: err });
-        b.onToast?.(err);
+        b.onToast?.(err, "danger");
       } else if (r.data.queued) {
         const opId = typeof r.data.opId === "string" ? r.data.opId : undefined;
         b.onMarkPrOpPending?.(pr.id, "merge", opId);
@@ -632,7 +638,7 @@ export function PrsPage(props: {
       b.onClearPrOpPending?.(pr.id);
       const err = e instanceof Error ? e.message : L("Merge failed.", "合并失败。");
       feedback.set({ tone: "danger", text: err });
-      b.onToast?.(err);
+      b.onToast?.(err, "danger");
     }
   }
 
@@ -754,7 +760,7 @@ export function PrsPage(props: {
         b.onClearPrOpPending?.(pr.id);
         const err = String(r.data.error ?? L("Update failed.", "改判失败。"));
         feedback.set({ tone: "danger", text: err });
-        b.onToast?.(err);
+        b.onToast?.(err, "danger");
       } else if (r.data.queued) {
         const opId = typeof r.data.opId === "string" ? r.data.opId : undefined;
         b.onMarkPrOpPending?.(pr.id, "override", opId);
@@ -767,11 +773,12 @@ export function PrsPage(props: {
       b.onClearPrOpPending?.(pr.id);
       const err = e instanceof Error ? e.message : L("Update failed.", "改判失败。");
       feedback.set({ tone: "danger", text: err });
-      b.onToast?.(err);
+      b.onToast?.(err, "danger");
     }
   }
 
   function openOverride(pr: PrItem) {
+    if (usesFormSheet) Keyboard.dismiss(); // the composer's keyboard would cover the sheet
     overrideTarget.set(pr.reviewStatus === "approved" ? "changes_requested" : "approved");
     overrideReason.set("");
     overrideDispatch.set(pr.reviewStatus === "approved");
@@ -1632,6 +1639,241 @@ export function PrsPage(props: {
       if (next) props.onSelect(next.id);
     };
 
+    // ---- The dialogs' fields: in the system sheet on iOS (`FormSheet`), in a centered card elsewhere
+    const mergeFields = () => (
+      <>
+        <If when={!ready()}>
+          <View
+            testID="pr-merge-bypass-warn"
+            style={{
+              flexDirection: "row",
+              alignItems: "flex-start",
+              gap: 8,
+              paddingHorizontal: 12,
+              paddingVertical: 10,
+              borderRadius: 10,
+              borderCurve: "continuous",
+              backgroundColor: tints.warn,
+            }}
+          >
+            <View style={{ marginTop: 1.5 }}><Icon name="alert-triangle" size={14} tint={colors.warn} /></View>
+            <Text style={{ flex: 1, fontSize: usesFormSheet ? 14 : 12.5, lineHeight: usesFormSheet ? 20 : 18, color: colors.text }}>
+              {pr().reviewStatus === "changes_requested"
+                ? L("This PR currently has Request Changes. Confirm to bypass review and merge anyway.", "该 PR 当前为 Request Changes 状态，确认跳过评审直接合并。")
+                : L("This PR has not been approved yet. Confirm to bypass review and merge anyway.", "该 PR 尚未通过 Approved 评审，确认跳过评审直接合并。")}
+            </Text>
+          </View>
+        </If>
+        <View style={{ gap: 6 }}>
+          <Text style={{ fontSize: usesFormSheet ? 14 : 13, fontWeight: "600", color: colors.text }}>
+            {L("Commit message", "提交标题")}
+          </Text>
+          <View
+            style={{
+              borderRadius: 10,
+              borderCurve: "continuous",
+              backgroundColor: isDark() ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)",
+              paddingHorizontal: 12,
+              ...(usesFormSheet ? { paddingVertical: 11 } : { height: 36, justifyContent: "center" }),
+            }}
+          >
+            <BaseInput
+              testID="pr-merge-subject-input"
+              // the sheet shows the whole title, wrapped; Return ends it, as a commit's title is one line
+              multiline={usesFormSheet}
+              submitBehavior={usesFormSheet ? "blurAndSubmit" : undefined}
+              value={mergeSubjectDraft()}
+              placeholder={pr().title}
+              autoCorrect={false}
+              class="placeholder:text-faint"
+              onChange={({ value }) => mergeSubjectDraft.set(value)}
+              style={{
+                ...(usesFormSheet ? { lineHeight: 22 } : { height: 36 }),
+                paddingHorizontal: 0,
+                paddingVertical: 0,
+                borderWidth: 0,
+                backgroundColor: "transparent",
+                color: colors.text,
+                fontSize: usesFormSheet ? 16 : 13.5,
+              }}
+            />
+          </View>
+        </View>
+
+        <If when={mergeMethod() !== "rebase"}>
+          <View style={{ gap: 6 }}>
+            <Text style={{ fontSize: usesFormSheet ? 14 : 13, fontWeight: "600", color: colors.text }}>
+              {L("Extended description", "详细说明")}
+            </Text>
+            <View
+              style={{
+                borderRadius: 10,
+                borderCurve: "continuous",
+                backgroundColor: isDark() ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)",
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+              }}
+            >
+              <BaseInput
+                testID="pr-merge-body-input"
+                multiline
+                value={mergeBodyDraft()}
+                placeholder={L("Add an optional extended description…", "可选的提交详细说明…")}
+                class="placeholder:text-faint"
+                onChange={({ value }) => mergeBodyDraft.set(value)}
+                style={{
+                  minHeight: 112,
+                  // the sheet scrolls, so the text does not scroll inside it as well
+                  maxHeight: usesFormSheet ? undefined : 200,
+                  paddingHorizontal: 0,
+                  paddingVertical: 0,
+                  borderWidth: 0,
+                  backgroundColor: "transparent",
+                  color: colors.text,
+                  fontSize: usesFormSheet ? 16 : 13.5,
+                  lineHeight: usesFormSheet ? 22 : 20,
+                }}
+              />
+            </View>
+          </View>
+        </If>
+      </>
+    );
+    const titleField = () => (
+      <View
+        style={{
+          borderRadius: 10,
+          borderCurve: "continuous",
+          backgroundColor: isDark() ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)",
+          paddingHorizontal: 12,
+          paddingVertical: 10,
+        }}
+      >
+        <BaseInput
+          testID="pr-edit-title-input"
+          autoFocus={usesFormSheet}
+          multiline
+          value={editTitleDraft()}
+          autoCorrect={false}
+          class="placeholder:text-faint"
+          onChange={({ value }) => editTitleDraft.set(value)}
+          onSubmit={() => void submitEditTitle(pr())}
+          placeholder={L("Pull request title…", "输入 PR 标题…")}
+          style={{
+            minHeight: 54,
+            maxHeight: 120,
+            paddingHorizontal: 0,
+            paddingVertical: 0,
+            borderWidth: 0,
+            backgroundColor: "transparent",
+            color: colors.text,
+            fontSize: usesFormSheet ? 16 : 13.5,
+            lineHeight: usesFormSheet ? 22 : 20,
+          }}
+        />
+      </View>
+    );
+    const overrideFields = () => (
+      <>
+        <If when={!usesFormSheet} else={
+          <Segmented fill accessibilityLabel={L("Review", "评审")} value={overrideTarget()} onChange={(v) => overrideTarget.set(v)}
+            options={[{ value: "changes_requested", label: "Request Changes", testID: "pr-override-rc" }, { value: "approved", label: "Approved", testID: "pr-override-approved" }] as const} />
+        }>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Button
+              grow
+              pill
+              glass
+              variant={overrideTarget() === "changes_requested" ? "danger" : "secondary"}
+              label="Request Changes"
+              onPress={() => overrideTarget.set("changes_requested")}
+            />
+            <Button
+              grow
+              pill
+              glass
+              variant={overrideTarget() === "approved" ? "success" : "secondary"}
+              label="Approved"
+              onPress={() => overrideTarget.set("approved")}
+            />
+          </View>
+        </If>
+        <Input
+          testID="pr-override-reason"
+          value={overrideReason()}
+          onChange={overrideReason.set}
+          placeholder={L("Reason (e.g. perf regression, API needs simplification)…", "原因（如：性能回退、Public API 需简化）…")}
+        />
+        <If when={overrideTarget() === "changes_requested"}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <Text style={{ flex: 1, fontSize: usesFormSheet ? 16 : 13, color: usesFormSheet ? colors.text : colors.muted }}>
+              {L("Also ask an agent to fix this", "同时派 Agent 按此原因跟进修改")}
+            </Text>
+            <Switch
+              checked={overrideDispatch()}
+              onChange={overrideDispatch.set}
+              label={L("Dispatch agent to fix", "同时派 Agent 跟进修改")}
+            />
+          </View>
+        </If>
+      </>
+    );
+    // the bar names the method and its button is one short word; elsewhere the button says both
+    const sheets = () => (
+      <>
+        <FormSheet
+          testID="pr-merge-confirm"
+          open={mergeConfirmOpen()}
+          onClose={() => mergeConfirmOpen.set(false)}
+          closeLabel={L("Close", "关闭")}
+          closeTestID="pr-merge-cancel"
+          title={!ready() ? L("Merge without approval", "跳过评审合并") : mergeMethod() === "squash" ? L("Squash and merge", "Squash 合并") : mergeMethod() === "rebase" ? L("Rebase and merge", "Rebase 合并") : L("Merge pull request", "合并 Pull Request")}
+          action={{
+            testID: "pr-merge-confirm-btn",
+            label: L("Merge", "合并"),
+            loading: merging(),
+            disabled: !mergeSubjectDraft().trim(),
+            onPress: () => void runMerge(pr(), { subject: mergeSubjectDraft(), body: mergeBodyDraft() }),
+          }}
+        >
+          {mergeFields()}
+        </FormSheet>
+        <FormSheet
+          testID="pr-edit-title-dialog"
+          open={editTitleOpen()}
+          onClose={() => editTitleOpen.set(false)}
+          closeLabel={L("Close", "关闭")}
+          closeTestID="pr-edit-title-cancel"
+          title={L("Edit title", "修改标题")}
+          note={feedback()?.tone === "danger" ? feedback()!.text : undefined}
+          action={{
+            testID: "pr-edit-title-save",
+            label: L("Save", "保存"),
+            loading: busyOp() === "title",
+            disabled: !editTitleDraft().trim() || !!busyOp(),
+            onPress: () => void submitEditTitle(pr()),
+          }}
+        >
+          {titleField()}
+        </FormSheet>
+        <FormSheet
+          testID="pr-override-dialog"
+          open={overrideOpen()}
+          onClose={() => overrideOpen.set(false)}
+          closeLabel={L("Close", "关闭")}
+          closeTestID="pr-override-cancel"
+          title={L("Override review", "改判评审状态")}
+          action={{
+            testID: "pr-override-confirm",
+            label: L("Apply", "确认"),
+            onPress: () => void submitOverride(pr()),
+          }}
+        >
+          {overrideFields()}
+        </FormSheet>
+      </>
+    );
+
     return (
       <View testID="prs-detail" style={{ flex: 1, minWidth: 0, overflow: "hidden", backgroundColor: colors.background }}>
         {/* Pinned Sticky Top Header: Author/Meta + PR Title + Status + Compact Tabs */}
@@ -2427,296 +2669,141 @@ export function PrsPage(props: {
           </View>
         </View>
 
-        {/* GitHub-style Confirm Merge Dialog */}
-        <Dialog
-          open={mergeConfirmOpen()}
-          animation="fade"
-          backdropClass="bg-scrim"
-          onOpenChange={({ open }) => !open && mergeConfirmOpen.set(false)}
-          style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16, pointerEvents: "box-none" }}
-        >
-          <View
-            testID="pr-merge-confirm"
-            style={{
-              width: "100%",
-              maxWidth: 560,
-              borderRadius: 16,
-              borderCurve: "continuous",
-              backgroundColor: colors.popover,
-              overflow: "hidden",
-              boxShadow: isDark()
-                ? "0 20px 56px rgba(0,0,0,0.58), 0 0 0 0.5px rgba(255,255,255,0.10)"
-                : "0 18px 48px rgba(15,23,42,0.16), 0 0 0 0.5px rgba(15,23,42,0.08)",
-            }}
+        <If when={!usesFormSheet} else={sheets()}>
+          {/* GitHub-style Confirm Merge Dialog */}
+          <Dialog
+            open={mergeConfirmOpen()}
+            animation="fade"
+            backdropClass="bg-scrim"
+            onOpenChange={({ open }) => !open && mergeConfirmOpen.set(false)}
+            style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16, pointerEvents: "box-none" }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 20, paddingRight: 10, height: 48, borderBottomWidth: 0.5, borderBottomColor: colors.line }}>
-              <Text role="header" style={{ flex: 1, fontSize: 15, fontWeight: "600", color: colors.text }}>
-                {L("Confirm merge", "确认合并")}
-              </Text>
-              <IconButton icon="close" size="sm" label={L("Close", "关闭")} onPress={() => mergeConfirmOpen.set(false)} />
-            </View>
-            <View style={{ padding: 20, gap: 16 }}>
-              <If when={!ready()}>
-                <View
-                  testID="pr-merge-bypass-warn"
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "flex-start",
-                    gap: 8,
-                    paddingHorizontal: 12,
-                    paddingVertical: 10,
-                    borderRadius: 10,
-                    borderCurve: "continuous",
-                    backgroundColor: tints.warn,
-                  }}
-                >
-                  <View style={{ marginTop: 1.5 }}><Icon name="alert-triangle" size={14} tint={colors.warn} /></View>
-                  <Text style={{ flex: 1, fontSize: 12.5, lineHeight: 18, color: colors.text }}>
-                    {pr().reviewStatus === "changes_requested"
-                      ? L("This PR currently has Request Changes. Confirm to bypass review and merge anyway.", "该 PR 当前为 Request Changes 状态，确认跳过评审直接合并。")
-                      : L("This PR has not been approved yet. Confirm to bypass review and merge anyway.", "该 PR 尚未通过 Approved 评审，确认跳过评审直接合并。")}
-                  </Text>
-                </View>
-              </If>
-              <View style={{ gap: 6 }}>
-                <Text style={{ fontSize: 13, fontWeight: "600", color: colors.text }}>
-                  {L("Commit message", "提交标题")}
-                </Text>
-                <View
-                  style={{
-                    borderRadius: 10,
-                    borderCurve: "continuous",
-                    backgroundColor: isDark() ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)",
-                    paddingHorizontal: 12,
-                    height: 36,
-                    justifyContent: "center",
-                  }}
-                >
-                  <BaseInput
-                    testID="pr-merge-subject-input"
-                    value={mergeSubjectDraft()}
-                    placeholder={pr().title}
-                    autoCorrect={false}
-                    class="placeholder:text-faint"
-                    onChange={({ value }) => mergeSubjectDraft.set(value)}
-                    style={{
-                      height: 36,
-                      paddingHorizontal: 0,
-                      paddingVertical: 0,
-                      borderWidth: 0,
-                      backgroundColor: "transparent",
-                      color: colors.text,
-                      fontSize: 13.5,
-                    }}
-                  />
-                </View>
-              </View>
-
-              <If when={mergeMethod() !== "rebase"}>
-                <View style={{ gap: 6 }}>
-                  <Text style={{ fontSize: 13, fontWeight: "600", color: colors.text }}>
-                    {L("Extended description", "详细说明")}
-                  </Text>
-                  <View
-                    style={{
-                      borderRadius: 10,
-                      borderCurve: "continuous",
-                      backgroundColor: isDark() ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)",
-                      paddingHorizontal: 12,
-                      paddingVertical: 10,
-                    }}
-                  >
-                    <BaseInput
-                      testID="pr-merge-body-input"
-                      multiline
-                      value={mergeBodyDraft()}
-                      placeholder={L("Add an optional extended description…", "可选的提交详细说明…")}
-                      class="placeholder:text-faint"
-                      onChange={({ value }) => mergeBodyDraft.set(value)}
-                      style={{
-                        minHeight: 112,
-                        maxHeight: 200,
-                        paddingHorizontal: 0,
-                        paddingVertical: 0,
-                        borderWidth: 0,
-                        backgroundColor: "transparent",
-                        color: colors.text,
-                        fontSize: 13.5,
-                        lineHeight: 20,
-                      }}
-                    />
-                  </View>
-                </View>
-              </If>
-
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8, paddingTop: 2 }}>
-                <Button variant="secondary" pill glass label={L("Cancel", "取消")} onPress={() => mergeConfirmOpen.set(false)} />
-                <Button
-                  testID="pr-merge-confirm-btn"
-                  pill
-                  glass
-                  variant={ready() ? "success" : "danger"}
-                  label={
-                    !ready()
-                      ? (mergeMethod() === "squash"
-                        ? L("Bypass & squash merge", "跳过评审并 Squash 合并")
-                        : mergeMethod() === "rebase"
-                          ? L("Bypass & rebase merge", "跳过评审并 Rebase 合并")
-                          : L("Bypass & merge", "跳过评审并合并"))
-                      : (mergeMethod() === "squash"
-                        ? L("Confirm squash and merge", "确认 Squash 合并")
-                        : mergeMethod() === "rebase"
-                          ? L("Confirm rebase and merge", "确认 Rebase 合并")
-                          : L("Confirm merge", "确认合并"))
-                  }
-                  loading={merging()}
-                  disabled={!mergeSubjectDraft().trim() || merging()}
-                  onPress={() => void runMerge(pr(), { subject: mergeSubjectDraft(), body: mergeBodyDraft() })}
-                />
-              </View>
-            </View>
-          </View>
-        </Dialog>
-
-        {/* Clean Borderless Edit PR Title Dialog */}
-        <Dialog
-          open={editTitleOpen()}
-          animation="fade"
-          backdropClass="bg-scrim"
-          onOpenChange={({ open }) => !open && editTitleOpen.set(false)}
-          style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16, pointerEvents: "box-none" }}
-        >
-          <View
-            testID="pr-edit-title-dialog"
-            style={{
-              width: "100%",
-              maxWidth: 480,
-              padding: 20,
-              gap: 14,
-              borderRadius: 16,
-              borderCurve: "continuous",
-              backgroundColor: colors.popover,
-              boxShadow: isDark()
-                ? "0 20px 56px rgba(0,0,0,0.58), 0 0 0 0.5px rgba(255,255,255,0.10)"
-                : "0 18px 48px rgba(15,23,42,0.16), 0 0 0 0.5px rgba(15,23,42,0.08)",
-            }}
-          >
-            <Text role="header" style={{ fontSize: 15, fontWeight: "600", color: colors.text }}>
-              {L(`Edit title · #${pr().number}`, `修改标题 · #${pr().number}`)}
-            </Text>
             <View
+              testID="pr-merge-confirm"
               style={{
-                borderRadius: 10,
+                width: "100%",
+                maxWidth: 560,
+                borderRadius: 16,
                 borderCurve: "continuous",
-                backgroundColor: isDark() ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)",
-                paddingHorizontal: 12,
-                paddingVertical: 10,
+                backgroundColor: colors.popover,
+                overflow: "hidden",
+                boxShadow: isDark()
+                  ? "0 20px 56px rgba(0,0,0,0.58), 0 0 0 0.5px rgba(255,255,255,0.10)"
+                  : "0 18px 48px rgba(15,23,42,0.16), 0 0 0 0.5px rgba(15,23,42,0.08)",
               }}
             >
-              <BaseInput
-                testID="pr-edit-title-input"
-                multiline
-                value={editTitleDraft()}
-                autoCorrect={false}
-                class="placeholder:text-faint"
-                onChange={({ value }) => editTitleDraft.set(value)}
-                onSubmit={() => void submitEditTitle(pr())}
-                placeholder={L("Pull request title…", "输入 PR 标题…")}
-                style={{
-                  minHeight: 54,
-                  maxHeight: 120,
-                  paddingHorizontal: 0,
-                  paddingVertical: 0,
-                  borderWidth: 0,
-                  backgroundColor: "transparent",
-                  color: colors.text,
-                  fontSize: 13.5,
-                  lineHeight: 20,
-                }}
-              />
-            </View>
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-              <Button variant="secondary" pill glass label={L("Cancel", "取消")} onPress={() => editTitleOpen.set(false)} />
-              <Button
-                testID="pr-edit-title-save"
-                pill
-                glass
-                variant="primary"
-                label={L("Save", "保存")}
-                loading={busyOp() === "title"}
-                disabled={!editTitleDraft().trim() || !!busyOp()}
-                onPress={() => void submitEditTitle(pr())}
-              />
-            </View>
-          </View>
-        </Dialog>
-
-        {/* Owner Override Dialog (centered over scrim) */}
-        <Dialog
-          open={overrideOpen()}
-          animation="fade"
-          backdropClass="bg-scrim"
-          onOpenChange={({ open }) => !open && overrideOpen.set(false)}
-          style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16, pointerEvents: "box-none" }}
-        >
-          <View style={{ width: "100%", maxWidth: 440, borderRadius: 16, borderCurve: "continuous", backgroundColor: colors.popover, borderWidth: 1, borderColor: colors.border, overflow: "hidden" }}>
-            <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 20, paddingRight: 10, height: 50, borderBottomWidth: 0.5, borderBottomColor: colors.line }}>
-              <Text role="header" style={{ flex: 1, fontSize: 15, fontWeight: "600", color: colors.text }}>
-                {L(`Override review · #${pr().number}`, `改判评审状态 · #${pr().number}`)}
-              </Text>
-              <IconButton icon="close" size="sm" label={L("Close", "关闭")} onPress={() => overrideOpen.set(false)} />
-            </View>
-            <View style={{ padding: 20, gap: 14 }}>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <Button
-                  grow
-                  pill
-                  glass
-                  variant={overrideTarget() === "changes_requested" ? "danger" : "secondary"}
-                  label="Request Changes"
-                  onPress={() => overrideTarget.set("changes_requested")}
-                />
-                <Button
-                  grow
-                  pill
-                  glass
-                  variant={overrideTarget() === "approved" ? "success" : "secondary"}
-                  label="Approved"
-                  onPress={() => overrideTarget.set("approved")}
-                />
+              <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 20, paddingRight: 10, height: 48, borderBottomWidth: 0.5, borderBottomColor: colors.line }}>
+                <Text role="header" style={{ flex: 1, fontSize: 15, fontWeight: "600", color: colors.text }}>
+                  {L("Confirm merge", "确认合并")}
+                </Text>
+                <CloseButton testID="pr-merge-close" label={L("Close", "关闭")} shortcut="Esc" onPress={() => mergeConfirmOpen.set(false)} />
               </View>
-              <Input
-                testID="pr-override-reason"
-                value={overrideReason()}
-                onChange={overrideReason.set}
-                placeholder={L("Reason (e.g. perf regression, API needs simplification)…", "原因（如：性能回退、Public API 需简化）…")}
-              />
-              <If when={overrideTarget() === "changes_requested"}>
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                  <Text style={{ flex: 1, fontSize: 13, color: colors.muted }}>
-                    {L("Also ask an agent to fix this", "同时派 Agent 按此原因跟进修改")}
-                  </Text>
-                  <Switch
-                    checked={overrideDispatch()}
-                    onChange={overrideDispatch.set}
-                    label={L("Dispatch agent to fix", "同时派 Agent 跟进修改")}
+              <View style={{ padding: 20, gap: 16 }}>
+                {mergeFields()}
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8, paddingTop: 2 }}>
+                  <Button variant="secondary" pill glass label={L("Cancel", "取消")} onPress={() => mergeConfirmOpen.set(false)} />
+                  <Button
+                    testID="pr-merge-confirm-btn"
+                    pill
+                    glass
+                    variant={ready() ? "success" : "danger"}
+                    label={
+                      !ready()
+                        ? (mergeMethod() === "squash"
+                          ? L("Bypass & squash merge", "跳过评审并 Squash 合并")
+                          : mergeMethod() === "rebase"
+                            ? L("Bypass & rebase merge", "跳过评审并 Rebase 合并")
+                            : L("Bypass & merge", "跳过评审并合并"))
+                        : (mergeMethod() === "squash"
+                          ? L("Confirm squash and merge", "确认 Squash 合并")
+                          : mergeMethod() === "rebase"
+                            ? L("Confirm rebase and merge", "确认 Rebase 合并")
+                            : L("Confirm merge", "确认合并"))
+                    }
+                    loading={merging()}
+                    disabled={!mergeSubjectDraft().trim() || merging()}
+                    onPress={() => void runMerge(pr(), { subject: mergeSubjectDraft(), body: mergeBodyDraft() })}
                   />
                 </View>
-              </If>
-              <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
-                <Button variant="secondary" pill glass label={L("Cancel", "取消")} onPress={() => overrideOpen.set(false)} />
+              </View>
+            </View>
+          </Dialog>
+
+          {/* Clean Borderless Edit PR Title Dialog */}
+          <Dialog
+            open={editTitleOpen()}
+            animation="fade"
+            backdropClass="bg-scrim"
+            onOpenChange={({ open }) => !open && editTitleOpen.set(false)}
+            style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16, pointerEvents: "box-none" }}
+          >
+            <View
+              testID="pr-edit-title-dialog"
+              style={{
+                width: "100%",
+                maxWidth: 480,
+                padding: 20,
+                gap: 14,
+                borderRadius: 16,
+                borderCurve: "continuous",
+                backgroundColor: colors.popover,
+                boxShadow: isDark()
+                  ? "0 20px 56px rgba(0,0,0,0.58), 0 0 0 0.5px rgba(255,255,255,0.10)"
+                  : "0 18px 48px rgba(15,23,42,0.16), 0 0 0 0.5px rgba(15,23,42,0.08)",
+              }}
+            >
+              <Text role="header" style={{ fontSize: 15, fontWeight: "600", color: colors.text }}>
+                {L(`Edit title · #${pr().number}`, `修改标题 · #${pr().number}`)}
+              </Text>
+              {titleField()}
+              <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+                <Button variant="secondary" pill glass label={L("Cancel", "取消")} onPress={() => editTitleOpen.set(false)} />
                 <Button
-                  testID="pr-override-confirm"
+                  testID="pr-edit-title-save"
                   pill
                   glass
-                  variant={overrideTarget() === "approved" ? "success" : "primary"}
-                  label={L("Apply", "确认改判")}
-                  onPress={() => void submitOverride(pr())}
+                  variant="primary"
+                  label={L("Save", "保存")}
+                  loading={busyOp() === "title"}
+                  disabled={!editTitleDraft().trim() || !!busyOp()}
+                  onPress={() => void submitEditTitle(pr())}
                 />
               </View>
             </View>
-          </View>
-        </Dialog>
+          </Dialog>
+
+          {/* Owner Override Dialog (centered over scrim) */}
+          <Dialog
+            open={overrideOpen()}
+            animation="fade"
+            backdropClass="bg-scrim"
+            onOpenChange={({ open }) => !open && overrideOpen.set(false)}
+            style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16, pointerEvents: "box-none" }}
+          >
+            <View style={{ width: "100%", maxWidth: 440, borderRadius: 16, borderCurve: "continuous", backgroundColor: colors.popover, borderWidth: 1, borderColor: colors.border, overflow: "hidden" }}>
+              <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 20, paddingRight: 10, height: 48, borderBottomWidth: 0.5, borderBottomColor: colors.line }}>
+                <Text role="header" style={{ flex: 1, fontSize: 15, fontWeight: "600", color: colors.text }}>
+                  {L(`Override review · #${pr().number}`, `改判评审状态 · #${pr().number}`)}
+                </Text>
+                <CloseButton label={L("Close", "关闭")} shortcut="Esc" onPress={() => overrideOpen.set(false)} />
+              </View>
+              <View style={{ padding: 20, gap: 14 }}>
+                {overrideFields()}
+                <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+                  <Button variant="secondary" pill glass label={L("Cancel", "取消")} onPress={() => overrideOpen.set(false)} />
+                  <Button
+                    testID="pr-override-confirm"
+                    pill
+                    glass
+                    variant={overrideTarget() === "approved" ? "success" : "primary"}
+                    label={L("Apply", "确认改判")}
+                    onPress={() => void submitOverride(pr())}
+                  />
+                </View>
+              </View>
+            </View>
+          </Dialog>
+        </If>
       </View>
     );
   };
