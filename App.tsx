@@ -8736,8 +8736,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     onOpen: openPrPage,
     onMerge: (pr) => {
       prMerge.useDefaultMethod(pr);
-      mergingPr.set(pr);
       prMerge.confirm(pr);
+      mergingPr.set(pr);
       // the list has no descriptions: the commit's comes with the details
       if (!pr.detailFetchedAt || pr.detailFetchedAt < pr.updatedAt) void hub.loadPrDetail(pr.repo, pr.number);
     },
