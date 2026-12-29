@@ -233,7 +233,7 @@ export function IconButton(props: {
   const sm = () => props.size === "sm";
   // the same scale, fills, corner and press as `Button` (gpui-kit's icon-only button): a square of the size's height
   const m = () => metrics(sm());
-  const box = () => (primary() ? (touch ? 44 : 36) : m().height);
+  const box = () => (primary() ? size.send : m().height);
   const glyph = () => m().icon;
   const over = signal(false);
   const showTip = () => !touch && props.tooltip !== false;

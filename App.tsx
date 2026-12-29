@@ -107,7 +107,9 @@ import {
   Badge,
   Button,
   CloseButton,
+  composerField,
   composerGlass,
+  composerRow,
   corner,
   controlFont,
   cardFill,
@@ -2932,7 +2934,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
             </Each>
           </View>
         </If>
-        <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8, paddingLeft: 16, paddingRight: 8, paddingVertical: 8, ...composerGlass(taskFocused()) }}>
+        <View testID="task-composer-box" style={composerRow(taskFocused())}>
           <Input
             autoComplete="off"
             testID="task-composer"
@@ -2953,7 +2955,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
             onSubmit={() => void say()}
             placeholder={L(`Continue in ${props.id}…`, `在 ${props.id} 里继续说…`)}
             class="placeholder:text-faint"
-            style={{ flex: 1, minHeight: 36, maxHeight: 160, paddingVertical: 8, fontSize: 15, lineHeight: 21, color: colors.text, borderWidth: 0, backgroundColor: "transparent" }}
+            style={{ ...composerField(), maxHeight: 160 }}
           />
           <IconButton variant="primary" icon="arrow-up" label={L("Send", "发送")} shortcut="Enter" testID="task-send" disabled={!text().trim() && !files.list().length} onPress={() => void say()} />
         </View>

@@ -50,7 +50,8 @@ import {
   Button,
   CloseButton,
   colors,
-  composerGlass,
+  composerField,
+  composerRow,
   controlMetrics,
   corner,
   duration,
@@ -411,6 +412,7 @@ export function PrsPage(props: {
   // Embedded PR Task Chat & persistent bottom composer state
   const composerText = signal("");
   const composerFocused = signal(false);
+  const composerHeight = signal(66);
   const composerSending = signal(false);
   const activeChatTaskId = signal<string | null>(null);
   const taskHistory = signal<{ id: string; events: HubEvent[]; decisions: string[]; loading: boolean }>({
@@ -2014,7 +2016,7 @@ export function PrsPage(props: {
               overflow: "hidden",
               paddingHorizontal: colPadX(),
               paddingTop: 16,
-              paddingBottom: 92 + (touch ? safeArea().bottom : 0),
+              paddingBottom: composerHeight() + 26,
               gap: 16,
             }}
           >
@@ -2600,6 +2602,7 @@ export function PrsPage(props: {
 
         {/* Floating Noop Adaptive Liquid Glass Composer (identical feel to Main Chat & TaskDetail) */}
         <View
+          onLayout={({ bounds }) => composerHeight.set(bounds.size.height)}
           style={{
             position: "absolute",
             left: 0,
@@ -2618,13 +2621,7 @@ export function PrsPage(props: {
               maxWidth: colMaxWidth(),
               width: "100%",
               alignSelf: "center",
-              flexDirection: "row",
-              alignItems: "flex-end",
-              gap: 8,
-              paddingLeft: 16,
-              paddingRight: 7,
-              paddingVertical: 6,
-              ...composerGlass(composerFocused()),
+              ...composerRow(composerFocused()),
             }}
           >
             <BaseInput
@@ -2643,24 +2640,12 @@ export function PrsPage(props: {
                   : L(`Message Agent about #${pr().number}…`, `针对 #${pr().number} 指示 Agent…`)
               }
               class="placeholder:text-faint"
-              style={{
-                flex: 1,
-                minHeight: 32,
-                maxHeight: 128,
-                paddingHorizontal: 0,
-                paddingVertical: 6,
-                fontSize: 14.5,
-                lineHeight: 20,
-                color: colors.text,
-                borderWidth: 0,
-                backgroundColor: "transparent",
-              }}
+              style={{ ...composerField(), maxHeight: 128 }}
             />
             <IconButton
               testID="pr-composer-send"
               variant="primary"
               icon="arrow-up"
-              size="sm"
               label={L("Send to Agent", "发送给 Agent")}
               disabled={!composerText().trim() || composerSending()}
               onPress={() => void sendComposer(pr())}

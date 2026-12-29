@@ -397,6 +397,32 @@ describe("Pull Requests workspace in the app", () => {
     });
   }
 
+  for (const platform of ["ios", "android", "macos", "windows"] as const) {
+    test(`${platform}: the PR composer is one line high at rest, its text level with the send button`, async () => {
+      const phone = platform === "ios" || platform === "android";
+      const app = await open("../App.tsx", { network: {}, width: phone ? 390 : 1280, height: 844, platform });
+      await app.waitFor("id:try-demo");
+      await app.press("id:try-demo");
+      if (phone) {
+        await app.waitFor("label:Menu");
+        await app.press("label:Menu");
+      }
+      await app.waitFor("id:sidebar-prs");
+      await app.press("id:sidebar-prs");
+      await app.waitFor("id:pr-row-longbridge-nsh-8625");
+      await app.press("id:pr-row-longbridge-nsh-8625");
+      await app.waitFor("id:pr-composer-input");
+      const middle = (id: string) => { const b = app.layout(id)!; return b.y + b.height / 2; };
+      expect(middle("id:pr-composer-input")).toBe(middle("id:pr-composer-send"));
+      expect(middle("id:pr-composer-input")).toBe(middle("id:pr-composer"));
+      const rest = app.layout("id:pr-composer")!.height;
+      await app.type("id:pr-composer-input", "One\nTwo\nThree");
+      expect(app.layout("id:pr-composer")!.height).toBeGreaterThan(rest);
+      const end = (id: string) => { const b = app.layout(id)!; return b.y + b.height; };
+      expect(end("id:pr-composer-input")).toBe(end("id:pr-composer-send"));
+    });
+  }
+
   test("iOS keeps a PR page's actions in the navigation bar: the repository, search and refresh over the list, the menu over a PR", async () => {
     const app = await open("../App.tsx", { network: {}, width: 390, height: 844, platform: "ios" });
     await app.waitFor("id:try-demo");
