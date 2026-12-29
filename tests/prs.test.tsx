@@ -1,5 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 import { createDemoHub } from "../src/state/demo";
+import { descriptionBody } from "../src/prs/PrsPage";
 import type { PrSnapshot } from "../src/state/prs";
 
 describe("PRs demo API", () => {
@@ -69,6 +70,16 @@ describe("PRs demo API", () => {
   });
 });
 
+test("only the title a description opens with is left out, whatever comments surround it", () => {
+  expect(descriptionBody("## Description\n\nText")).toBe("Text");
+  expect(descriptionBody("<!-- a -->\n<!-- b -->\n## Description\nText\n## Description")).toBe("Text\n## Description");
+  const kept = "<!-- a -->\nReal intro\n\n<!-- b -->\n## Description\ntext";
+  expect(descriptionBody(kept)).toBe(kept);
+  expect(descriptionBody("## Description of the bug\nText")).toBe("## Description of the bug\nText");
+  const many = "<!-- x -->\n".repeat(400) + "Text";
+  expect(descriptionBody(many)).toBe(many);
+});
+
 describe("Pull Requests workspace in the app", () => {
   test("opens Pull Requests from sidebar, shows internal review & private reports, filters conflicts/stale RC, and merges", async () => {
     const app = await open("../App.tsx", { network: {}, width: 1280, height: 820, platform: "macos" });
@@ -105,6 +116,9 @@ describe("Pull Requests workspace in the app", () => {
     const zoomBefore = app.layout("id:pr-detail-zoom")!;
     await app.press("id:pr-detail-zoom");
     await app.waitUntil(() => !app.shows("id:prs-list-column"));
+    // reading full width, the cards line up with the composer
+    expect(app.layout("id:pr-description-pane")!.x).toBe(app.layout("id:pr-composer")!.x);
+    expect(app.layout("id:pr-description-pane")!.width).toBe(app.layout("id:pr-composer")!.width);
     const zoomAfter = app.layout("id:pr-detail-zoom")!;
     expect(zoomAfter.x).toBe(zoomBefore.x);
     expect(zoomAfter.y).toBe(zoomBefore.y);
@@ -455,7 +469,7 @@ describe("Pull Requests workspace in the app", () => {
   });
 
   test("a long description opens and closes in its card; a short one shows in full with nothing to press", async () => {
-    const app = await open("./fixtures/pr-moves-on.tsx", { width: 1280, height: 820, platform: "macos" });
+    const app = await open("./fixtures/pr-moves-on.tsx", { width: 1280, height: 1100, platform: "macos" });
     await app.waitFor("id:pr-desc-toggle");
     // the preview fades out right above the button, in the card
     const card = app.layout("id:pr-description-pane")!;

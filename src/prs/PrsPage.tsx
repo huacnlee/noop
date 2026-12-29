@@ -102,8 +102,16 @@ function cleanProse(raw: string): string {
 }
 
 /** A PR body without the "## Description" it opens with (GitHub templates do): the card it is shown in has that title. */
-function descriptionBody(raw: string): string {
-  return raw.replace(/^(?:\s*<!--[\s\S]*?-->)*\s*#{1,6}[ \t]+(?:Description|描述)[ \t]*#*[ \t]*(?:\r?\n|$)/i, "").trim();
+export function descriptionBody(raw: string): string {
+  let rest = raw.trimStart();
+  // a template's leading comments, found by index: the text is anyone's, and a pattern over it could run for seconds
+  while (rest.startsWith("<!--")) {
+    const end = rest.indexOf("-->");
+    if (end < 0) break;
+    rest = rest.slice(end + 3).trimStart();
+  }
+  const title = /^#{1,6}[ \t]+(?:description|描述)[ \t]*(?:\r?\n|$)/i.exec(rest);
+  return (title ? rest.slice(title[0].length) : raw).trim();
 }
 
 function agoShort(iso: string | undefined): string {
@@ -1364,6 +1372,7 @@ export function PrsPage(props: {
     // Opaque, the wash mixed into the page: the description's fade ends in exactly this color.
     const cardColor = () => `color-mix(in srgb, ${isDark() ? "#ffffff 5%" : "#000000 3.2%"}, ${colors.background})`;
     const cardElevation = (): ViewStyle => ({ backgroundColor: cardColor(), borderWidth: 0 });
+    const descBody = computed(() => descriptionBody(pr().body));
     const cardTitle = (label: string) => (
       <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: "600", color: colors.text, flexShrink: 0 }}>{label}</Text>
     );
@@ -1998,7 +2007,8 @@ export function PrsPage(props: {
           <View
             style={{
               width: "100%",
-              maxWidth: colMaxWidth(),
+              // the padding is inside here, and outside the header's and the composer's column: the three share their edges
+              maxWidth: colMaxWidth() + 2 * colPadX(),
               alignSelf: "center",
               minWidth: 0,
               overflow: "hidden",
@@ -2107,7 +2117,7 @@ export function PrsPage(props: {
                     minWidth: 0,
                     paddingHorizontal: 14,
                     paddingBottom: descLong() ? 0 : 14,
-                    ...(descLong() && !descExpanded() ? { maxHeight: DESC_PREVIEW, overflow: "hidden" } : {}),
+                    ...(!descExpanded() && (descLong() || !descHeight()) ? { maxHeight: DESC_PREVIEW, overflow: "hidden" } : {}),
                   }}
                 >
                   <View
@@ -2116,7 +2126,7 @@ export function PrsPage(props: {
                       if (bounds.size.height > 0) descHeight.set(Math.round(bounds.size.height));
                     }}
                   >
-                    <If when={descriptionBody(pr().body).length > 0} else={
+                    <If when={descBody().length > 0} else={
                       <If when={!pr().detailFetchedAt} else={
                         <Text style={{ fontSize: 13.5, lineHeight: 21, color: colors.muted }}>
                           {L("No description provided.", "未填写描述。")}
@@ -2128,9 +2138,24 @@ export function PrsPage(props: {
                         </View>
                       </If>
                     }>
-                      <PrMarkdown testID="pr-desc-text" text={descriptionBody(pr().body)} />
+                      <PrMarkdown testID="pr-desc-text" text={descBody()} />
                     </If>
                   </View>
+                  {/* The preview's last lines fade into the card, and the button under them sits on the same surface */}
+                  <If when={descLong() && !descExpanded()}>
+                    <View
+                      testID="pr-desc-fade"
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        height: DESC_FADE,
+                        pointerEvents: "none",
+                        backgroundImage: `linear-gradient(to bottom, ${alpha(cardColor(), 0)}, ${cardColor()} 84%)`,
+                      }}
+                    />
+                  </If>
                 </View>
 
                 <If when={descLong()}>
@@ -2153,21 +2178,6 @@ export function PrsPage(props: {
                       cursor: "default",
                     }}
                   >
-                    {/* Over the preview's last lines: they fade into the card, and the button sits in the same surface */}
-                    <If when={!descExpanded()}>
-                      <View
-                        testID="pr-desc-fade"
-                        style={{
-                          position: "absolute",
-                          left: 0,
-                          right: 0,
-                          top: -DESC_FADE,
-                          height: DESC_FADE,
-                          pointerEvents: "none",
-                          backgroundImage: `linear-gradient(to bottom, ${alpha(cardColor(), 0)}, ${cardColor()} 84%)`,
-                        }}
-                      />
-                    </If>
                     <Text style={{ fontSize: 12.5, lineHeight: 18, fontWeight: "500", color: descHover() ? colors.text : colors.muted }}>
                       {descExpanded() ? L("Show less", "收起") : L("Show more", "展开全文")}
                     </Text>
@@ -2582,7 +2592,7 @@ export function PrsPage(props: {
             // clear of the scroll bar
             right: 14,
             bottom: 0,
-            height: 96 + (touch ? safeArea().bottom : 0),
+            height: 96 + (touch && keyboardFrame().height === 0 ? safeArea().bottom : 0),
             pointerEvents: "none",
             backgroundImage: `linear-gradient(to bottom, ${alpha(colors.background, 0)}, ${alpha(colors.background, 0.86)} 45%, ${colors.background} 80%)`,
           }}
