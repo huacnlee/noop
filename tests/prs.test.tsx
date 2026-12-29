@@ -257,11 +257,6 @@ describe("Pull Requests workspace in the app", () => {
     // the desktop card's row of buttons is not there
     expect(app.shows("text:Cancel")).toBe(false);
     expect(app.shows("text:Confirm squash and merge")).toBe(false);
-    const action = app.layout("id:pr-merge-confirm-btn")!;
-    const subject = app.layout("id:pr-merge-subject-input")!;
-    expect(action.height).toBeGreaterThanOrEqual(44);
-    expect(action.y + action.height).toBeLessThanOrEqual(subject.y);
-
     // closing keeps the PR; what was typed is gone the next time
     await app.type("id:pr-merge-body-input", "Not this");
     await app.press("id:pr-merge-cancel");

@@ -1724,24 +1724,29 @@ export function PrsPage(props: {
     );
     const overrideFields = () => (
       <>
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <Button
-            grow
-            pill
-            glass
-            variant={overrideTarget() === "changes_requested" ? "danger" : "secondary"}
-            label="Request Changes"
-            onPress={() => overrideTarget.set("changes_requested")}
-          />
-          <Button
-            grow
-            pill
-            glass
-            variant={overrideTarget() === "approved" ? "success" : "secondary"}
-            label="Approved"
-            onPress={() => overrideTarget.set("approved")}
-          />
-        </View>
+        <If when={!usesFormSheet} else={
+          <Segmented fill accessibilityLabel={L("Review", "评审")} value={overrideTarget()} onChange={(v) => overrideTarget.set(v)}
+            options={[{ value: "changes_requested", label: "Request Changes", testID: "pr-override-rc" }, { value: "approved", label: "Approved", testID: "pr-override-approved" }] as const} />
+        }>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Button
+              grow
+              pill
+              glass
+              variant={overrideTarget() === "changes_requested" ? "danger" : "secondary"}
+              label="Request Changes"
+              onPress={() => overrideTarget.set("changes_requested")}
+            />
+            <Button
+              grow
+              pill
+              glass
+              variant={overrideTarget() === "approved" ? "success" : "secondary"}
+              label="Approved"
+              onPress={() => overrideTarget.set("approved")}
+            />
+          </View>
+        </If>
         <Input
           testID="pr-override-reason"
           value={overrideReason()}
@@ -1771,11 +1776,10 @@ export function PrsPage(props: {
           onClose={() => mergeConfirmOpen.set(false)}
           closeLabel={L("Close", "关闭")}
           closeTestID="pr-merge-cancel"
-          title={mergeMethod() === "squash" ? L("Squash and merge", "Squash 合并") : mergeMethod() === "rebase" ? L("Rebase and merge", "Rebase 合并") : L("Merge pull request", "合并 Pull Request")}
+          title={!ready() ? L("Merge without approval", "跳过评审合并") : mergeMethod() === "squash" ? L("Squash and merge", "Squash 合并") : mergeMethod() === "rebase" ? L("Rebase and merge", "Rebase 合并") : L("Merge pull request", "合并 Pull Request")}
           action={{
             testID: "pr-merge-confirm-btn",
             label: L("Merge", "合并"),
-            tone: ready() ? "success" : "danger",
             loading: merging(),
             disabled: !mergeSubjectDraft().trim(),
             onPress: () => void runMerge(pr(), { subject: mergeSubjectDraft(), body: mergeBodyDraft() }),
