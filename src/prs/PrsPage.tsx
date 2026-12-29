@@ -83,7 +83,7 @@ export type PrsHubBridge = {
   onOpenMediaDoc: (path: string, name: string) => void;
   onOpenDecision: (id: string) => void;
   onOpenGithubSettings?: () => void;
-  onToast?: (msg: string) => void;
+  onToast?: (msg: string, tone?: "success" | "danger") => void;
 };
 
 /** Clean display copy: strip markdown inline backticks and leading status emojis so the UI stays refined and editorial. */
@@ -582,7 +582,7 @@ export function PrsPage(props: {
   effect(() => {
     const s = b.prOpSettled?.();
     if (!s) return;
-    if (s.at > toastedAt) { toastedAt = s.at; b.onToast?.(s.message); }
+    if (s.at > toastedAt) { toastedAt = s.at; b.onToast?.(s.message, s.ok ? "success" : "danger"); }
     if (s.at <= lastSettledAt) return;
     lastSettledAt = s.at;
     if (!s.ok && current()?.id === s.prId) {
@@ -621,7 +621,7 @@ export function PrsPage(props: {
         b.onClearPrOpPending?.(pr.id);
         const err = String(r.data.error ?? L("Merge failed.", "合并失败。"));
         feedback.set({ tone: "danger", text: err });
-        b.onToast?.(err);
+        b.onToast?.(err, "danger");
       } else if (r.data.queued) {
         const opId = typeof r.data.opId === "string" ? r.data.opId : undefined;
         b.onMarkPrOpPending?.(pr.id, "merge", opId);
@@ -635,7 +635,7 @@ export function PrsPage(props: {
       b.onClearPrOpPending?.(pr.id);
       const err = e instanceof Error ? e.message : L("Merge failed.", "合并失败。");
       feedback.set({ tone: "danger", text: err });
-      b.onToast?.(err);
+      b.onToast?.(err, "danger");
     }
   }
 
@@ -757,7 +757,7 @@ export function PrsPage(props: {
         b.onClearPrOpPending?.(pr.id);
         const err = String(r.data.error ?? L("Update failed.", "改判失败。"));
         feedback.set({ tone: "danger", text: err });
-        b.onToast?.(err);
+        b.onToast?.(err, "danger");
       } else if (r.data.queued) {
         const opId = typeof r.data.opId === "string" ? r.data.opId : undefined;
         b.onMarkPrOpPending?.(pr.id, "override", opId);
@@ -770,7 +770,7 @@ export function PrsPage(props: {
       b.onClearPrOpPending?.(pr.id);
       const err = e instanceof Error ? e.message : L("Update failed.", "改判失败。");
       feedback.set({ tone: "danger", text: err });
-      b.onToast?.(err);
+      b.onToast?.(err, "danger");
     }
   }
 
