@@ -70,7 +70,7 @@ import {
   touch,
   usesFormSheet,
 } from "../ui";
-import { cleanTitle, createPrMerge, fieldBox, markPrAction, mergeLabel, prActionOn, prActionOnLabel, prHeld, PrMergeDialog, prPending, sendPrAction, tellPrOp } from "./merge";
+import { cleanTitle, createPrMerge, fieldBox, fieldHint, markPrAction, mergeLabel, prActionOn, prActionOnLabel, prHeld, PrMergeDialog, prPending, sendPrAction, tellPrOp } from "./merge";
 
 export type PrsHubBridge = {
   prs: () => PrSnapshot;
@@ -1800,7 +1800,7 @@ export function PrsPage(props: {
             accessibilityLabel={reasonHint()}
             autoComplete="off"
             autoCorrect={false}
-            class="placeholder:text-faint"
+            class={fieldHint}
             style={{ ...fieldBox(), minHeight: 48, borderWidth: 0, color: colors.text, fontSize: 16, lineHeight: 22 }}
           />
         </If>

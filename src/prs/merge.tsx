@@ -7,7 +7,7 @@ import { Dialog, Input as BaseInput } from "nsh/base";
 import { L } from "../state/i18n";
 import { dialogLayer } from "../state/layers";
 import { coversPrAction, isPrMergeRequested, isPrReadyToMerge, prLedgerRejection, prTaskFor, shortRepoName, type PrActionKind, type PrItem, type PrMergeMethod } from "../state/prs";
-import { Button, CloseButton, colors, FormSheet, Icon, isDark, tints, usesFormSheet } from "../ui";
+import { alpha, Button, CloseButton, colors, FormSheet, Icon, isDark, tints, usesFormSheet } from "../ui";
 import type { PrsHubBridge } from "./PrsPage";
 
 /** Clean display copy: strip markdown inline backticks so the UI stays refined and editorial. */
@@ -198,10 +198,12 @@ export function createPrMerge(b: PrsHubBridge, onError?: (text: string | null) =
 }
 
 // The dialogs' fields: in the system sheet on iOS (`FormSheet`), in a centered card elsewhere.
-// The sheet's follow iOS's grouped forms: a quiet header, inset to the text of the field under it.
+// The sheet's follow iOS's grouped forms: a quiet header, inset to the text of the field under it. In dark mode it is
+// brighter than `muted`, which falls under 4.5:1 on the sheet's glass; so is a hint than `faint`.
 export const fieldLabel = (): TextStyle => usesFormSheet
-  ? { fontSize: 13, lineHeight: 18, color: colors.muted, paddingHorizontal: 16 }
+  ? { fontSize: 13, lineHeight: 18, color: isDark() ? alpha(colors.text, 0.65) : colors.muted, paddingHorizontal: 16 }
   : { fontSize: 13, fontWeight: "600", color: colors.text };
+export const fieldHint = usesFormSheet ? "placeholder:text-muted-foreground" : "placeholder:text-faint";
 export const fieldBox = (): ViewStyle => ({
   borderRadius: usesFormSheet ? 20 : 10,
   borderCurve: "continuous",
@@ -281,7 +283,7 @@ export function PrMergeDialog(props: { bridge: PrsHubBridge; merge: PrMerge }) {
               multiline
               value={(m.bodyEdit() ?? pr().body)}
               placeholder={L("Add an optional extended description…", "可选的提交详细说明…")}
-              class="placeholder:text-faint"
+              class={fieldHint}
               onChange={({ value }) => m.bodyEdit.set(value)}
               style={{
                 minHeight: 112,
