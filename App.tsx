@@ -100,6 +100,7 @@ import {
   Tooltip,
   Badge,
   Button,
+  CloseButton,
   composerGlass,
   corner,
   controlFont,
@@ -4716,10 +4717,8 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
               {activeTitle()}
             </Text>
             <If when={!props.inWindow && props.onClose}>
-              <IconButton
+              <CloseButton
                 testID="settings-done"
-                icon="close"
-                size="sm"
                 label={L("Back to Channel", "返回主会话")}
                 shortcut="Esc"
                 onPress={() => props.onClose?.()}
@@ -7371,9 +7370,9 @@ function HelpSheet(props: { open: boolean; onClose: () => void }) {
           overflow: "hidden",
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 20, paddingRight: 10, height: 56, borderBottomWidth: 0.5, borderBottomColor: surfaceEdge() }}>
+        <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 20, paddingRight: 14, height: 56, borderBottomWidth: 0.5, borderBottomColor: surfaceEdge() }}>
           <Text style={{ flex: 1, fontSize: 17, fontWeight: "600", color: colors.text }}>{L("Keyboard shortcuts", "键盘快捷键")}</Text>
-          <IconButton icon="close" label={L("Close", "关闭")} shortcut="Esc" onPress={props.onClose} />
+          <CloseButton label={L("Close", "关闭")} shortcut="Esc" onPress={props.onClose} />
         </View>
         <View style={{ paddingVertical: 8 }}>
           <Each of={SHORTCUTS()}>
@@ -9367,7 +9366,7 @@ function FormDialog(props: {
               <Text testID={`${props.testID}-subtitle`} style={{ fontSize: props.mono ? 12.5 : font.xs + 1, lineHeight: leading.xs + 2, color: colors.muted, numberOfLines: 2, ...(props.mono ? { fontFamily: MONO } : {}) }}>{props.subtitle}</Text>
             </If>
           </View>
-          <IconButton icon="close" size="sm" label={L("Close", "关闭")} shortcut="Esc" onPress={props.onClose} />
+          <CloseButton label={L("Close", "关闭")} shortcut="Esc" onPress={props.onClose} />
         </View>
         <If when={props.scroll} else={body}>
           <Scroll fadingEdgeLength={LIST_FADE} style={{ flexShrink: 1, minHeight: 0 }}>{body}</Scroll>

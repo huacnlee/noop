@@ -23,6 +23,8 @@ export const size = {
   field: touch ? 44 : 32,
   control: touch ? 44 : 32,
   controlSm: touch ? 36 : 24,
+  /** The round close button of a dialog's header; on a touch screen it takes presses over `control`. */
+  close: touch ? 32 : 28,
   row: touch ? 44 : 32,
   bar: touch ? 56 : 48,
   sidebar: 256,
@@ -48,7 +50,7 @@ export const controlMetrics = (sm: boolean) =>
 
 /**
  * The corner-radius ladder, largest first: the composer, then fields, then buttons and rows, then icon buttons, then
- * badges and keys. Restrained on purpose: a small button never gets a pill.
+ * badges and keys. Restrained on purpose: a small button never gets a pill; only a dialog's close button is round.
  */
 export const corner = {
   composer: 24,

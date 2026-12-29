@@ -173,6 +173,12 @@ describe("Pull Requests workspace in the app", () => {
     await app.press("id:pr-row-longbridge-nsh-8625");
     await app.waitFor("id:pr-merge-btn");
     await app.press("id:pr-merge-btn");
+    await app.waitFor("id:pr-merge-close");
+    const close = app.layout("id:pr-merge-close")!;
+    expect([close.width, close.height]).toEqual([28, 28]);
+    await app.press("id:pr-merge-close");
+    await app.waitUntil(() => !app.shows("id:pr-merge-confirm"));
+    await app.press("id:pr-merge-btn");
     await app.waitFor("id:pr-merge-confirm-btn");
     await app.press("id:pr-merge-confirm-btn");
     await app.waitUntil(() => !app.shows("id:pr-row-longbridge-nsh-8625"));
