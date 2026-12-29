@@ -19,7 +19,11 @@ async function api(method: string, path: string, body?: unknown) {
   const r = await hub.handle(method, path, body);
   return { ok: r.status < 400, status: r.status, data: r.data as Record<string, unknown> };
 }
-const load = async () => prs.set((await api("GET", "/api/prs")).data as unknown as PrSnapshot);
+// a second PR that can be merged, for the page to move on to
+const load = async () => {
+  const snap = (await api("GET", "/api/prs")).data as unknown as PrSnapshot;
+  prs.set({ ...snap, items: snap.items.map((p) => (p.number === 8559 ? { ...p, reviewStatus: "approved" as const } : p)) });
+};
 
 function Fixture() {
   effect(() => void load());
