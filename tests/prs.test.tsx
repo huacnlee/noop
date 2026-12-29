@@ -245,7 +245,7 @@ describe("Pull Requests workspace in the app", () => {
     });
   }
 
-  test("iOS keeps a PR page's actions in the navigation bar: the repository, search and refresh over the list, the next step and the rest over a PR", async () => {
+  test("iOS keeps a PR page's actions in the navigation bar: the repository, search and refresh over the list, the menu over a PR", async () => {
     const app = await open("../App.tsx", { network: {}, width: 390, height: 844, platform: "ios" });
     await app.waitFor("id:try-demo");
     await app.press("id:try-demo");
@@ -263,22 +263,21 @@ describe("Pull Requests workspace in the app", () => {
     await app.clear("id:prs-search");
     await app.press("id:pr-row-longbridge-nsh-8625");
     await app.waitFor("id:pr-merge-btn");
-    for (const id of ["id:pr-merge-btn", "id:pr-more-btn"]) expect(above(id, "id:pr-sticky-header")).toBe(true);
+    expect(above("id:pr-more-btn", "id:pr-sticky-header")).toBe(true);
     await app.press("id:pr-more-btn");
     await app.waitFor("id:pr-open-github");
-    expect(app.shows("id:pr-resolve-and-merge-btn")).toBe(false);
     await app.press("id:pr-override-btn");
     await app.waitFor("id:pr-override-cancel");
     await app.press("id:pr-override-cancel");
     await app.back();
 
-    // conflicts: resolving is the next step, resolving and merging is in the menu
+    // conflicts: the split button stays on the page
     await app.waitFor("id:prs-filter-conflicts");
     await app.press("id:prs-filter-conflicts");
     await app.waitFor("id:pr-row-longbridge-nsh-8631");
     await app.press("id:pr-row-longbridge-nsh-8631");
     await app.waitFor("id:pr-resolve-conflict-btn");
-    await app.press("id:pr-more-btn");
+    await app.press("id:pr-conflict-more");
     await app.waitFor("id:pr-resolve-and-merge-btn");
   });
 
