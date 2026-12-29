@@ -84,6 +84,8 @@ import {
   focusRing,
   fieldFocus,
   hovered,
+  FormSheet,
+  type FormSheetAction,
   Icon,
   type IconName,
   isDark,
@@ -149,6 +151,7 @@ import {
   leading,
   Segmented,
   tileColors,
+  usesFormSheet,
 } from "./src/ui";
 import {
   answeredIds,
@@ -5194,16 +5197,14 @@ function CommandEditor(props: { settings: Settings }) {
       width={540}
       title={ed.isNew() ? L("New command", "新建指令") : L("Edit command", "编辑指令")}
       subtitle={ed.isNew() ? L("A message you send often, one / away in the message box.", "常发的一段话，在输入框里输入 / 即可选用。") : `/${ed.editing()}`}
-      footer={
-        <>
-          <If when={!ed.isNew()}>
-            <Button size="sm" pill label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => void ed.remove()} testID="command-delete" />
-          </If>
-          <View style={{ flex: 1 }} />
-          <Button size="sm" pill label={L("Cancel", "取消")} variant="ghost" onPress={ed.close} testID="command-cancel" />
-          <Button size="sm" pill label={ed.isNew() ? L("Add", "添加") : L("Save", "保存")} variant="primary" disabled={!ed.ok()} onPress={() => void ed.submit()} testID="command-save" />
-        </>
+      aside={
+        <If when={!ed.isNew()}>
+          <Button size="sm" pill label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => void ed.remove()} testID="command-delete" />
+        </If>
       }
+      small
+      action={{ label: ed.isNew() ? L("Add", "添加") : L("Save", "保存"), disabled: !ed.ok(), onPress: () => void ed.submit(), testID: "command-save" }}
+      note={ed.note()}
     >
       <Field label={L("Name", "名称")} value={ed.name()} onChange={(v) => { ed.name.set(v); ed.note.set(""); }} placeholder={L("e.g. daily-report", "例如：日报")} testID="command-name" autoFocus={ed.isNew()} hint={ed.clean() ? L(`Type /${ed.clean()} in the message box to use it`, `在输入框里输入 /${ed.clean()} 选用`) : L("Type / and the name in the message box to use it", "在输入框里输入 / 加名称选用")} />
       <View style={{ gap: 6 }}>
@@ -5221,9 +5222,6 @@ function CommandEditor(props: { settings: Settings }) {
           />
         </View>
       </View>
-      <If when={ed.note()}>
-        <Text testID="command-note" style={{ fontSize: 13, color: colors.danger }}>{ed.note()}</Text>
-      </If>
     </FormDialog>
   );
 }
@@ -5389,6 +5387,7 @@ function AccountRows(props: { settings: Settings }) {
       if (r.kind === "api" && done && base().trim()) { done = await st.putSecret(n.base, base().trim()); if (done) values.update((v) => ({ ...v, [n.base]: base().trim() })); }
       if (r.kind === "api" && done) done = (await tidy(n.key)) && (await tidy(n.base));
       if (done) { open.set(false); await savePref(r.pref, enabledDraft() === on(r) ? undefined : enabledDraft()); }
+      else note.set(st.error());
       return;
     }
     const n = clean();
@@ -5399,6 +5398,7 @@ function AccountRows(props: { settings: Settings }) {
       : (await st.putSecret(p + "API_KEY", key().trim())) && (!base().trim() || (await st.putSecret(p + "BASE_URL", base().trim())));
     // a new account starts switched on, even when a deleted one of the same name had been switched off
     if (done) { await st.save({ claude_accounts: { [n.toLowerCase()]: { enabled: true } } }); if (label().trim() || prio().trim()) await savePref(n.toLowerCase()); open.set(false); reset(); }
+    else note.set(st.error());
   };
   /** Leave one stored value under the plain name and delete the numbered extras Noop 1.2.11 could add: the one in use
    *  (the plain name, else the lowest number) stays, the others go. Without the revealed value nothing is moved. */
@@ -5475,16 +5475,13 @@ function AccountRows(props: { settings: Settings }) {
         onClose={() => open.set(false)}
         title={editing() ? L("Edit account", "编辑账号") : L("Add account", "添加账号")}
         subtitle={cur() ? kindText(cur()!) : L("Every machine can use it; pick it on a machine's page.", "所有机器都能使用，在机器详情页选择。")}
-        footer={
-          <>
-            <If when={cur()?.keys.length}>
-              <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => { const r = cur(); if (r) void remove(r); }} testID="account-delete" />
-            </If>
-            <View style={{ flex: 1 }} />
-            <Button label={L("Cancel", "取消")} variant="ghost" onPress={() => open.set(false)} testID="account-cancel" />
-            <Button label={editing() ? L("Save", "保存") : L("Add", "添加")} variant="primary" disabled={!ok()} onPress={() => void submit()} testID="account-save" />
-          </>
+        aside={
+          <If when={cur()?.keys.length}>
+            <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => { const r = cur(); if (r) void remove(r); }} testID="account-delete" />
+          </If>
         }
+        action={{ label: editing() ? L("Save", "保存") : L("Add", "添加"), disabled: !ok(), onPress: () => void submit(), testID: "account-save" }}
+        note={note()}
       >
         <If when={editing()} else={
         <>
@@ -5545,7 +5542,6 @@ function AccountRows(props: { settings: Settings }) {
             <Switch testID="account-enabled" label={L("Use this account", "使用这个账号")} checked={enabledDraft()} onChange={enabledDraft.set} />
           </View>
         </If>
-        <If when={note()}><Text style={{ fontSize: 13, color: colors.danger }}>{note()}</Text></If>
       </FormDialog>
     </>
   );
@@ -5708,16 +5704,14 @@ function AllowIpRows(props: { hub: Hub }) {
         onClose={() => adding.set(false)}
         title={L("Add IP or range", "添加 IP 或网段")}
         subtitle={view()?.ip ? L(`This device's IP: ${priv(view()!.ip)}`, `这台设备的 IP：${priv(view()!.ip)}`) : undefined}
-        footer={
-          <>
-            <If when={view()?.ip && !list().includes(view()!.ip)}>
-              <Button label={L("Use this device's IP", "填入本机 IP")} variant="ghost" onPress={() => { entry.set(view()!.ip); entryNote.set(""); }} testID="allow-use-mine" />
-            </If>
-            <View style={{ flex: 1 }} />
-            <Button label={L("Cancel", "取消")} variant="ghost" onPress={() => adding.set(false)} testID="allow-cancel" />
-            <Button label={L("Add", "添加")} variant="primary" disabled={!entry().trim()} onPress={add} testID="allow-confirm" />
-          </>
+        aside={
+          <If when={view()?.ip && !list().includes(view()!.ip)}>
+            <Button label={L("Use this device's IP", "填入本机 IP")} variant="ghost" onPress={() => { entry.set(view()!.ip); entryNote.set(""); }} testID="allow-use-mine" />
+          </If>
         }
+        action={{ label: L("Add", "添加"), disabled: !entry().trim(), onPress: add, testID: "allow-confirm" }}
+        note={entryNote()}
+        noteTestID="allow-entry-note"
       >
         <Field
           label={L("IP or range", "IP 或网段")}
@@ -5729,9 +5723,6 @@ function AllowIpRows(props: { hub: Hub }) {
           hint={L("Added to the list below; nothing changes until you Save.", "加到下方名单里，点保存后才生效。")}
           onSubmit={add}
         />
-        <If when={entryNote()}>
-          <Text testID="allow-entry-note" style={{ fontSize: 13, color: colors.danger }}>{entryNote()}</Text>
-        </If>
       </FormDialog>
     </>
   );
@@ -5867,16 +5858,13 @@ function McpEditor(props: { settings: Settings }) {
       scroll
       title={isNew() ? L("Add MCP server", "添加 MCP 服务") : L("Edit MCP server", "编辑 MCP 服务")}
       subtitle={isNew() ? L("Every agent on every machine can use its tools.", "所有机器上的成员都能使用它的工具。") : d.editing()}
-      footer={
-        <>
-          <If when={!isNew()}>
-            <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => void remove()} testID="mcp-delete" />
-          </If>
-          <View style={{ flex: 1 }} />
-          <Button label={L("Cancel", "取消")} variant="ghost" onPress={close} testID="mcp-cancel" />
-          <Button label={isNew() ? L("Add", "添加") : L("Save", "保存")} variant="primary" disabled={!ok()} onPress={() => void submit()} testID="mcp-save" />
-        </>
+      aside={
+        <If when={!isNew()}>
+          <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => void remove()} testID="mcp-delete" />
+        </If>
       }
+      action={{ label: isNew() ? L("Add", "添加") : L("Save", "保存"), disabled: !ok(), onPress: () => void submit(), testID: "mcp-save" }}
+      note={d.note()}
     >
       <Field label={L("Name", "名称")} value={d.name()} onChange={edit(d.name.set)} placeholder={L("e.g. github", "例如：github")} testID="mcp-name" autoFocus={isNew()} />
       <Segmented
@@ -5896,9 +5884,6 @@ function McpEditor(props: { settings: Settings }) {
       >
         <Field label={L("Address", "地址")} value={d.url()} onChange={edit(d.url.set)} placeholder="https://mcp.example.com/mcp" testID="mcp-url" keyboardType="url" autoComplete="url" />
         <PairsField label={L("Headers", "请求头")} value={d.headers()} onChange={edit(d.headers.set)} placeholder={"Authorization: Bearer ${EXAMPLE_TOKEN}"} hint={L("One Name: value per line.", "每行一个 Name: value。")} testID="mcp-headers" />
-      </If>
-      <If when={d.note()}>
-        <Text testID="mcp-note" style={{ fontSize: 13, color: colors.danger }}>{d.note()}</Text>
       </If>
     </FormDialog>
   );
@@ -5945,6 +5930,7 @@ function SecretEditor(props: { settings: Settings }) {
     const want = SLACK_KEYS.find((k) => k.name === name)?.prefix;
     if (want && !d.value().trim().startsWith(want)) return d.note.set(L(`This token starts with ${want}`, `这个令牌以 ${want} 开头`));
     if (await st.putSecret(name, want ? d.value().trim() : d.value())) { d.value.set(""); close(); }
+    else d.note.set(st.error()); // the settings page's own line is behind the editor
   };
   const remove = async () => { const n = d.editing()!; close(); await st.putSecret(n, null); };
   const edit = (f: (v: string) => void) => (v: string) => { f(v); d.note.set(""); };
@@ -5960,16 +5946,13 @@ function SecretEditor(props: { settings: Settings }) {
       title={isNew() ? L("Add key", "添加密钥") : known() ? (stored() ? L(`Replace ${known()!.label()}`, `替换 ${known()!.label()}`) : L(`Set ${known()!.label()}`, `设置 ${known()!.label()}`)) : L("Replace key", "替换密钥")}
       subtitle={isNew() ? L("Every machine can use it; it is never shown again after saving.", "所有机器都能使用，保存后不再显示。") : d.editing()}
       mono={!isNew()}
-      footer={
-        <>
-          <If when={!isNew() && stored()}>
-            <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => void remove()} testID="secret-delete" />
-          </If>
-          <View style={{ flex: 1 }} />
-          <Button label={L("Cancel", "取消")} variant="ghost" onPress={close} testID="secret-cancel" />
-          <Button label={isNew() ? L("Add", "添加") : stored() ? L("Replace", "替换") : L("Save", "保存")} variant="primary" disabled={!ok()} onPress={() => void submit()} testID="secret-save" />
-        </>
+      aside={
+        <If when={!isNew() && stored()}>
+          <Button label={L("Delete", "删除")} variant="ghost" tone="danger" onPress={() => void remove()} testID="secret-delete" />
+        </If>
       }
+      action={{ label: isNew() ? L("Add", "添加") : stored() ? L("Replace", "替换") : L("Save", "保存"), disabled: !ok(), onPress: () => void submit(), testID: "secret-save" }}
+      note={d.note()}
     >
       <If when={isNew()}>
         <Field label={L("Name", "名称")} value={d.name()} onChange={edit(d.name.set)} placeholder="GITHUB_TOKEN" testID="secret-name" autoFocus hint={L("Write it as ${NAME} in an MCP server.", "在 MCP 服务里写成 ${NAME}。")} />
@@ -5985,9 +5968,6 @@ function SecretEditor(props: { settings: Settings }) {
         hint={isNew() || !stored() ? undefined : L("The current value stays until you replace it.", "替换之前，仍使用当前的值。")}
         onSubmit={() => ok() && void submit()}
       />
-      <If when={d.note()}>
-        <Text testID="secret-note" style={{ fontSize: 13, color: colors.danger }}>{d.note()}</Text>
-      </If>
     </FormDialog>
   );
 }
@@ -6243,13 +6223,8 @@ function SlackChannelRows(props: { channels: string[]; names?: Record<string, st
         onClose={() => adding.set(false)}
         title={L("Add channel", "添加频道")}
         subtitle={L("In Slack: channel name → Copy link, or the ID at the bottom of the channel details", "在 Slack 里：点频道名 → 复制链接，或频道详情底部的 ID")}
-        footer={
-          <>
-            <View style={{ flex: 1 }} />
-            <Button label={L("Cancel", "取消")} variant="ghost" onPress={() => adding.set(false)} testID="slack-channel-cancel" />
-            <Button label={L("Add", "添加")} variant="primary" disabled={!entry().trim()} onPress={add} testID="slack-channel-confirm" />
-          </>
-        }
+        action={{ label: L("Add", "添加"), disabled: !entry().trim(), onPress: add, testID: "slack-channel-confirm" }}
+        note={note()}
       >
         <Field
           label={L("Channel link or ID", "频道链接或 ID")}
@@ -6261,9 +6236,6 @@ function SlackChannelRows(props: { channels: string[]; names?: Record<string, st
           hint={parsed().length > 1 ? L(`Adds ${parsed().length} channels`, `将添加 ${parsed().length} 个频道`) : L("Several at once: separate with commas", "一次添加多个：用逗号分隔")}
           onSubmit={add}
         />
-        <If when={note()}>
-          <Text testID="slack-channel-note" style={{ fontSize: 13, color: colors.danger }}>{note()}</Text>
-        </If>
       </FormDialog>
     </>
   );
@@ -9322,7 +9294,7 @@ function DropTarget(props: { files: string[] }) {
  * The settings editors' dialog (keys, MCP servers, commands): one frame for all of them. A floating card with a soft
  * drop instead of a hard edge, the title (and what it edits, `subtitle`) in the header without a rule under it, and
  * the footer's actions: a destructive one (`danger`) on the leading side, as quiet text, Cancel and the main action
- * on the trailing side.
+ * on the trailing side. On iOS it is the system's sheet (`FormSheet`).
  */
 function FormDialog(props: {
   testID: string;
@@ -9333,13 +9305,38 @@ function FormDialog(props: {
   mono?: boolean;
   width?: number;
   onClose: () => void;
-  footer: JSX.Element;
+  /** The main action. Cancel stands before it; on iOS it is the one in the sheet's bar. */
+  action: FormSheetAction;
+  /** Why it was not saved: after the fields, or in the sheet under its bar, where the keyboard does not cover it. */
+  note?: string;
+  /** Defaults to `<form>-note`. */
+  noteTestID?: string;
+  /** What else the form does (delete it, fill it in): the footer's leading side, or under the fields in the sheet. */
+  aside?: JSX.Element;
+  /** Small footer buttons. */
+  small?: boolean;
   /** The body scrolls when it outgrows the window (the MCP server form). */
   scroll?: boolean;
   children: JSX.Element;
 }) {
   dialogLayer(() => props.open, () => props.onClose(), true);
-  const body = <View style={{ gap: 18, paddingHorizontal: 24, paddingTop: 18, paddingBottom: 4 }}>{props.children}</View>;
+  const cancelID = props.testID.replace(/-editor$/, "-cancel");
+  const noteID = props.noteTestID ?? props.testID.replace(/-editor$/, "-note");
+  if (usesFormSheet) return (
+    <FormSheet testID={props.testID} open={props.open} title={props.title} action={props.action} onClose={props.onClose}
+      closeLabel={L("Close", "关闭")} closeTestID={cancelID} note={props.note} noteTestID={noteID}>
+      <If when={props.subtitle}>
+        <Text testID={`${props.testID}-subtitle`} style={{ fontSize: 14, lineHeight: 20, color: colors.muted, ...(props.mono ? { fontFamily: MONO } : {}) }}>{props.subtitle}</Text>
+      </If>
+      {props.children}
+      {props.aside}
+    </FormSheet>
+  );
+  const buttonSize = () => (props.small ? "sm" : undefined);
+  const body = <View style={{ gap: 18, paddingHorizontal: 24, paddingTop: 18, paddingBottom: 4 }}>
+    {props.children}
+    <If when={props.note}><Text testID={noteID} style={{ fontSize: 13, color: colors.danger }}>{props.note}</Text></If>
+  </View>;
   return (
     <Dialog
       testID={props.testID}
@@ -9375,7 +9372,12 @@ function FormDialog(props: {
         <If when={props.scroll} else={body}>
           <Scroll fadingEdgeLength={LIST_FADE} style={{ flexShrink: 1, minHeight: 0 }}>{body}</Scroll>
         </If>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 24, paddingTop: 22, paddingBottom: 20 }}>{props.footer}</View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 24, paddingTop: 22, paddingBottom: 20 }}>
+          {props.aside}
+          <View style={{ flex: 1 }} />
+          <Button size={buttonSize()} pill={props.small} label={L("Cancel", "取消")} variant="ghost" onPress={props.onClose} testID={cancelID} />
+          <Button size={buttonSize()} pill={props.small} label={props.action.label} variant="primary" disabled={props.action.disabled} onPress={props.action.onPress} testID={props.action.testID} />
+        </View>
       </View>
     </Dialog>
   );
