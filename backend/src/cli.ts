@@ -38,6 +38,7 @@ import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent
 import { addFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, ClaudeModel, FallbackModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
 import { isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, startCloudBridge } from "./cloud";
+import { startMergeQueue } from "./prs";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
 import { judgeAccuracy, level, needsApproval, newerParkedCopy, newestParkedCopies, noteStuckRoutine, proposeBatch, resolveProposals, retireParkedCopy, retireUnrunnableCopy, retireUnrunnableProposed, routineParkedOnDecision, routineQueued, routinesAwaitingApproval, supersedeProposed } from "./autonomy";
 import { CODE, DEFAULT_CLAUDE_MODEL, L, UPDATE_REQUEST, type UpdateState, setUpdateState, updateState, allowedClis, cliPolicy, failoverAllowed, cliHintPatch, fleetClis, idTagFor, isPrimary, isCloudDeployHost, knownHostCaps, knownWorkers, pausedTags, unrunnableReason, whyUnservable, runningRev, setApprovalGate, setIdTag, normalizeRequires, TAG_GLOSSARY } from "./core";
@@ -1453,6 +1454,8 @@ async function daemon(cfg: Cfg) {
     await _commitPush(`[${host}] settings: ${summary.slice(0, 60)}`);
   }));
   if (isPrimary(cfg, host)) startCloudBridge(cfg);
+  // a merge the owner has to look at again; what Noop settles by itself shows on the PR only
+  if (isPrimary(cfg, host)) startMergeQueue({ onNotice: (text) => { appendEvent({ from: "hub", kind: "notice", text }); } });
   // optional Slack watch (Settings → Slack): one Socket Mode connection, no AI until a message concerns the owner (backend/src/slack.ts)
   if (isPrimary(cfg, host)) superviseSlack(host, (fn) => locked(async () => { await _pull(); if (fn() !== null) await _commitPush(`[${host}] slack batch`); }));
   // optional Discord community watch (Settings → Discord): one Gateway connection, no AI until a watched channel speaks (backend/src/discord.ts)

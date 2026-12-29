@@ -240,43 +240,16 @@ describe("ownerMergePr, ownerOverridePr & dispatchPrAction", () => {
       },
     });
 
-    const notices: string[] = [];
     const res = await ownerMergePr(
       { github: { default_merge_method: "squash" } },
       { repo: "longbridge/nsh", number: 8631, headSha: "deadbeef1234567890", method: "squash" },
-      { onNotice: (t) => notices.push(t) },
     );
     expect(res.ok).toBe(true);
     if (res.ok) expect(res.withdrawnCards).toEqual(["D-9901"]);
     expect(calls.some((c) => c.includes("--match-head-commit") && c.includes("deadbeef1234567890"))).toBe(true);
     expect(existsSync(cardPath)).toBe(false);
     expect(existsSync(P("decisions", "closed", "D-9901.md"))).toBe(true);
-    expect(notices.length).toBe(1);
     try { rmSync(P("decisions", "closed", "D-9901.md"), { force: true }); } catch {}
-  });
-
-  test("refuses merge when head SHA moved or PR has conflicts", async () => {
-    setPrRunners({
-      gh: async (args) => {
-        if (args[0] === "pr" && args[1] === "view") {
-          return { code: 0, out: JSON.stringify({ state: "OPEN", isDraft: false, mergeable: "CONFLICTING", headRefOid: "abcdef1234567" }), err: "" };
-        }
-        return { code: 0, out: "", err: "" };
-      },
-    });
-    const r1 = await ownerMergePr({}, { repo: "longbridge/nsh", number: 100, headSha: "abcdef1234567" });
-    expect(r1.ok).toBe(false);
-
-    setPrRunners({
-      gh: async (args) => {
-        if (args[0] === "pr" && args[1] === "view") {
-          return { code: 0, out: JSON.stringify({ state: "OPEN", isDraft: false, mergeable: "MERGEABLE", headRefOid: "9999999999999" }), err: "" };
-        }
-        return { code: 0, out: "", err: "" };
-      },
-    });
-    const r2 = await ownerMergePr({}, { repo: "longbridge/nsh", number: 100, headSha: "abcdef1234567" });
-    expect(r2.ok).toBe(false);
   });
 
   test("ownerOverridePr submits real GitHub review and writes authoritative owner override into ledger", async () => {

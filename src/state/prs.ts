@@ -9,7 +9,18 @@ export type PrActionKind =
   | "followup_stale"
   | "review"
   | "fix_ci"
+  | "cancel_merge"
   | "custom";
+
+/** The owner pressed Merge and the PR is not merged yet. Noop keeps at it by itself, except in `held`. */
+export type PrMergeRequest = {
+  /** merging: trying now or again shortly. waiting: GitHub does not allow it yet. resolving: an agent is on the conflicts.
+   *  held: Noop stopped, the owner has to look and press Merge again. */
+  state: "merging" | "waiting" | "resolving" | "held";
+  note: string;
+  at: string;
+  taskId?: string;
+};
 
 export type PrCheck = {
   name: string;
@@ -35,6 +46,11 @@ export type PrLedgerEntry = {
   ownerOverride?: boolean;
   matchesHead: boolean;
 };
+
+/** Names the ledger's last verdict when it is Request Changes; "" otherwise. Sent with a press of Merge, so that the host
+ *  can tell a review the owner merged over from one that came in later. */
+export const prLedgerRejection = (e: PrLedgerEntry | undefined): string =>
+  e?.verdict === "changes_requested" ? [e.date, e.headSha, e.round, e.taskId].map((x) => x ?? "").join("|") : "";
 
 export type PrReviewComment = {
   author: string;
@@ -146,6 +162,7 @@ export type PrItem = {
   story?: PrStoryItem[];
   decisionId?: string;
   involvesMe: boolean;
+  merge?: PrMergeRequest;
 };
 
 export type PrOp = {
@@ -171,9 +188,14 @@ export type PrSnapshot = {
   rateLimit?: { remaining: number; resetAt?: string };
 };
 
-export type PrFilter = "ready" | "conflicts" | "stale_rc" | "pending" | "all" | "attention";
+export type PrFilter = "ready" | "merging" | "conflicts" | "stale_rc" | "pending" | "all" | "attention";
 
 export const STALE_RC_DAYS = 7;
+
+/** The owner already pressed Merge and Noop is taking care of the rest: nothing to do here. */
+export function isPrMergeRequested(pr: PrItem): boolean {
+  return !!pr.merge && pr.merge.state !== "held";
+}
 
 /** Ready to merge right now in the owner's workflow: Approved, open, non-draft, no merge conflict (does not wait for CI). */
 export function isPrReadyToMerge(pr: PrItem): boolean {
@@ -192,6 +214,7 @@ export function isStaleRc(pr: PrItem): boolean {
 
 /** Needs owner attention beyond quick merge: conflict, stale RC, or needs_decision / risk flag. */
 export function needsPrAttention(pr: PrItem): boolean {
+  if (isPrMergeRequested(pr)) return false;
   return pr.mergeable === "CONFLICTING" || pr.reviewStatus === "needs_decision" || isStaleRc(pr) || hasPrRisk(pr);
 }
 
@@ -234,6 +257,8 @@ export function filterPrs(
   return sortPrs(
     items.filter((pr) => {
       if (repo && pr.repo.toLowerCase() !== repo) return false;
+      if (f === "merging") { if (!isPrMergeRequested(pr)) return false; }
+      else if (f !== "all" && isPrMergeRequested(pr)) return false;
       if (f === "ready" && !isPrReadyToMerge(pr)) return false;
       if (f === "conflicts" && pr.mergeable !== "CONFLICTING") return false;
       if (f === "stale_rc" && !isStaleRc(pr)) return false;
@@ -249,10 +274,11 @@ export function filterPrs(
 }
 
 export function prCounts(items: PrItem[]) {
-  let ready = 0, conflicts = 0, staleRc = 0, pending = 0, attention = 0, approved = 0, rc = 0;
+  let ready = 0, conflicts = 0, staleRc = 0, pending = 0, attention = 0, approved = 0, rc = 0, merging = 0;
   for (const pr of items) {
     if (pr.reviewStatus === "approved") approved++;
     if (pr.reviewStatus === "changes_requested") rc++;
+    if (isPrMergeRequested(pr)) { merging++; continue; }
     const isReady = isPrReadyToMerge(pr);
     const isConflict = pr.mergeable === "CONFLICTING";
     const isStale = isStaleRc(pr);
@@ -262,7 +288,7 @@ export function prCounts(items: PrItem[]) {
     if (!isReady && !isConflict && !isStale) pending++;
     if (needsPrAttention(pr)) attention++;
   }
-  return { total: items.length, ready, approved, rc, conflicts, staleRc, pending, attention };
+  return { total: items.length, ready, approved, rc, conflicts, staleRc, pending, attention, merging };
 }
 
 /** Clean short excerpt from a GitHub PR markdown body (2–3 readable lines, skipping HTML comments & boilerplate headers). */

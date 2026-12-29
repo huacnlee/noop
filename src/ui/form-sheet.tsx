@@ -1,7 +1,10 @@
 import type { JSX } from "nsh";
 import { effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, View } from "nsh";
-import { Button as BaseButton, createNavStack, Dialog, NavPage, NavStack } from "nsh/base";
-import { colors } from "./theme";
+import { Button as BaseButton, Dialog } from "nsh/base";
+import { liquidGlassButton } from "./glass";
+import { Icon } from "./icons";
+import { Spinner } from "./index";
+import { alpha, colors, isDark } from "./theme";
 
 /** iPhone and iPad: a form or a confirmation is a `FormSheet` there, and the app's own centered card elsewhere. */
 export const usesFormSheet = platform.os === "ios";
@@ -10,6 +13,8 @@ export const usesFormSheet = platform.os === "ios";
 export type FormSheetAction = {
   /** One short word ("Merge"): the sheet's title says the rest. */
   label: string;
+  /** Green, as the button that opened the sheet: a merge, an approval. Else the app's own primary fill. */
+  tone?: "success";
   disabled?: boolean;
   /** Under way: not pressable again. */
   loading?: boolean;
@@ -18,7 +23,7 @@ export type FormSheetAction = {
 };
 
 /**
- * iOS: a form or a confirmation as the system's own sheet. The bar holds close, the title and the action, so the action
+ * iOS: a form or a confirmation as the system's own sheet. The bar holds close, the title and the filled action, so it
  * stays in reach with the keyboard up; the fields scroll under it. The sheet rests at half height, is dragged to full
  * height or down to close, and goes to full height by itself once the keyboard is up.
  */
@@ -36,7 +41,6 @@ export function FormSheet(props: {
   onClose: () => void;
   children: JSX.Element;
 }) {
-  const pages = createNavStack<"form">(["form"]);
   const detent = signal<"medium" | "large">("medium");
   // The keyboard of the page behind may still be on its way down as the sheet opens: only one raised from the sheet counts.
   let clear = false;
@@ -61,45 +65,56 @@ export function FormSheet(props: {
       onOpenChange={({ open }) => !open && props.onClose()}
       style={{ flex: 1, backgroundColor: colors.popover }}
     >
-      <NavStack state={pages} style={{ flex: 1 }}>
-        {() => (
-          <NavPage
-            title={props.title}
-            headerShadowVisible={false}
-            headerStyle={{ backgroundColor: colors.popover, color: colors.text, tintColor: colors.text }}
-            // UIKit's own buttons: centered in their glass, the whole of it pressable, dimmed while disabled
-            ios={{
-              headerLeftItems: [{ key: props.closeTestID ?? "form-sheet-close", systemItem: "close", label: props.closeLabel, onPress: () => props.onClose() }],
-              headerRightItems: [{
-                key: props.action.testID ?? "form-sheet-action", label: props.action.label,
-                disabled: !!props.action.disabled || !!props.action.loading, onPress: () => props.action.onPress(),
-              }],
-            }}
-            // what the buttons above stand in for: shown where NSH draws the bar itself (its headless tests)
-            headerLeft={<BarButton testID={props.closeTestID} label={props.closeLabel} onPress={() => props.onClose()} />}
-            headerRight={<BarButton testID={props.action.testID} label={props.action.label} disabled={!!props.action.disabled || !!props.action.loading} onPress={() => props.action.onPress()} />}
-            style={{ backgroundColor: colors.popover }}
-          >
-            <If when={props.note}>
-              <Text testID={props.noteTestID} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8, fontSize: 14, lineHeight: 20, color: colors.danger }}>{props.note}</Text>
-            </If>
-            <SheetBody testID={props.testID}>{props.children}</SheetBody>
-          </NavPage>
-        )}
-      </NavStack>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 10 }}>
+        {/* equal sides keep the title in the middle of the sheet */}
+        <View style={{ flex: 1, minWidth: SIDE, alignItems: "flex-start" }}>
+          <BaseButton testID={props.closeTestID} accessibilityLabel={props.closeLabel} onPress={() => props.onClose()} class="active:opacity-60"
+            style={{ width: BAR, height: BAR, alignItems: "center", justifyContent: "center", ...liquidGlassButton("secondary") }}>
+            <Icon name="close" size={20} tint={colors.text} />
+          </BaseButton>
+        </View>
+        <Text role="header" style={{ flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: "600", textAlign: "center", color: colors.text, numberOfLines: 1 }}>{props.title}</Text>
+        <View style={{ flex: 1, minWidth: SIDE, alignItems: "flex-end" }}>
+          <SheetAction action={props.action} />
+        </View>
+      </View>
+      <If when={props.note}>
+        <Text testID={props.noteTestID} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8, fontSize: 14, lineHeight: 20, color: colors.danger }}>{props.note}</Text>
+      </If>
+      <SheetBody testID={props.testID}>{props.children}</SheetBody>
     </Dialog>
   );
 }
 
-function BarButton(props: { testID?: string; label: string; disabled?: boolean; onPress: () => void }) {
+/** The bar's buttons, as tall as iOS 26 draws them. */
+const BAR = 44;
+/** Room for the action on both sides of the title, which keeps it centered; a long title is cut short instead. */
+const SIDE = 88;
+
+/**
+ * The bar's filled button, as iOS 26's prominent one. Ours, because `ios.headerRightItems` has no fill or tint, and UIKit
+ * puts a second, grey glass around a view in `headerRight`.
+ */
+function SheetAction(props: { action: FormSheetAction }) {
+  const idle = () => !!props.action.disabled || !!props.action.loading;
+  const green = () => props.action.tone === "success";
+  // under way it keeps its color; with nothing to do yet it is grey, as the system's
+  const off = () => !!props.action.disabled && !props.action.loading;
+  const ink = () => off() ? colors.faint : green() ? colors.prApprovedFg : colors.onAccent;
   return (
-    <BaseButton testID={props.testID} disabled={props.disabled} onPress={props.onPress} class="active:opacity-60" style={{ minHeight: 44, justifyContent: "center" }}>
-      <Text style={{ fontSize: 17, color: props.disabled ? colors.faint : colors.text }}>{props.label}</Text>
+    <BaseButton testID={props.action.testID} accessibilityLabel={props.action.label} disabled={idle()} onPress={() => props.action.onPress()} class="active:opacity-80"
+      style={{
+        minWidth: 72, height: BAR, paddingHorizontal: 18, flexDirection: "row", alignItems: "center", justifyContent: "center",
+        ...(off() ? { borderRadius: 999, borderWidth: 0, backgroundColor: alpha(colors.text, isDark() ? 0.1 : 0.06) } : liquidGlassButton(green() ? "success" : "primary", idle())),
+      }}>
+      <If when={props.action.loading} else={<Text style={{ fontSize: 17, lineHeight: 22, fontWeight: "600", color: ink(), numberOfLines: 1 }}>{props.action.label}</Text>}>
+        <Spinner size={18} tint={ink()} />
+      </If>
     </BaseButton>
   );
 }
 
-/** A component of the page, so its insets are the sheet's. */
+/** A component inside the dialog, so its insets are the sheet's. */
 function SheetBody(props: { testID?: string; children: JSX.Element }) {
   const insets = safeAreaInsets();
   return (
