@@ -344,7 +344,7 @@ const DESC_FADE = 72;
 
 const LAST_REPO_KEY = "noop.prs.lastRepo";
 const LAST_FILTER_KEY = "noop.prs.lastFilter";
-const VALID_FILTERS = new Set<PrFilter>(["ready", "merging", "conflicts", "stale_rc", "pending"]);
+const VALID_FILTERS = new Set<PrFilter>(["ready", "merging", "conflicts", "changes", "pending"]);
 let rememberedRepo = "";
 let rememberedFilter: PrFilter = "ready";
 /** What was typed for each PR and not sent: kept as its page closes, or as the detail moves beside the list. */
@@ -431,7 +431,8 @@ export function PrsPage(props: {
         savedRepo.set(v);
       }
     }).catch(() => {});
-    void Storage.getItem(LAST_FILTER_KEY).then((v) => {
+    void Storage.getItem(LAST_FILTER_KEY).then((saved) => {
+      const v = saved === "stale_rc" ? "changes" : saved; // its name before the list held every Request Changes
       if (!filterPicked && v && VALID_FILTERS.has(v as PrFilter)) {
         rememberedFilter = v as PrFilter;
         filter.set(v as PrFilter);
@@ -841,6 +842,8 @@ export function PrsPage(props: {
   const prRow = (pr: () => PrItem) => {
     const isSel = () => props.wide && current()?.id === pr().id;
     const conflict = () => pr().mergeable === "CONFLICTING";
+    /** The author answered a Request Changes: the next step is the review's. */
+    const pushedSince = () => pr().reviewStatus === "changes_requested" && pr().reviewStale;
     const pendingOp = () => pendingKindOf(pr().id);
     const merging = () => pendingOp() === "merge";
     const overriding = () => pendingOp() === "override";
@@ -920,7 +923,7 @@ export function PrsPage(props: {
             >
               {`#${pr().number} · ${pr().author} · ${agoShort(pr().updatedAt)}`}
             </Text>
-            <If when={!!pendingOp() || !!pr().merge || pr().activeTask?.state === "active" || conflict() || pr().risks.perfRegression || pr().risks.apiChange || isStaleRc(pr())}>
+            <If when={!!pendingOp() || !!pr().merge || pr().activeTask?.state === "active" || conflict() || pr().risks.perfRegression || pr().risks.apiChange || isStaleRc(pr()) || pushedSince()}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 15, flexShrink: 0 }}>
                 <If when={merging()}>
                   <Text testID={`pr-row-merging-${pr().number}`} style={{ fontSize: 11, fontWeight: "600", color: colors.up }}>
@@ -939,6 +942,11 @@ export function PrsPage(props: {
                 </If>
                 <If when={!pendingOp() && !pr().merge && pr().activeTask?.state === "active"}>
                   <Spinner size={11} tint={colors.info} />
+                </If>
+                <If when={pushedSince() && !pendingOp()}>
+                  <Text testID={`pr-row-pushed-${pr().number}`} style={{ fontSize: 11, fontWeight: "600", color: colors.info }}>
+                    {L("New commits", "有新提交")}
+                  </Text>
                 </If>
                 <If when={conflict() && !merging()}>
                   <Icon name="alert-triangle" size={12} weight={2} tint={colors.warn} />
@@ -1114,7 +1122,7 @@ export function PrsPage(props: {
           options={[
             { value: "ready", label: L("Mergeable", "可合并"), count: counts().ready, testID: "prs-filter-ready" },
             { value: "conflicts", label: L("Conflicts", "冲突"), count: counts().conflicts, testID: "prs-filter-conflicts" },
-            { value: "stale_rc", label: L("Stale", "滞留"), count: counts().staleRc, testID: "prs-filter-stale" },
+            { value: "changes", label: L("Changes", "待修改"), count: counts().changes, testID: "prs-filter-changes" },
             { value: "pending", label: L("Review", "待审"), count: counts().pending, testID: "prs-filter-pending" },
           ]}
         />

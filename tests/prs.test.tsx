@@ -165,7 +165,7 @@ describe("Pull Requests workspace in the app", () => {
     await app.waitFor("id:prs-repo-longbridge-gpui-kit");
     expect(app.shows("id:prs-repo-all")).toBe(false);
     await app.press("id:prs-repo-longbridge-gpui-kit");
-    await app.press("id:prs-filter-stale");
+    await app.press("id:prs-filter-changes");
     await app.waitFor("id:pr-row-longbridge-gpui-kit-5259");
     await app.press("id:pr-row-longbridge-gpui-kit-5259");
     await app.waitFor("id:pr-risk-banner");
@@ -173,12 +173,14 @@ describe("Pull Requests workspace in the app", () => {
     expect(app.shows("text:/Public API change —|涉及 Public API 变更/")).toBe(false);
     await app.waitFor("id:pr-followup-stale-btn");
 
-    // Switch back to nsh → non-Approved PR (#8559) lives under Review tab, hides green Merge button and requires explicit bypass via ··· menu
+    // Switch back to nsh → non-Approved PR (#8559) lives under Changes tab with the author's new commits marked, hides green Merge button and requires explicit bypass via ··· menu
     await app.press("id:prs-repo-menu");
     await app.waitFor("id:prs-repo-longbridge-nsh");
     await app.press("id:prs-repo-longbridge-nsh");
-    await app.press("id:prs-filter-pending");
+    await app.press("id:prs-filter-changes");
     await app.waitFor("id:pr-row-longbridge-nsh-8559");
+    await app.waitFor("id:pr-row-pushed-8559");
+    if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/prs-changes.png`);
     await app.press("id:pr-row-longbridge-nsh-8559");
     await app.waitFor("id:pr-ask-review-btn");
     expect(app.shows("id:pr-merge-btn")).toBe(false);
@@ -315,7 +317,7 @@ describe("Pull Requests workspace in the app", () => {
       await app.waitUntil(() => !app.shows("id:pr-override-confirm"));
     };
     await requestChanges("Slower on Android 16");
-    await app.press("id:prs-filter-pending");
+    await app.press("id:prs-filter-changes");
     await app.waitFor("id:pr-row-longbridge-nsh-8625");
     await app.press("id:pr-row-longbridge-nsh-8625");
     await app.waitFor("text:Making the changes…");

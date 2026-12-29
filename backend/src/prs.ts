@@ -346,7 +346,7 @@ const PR_INDEX_FIELDS = `
   headRepository { nameWithOwner }
   repository { nameWithOwner squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed }
   labels(first: 10) { nodes { name } }
-  latestOpinionatedReviews(last: 5) { nodes { state submittedAt author { login } } }
+  latestOpinionatedReviews(last: 5) { nodes { state submittedAt author { login } commit { oid } } }
 `;
 
 /** Tier-2 detail fields: hydrated on-demand for discussions & CI checks (~400ms, excludes slow git test-merge `mergeable` which refreshes in background). */
@@ -533,7 +533,7 @@ function collectDiscussions(node: any): PrDiscussionItem[] {
 export function resolveReviewStatus(opts: {
   author: string;
   reviewDecision?: string | null;
-  opinionatedReviews?: { state?: string; author?: { login?: string }; submittedAt?: string }[];
+  opinionatedReviews?: { state?: string; author?: { login?: string }; submittedAt?: string; commit?: { oid?: string } | null }[];
   labels?: string[];
   ledger?: PrLedgerEntry;
   unreviewedHead?: boolean;
@@ -587,8 +587,11 @@ export function resolveReviewStatus(opts: {
     }
   }
 
+  // Pushed to since every Request Changes on it: the review has the next move.
+  const asked = realReviews.filter((r) => String(r.state ?? "").toUpperCase() === "CHANGES_REQUESTED");
+  const answered = status === "changes_requested" && source === "github" && asked.length > 0 && asked.every((r) => r.commit?.oid && r.commit.oid !== opts.headSha);
   const stale = Boolean(
-    opts.unreviewedHead ||
+    opts.unreviewedHead || answered ||
     (opts.ledger && opts.ledger.verdict !== "note" && !opts.ledger.matchesHead && source !== "github" && source !== "owner"),
   );
   const hasApprovedLabel = (opts.labels ?? []).some((l) => l.toLowerCase() === "approved");
@@ -762,7 +765,8 @@ export function normalizePrNode(
     mergeableRaw === "MERGEABLE" || mergeableRaw === "CONFLICTING" ? mergeableRaw : "UNKNOWN";
 
   const nowMs = opts.nowMs ?? Date.now();
-  const lastTouch = Date.parse(String(commitNode?.committedDate ?? node.updatedAt ?? node.createdAt ?? ""));
+  // From the verdict: `updatedAt` moves with every comment, so it is only for one without a date.
+  const lastTouch = Date.parse(String(resolved.reviewedAt || commitNode?.committedDate || node.updatedAt || node.createdAt || ""));
   const staleRcDays =
     resolved.status === "changes_requested" && Number.isFinite(lastTouch)
       ? Math.max(0, Math.floor((nowMs - lastTouch) / 86_400_000))
