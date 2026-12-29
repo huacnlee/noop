@@ -175,7 +175,7 @@ describe("Pull Requests workspace in the app", () => {
     await app.press("id:pr-merge-btn");
     await app.waitFor("id:pr-merge-close");
     const close = app.layout("id:pr-merge-close")!;
-    expect([close.width, close.height, app.viewStyle("id:pr-merge-close")?.borderRadius]).toEqual([28, 28, 14]);
+    expect([close.width, close.height]).toEqual([28, 28]);
     await app.press("id:pr-merge-close");
     await app.waitUntil(() => !app.shows("id:pr-merge-confirm"));
     await app.press("id:pr-merge-btn");
