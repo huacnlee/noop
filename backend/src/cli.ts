@@ -32,6 +32,7 @@ import { collect, LEARN_PROMPT } from "./sessions";
 import { medic } from "./medic";
 import { githubStarved } from "./github";
 import { prMergeCmd, pushCmd } from "./merge";
+import { prReviewCmd } from "./review";
 import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
 import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, onAnswer, onSettingsSaved, startServer, status as hubStatus } from "./server";
@@ -1800,6 +1801,7 @@ const HELP = `Noop — your own AI team
   noop agents                 list fleet members
   noop workspaces             where task worktrees live (~/.noop/work) and any left outside it, e.g. next to your repos (lists only)
   noop pr merge <PR url> [--dry-run]  merge a green PR in a repo listed in [gates] agent_merge (gh pr merge stays denied to agents)
+  noop pr review <PR url> <form.json> --task <T-id> [--dry-run]  post a review, its ledger entry and label from one form; names what an approval lacks (recorded only)
   noop push [--dry-run]               push this checkout's HEAD to the default branch of a repo listed in [gates] direct_push
   noop notify "text"          test Slack/Discord
   noop security [--json]      check this Noop deployment (2FA, sessions, OAuth clients, allow-lists) and this machine's Noop setup
@@ -2017,10 +2019,15 @@ async function main() {
       } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; return; }
       console.error(usage); process.exitCode = 2; return;
     }
-    case "pr": { // noop pr merge <url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]
-      const { values: v, positionals } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { repo: { type: "string", short: "R" }, method: { type: "string" }, "dry-run": { type: "boolean" } } });
-      if (rest[0] !== "merge" || !positionals[0]) { console.error("usage: noop pr merge <PR url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]"); process.exitCode = 2; return; }
-      try { console.log(await prMergeCmd(cfg, positionals[0], { repo: v.repo, method: v.method, dryRun: v["dry-run"] })); } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
+    case "pr": { // noop pr merge <url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run] · noop pr review <url | …> <form.json> --task T-1
+      const { values: v, positionals } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: { repo: { type: "string", short: "R" }, method: { type: "string" }, task: { type: "string" }, "dry-run": { type: "boolean" } } });
+      const merges = rest[0] === "merge" && !!positionals[0], reviews = rest[0] === "review" && positionals.length === 2;
+      if (!merges && !reviews) { console.error("usage: noop pr merge <PR url | owner/repo#N | N -R owner/repo> [--method squash|merge|rebase] [--dry-run]\n       noop pr review <PR url | owner/repo#N | N -R owner/repo> <form.json> --task <T-id> [--dry-run]"); process.exitCode = 2; return; }
+      try {
+        console.log(reviews
+          ? await prReviewCmd(cfg, positionals[0], positionals[1], { repo: v.repo, task: v.task, dryRun: v["dry-run"] })
+          : await prMergeCmd(cfg, positionals[0], { repo: v.repo, method: v.method, dryRun: v["dry-run"] }));
+      } catch (e) { console.error(String((e as Error).message ?? e)); process.exitCode = 1; }
       return;
     }
     case "push": { // noop push [--dry-run]: HEAD → default branch, [gates] direct_push repos only

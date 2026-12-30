@@ -61,7 +61,7 @@ export async function runBounded(cmd: string[], ms: number, cwd?: string): Promi
   try { return await Promise.race([ended, late]); } finally { clearTimeout(timer); }
 }
 
-async function defaultGh(args: string[]): Promise<{ code: number; out: string; err: string }> {
+export async function defaultGh(args: string[]): Promise<{ code: number; out: string; err: string }> {
   if (!Bun.which("gh")) return { code: 127, out: "", err: "gh CLI not found" };
   return runBounded(["gh", ...args], args[0] === "repo" ? 15 * 60_000 : 2 * 60_000);
 }
@@ -208,7 +208,7 @@ function shaMatches(recorded: string | undefined, current: string): boolean {
 }
 
 /** Ways a review says the public API stays as it is: "No new public API", "Public API: none", "no source/API change", "无公开 API 变化", "公开 API 不变". */
-const NO_API_RE = new RegExp([
+export const NO_API_RE = new RegExp([
   String.raw`\b(?:no|without)\s+(?:(?:any|new|added|other|further|additional|app-facing)\s+)*(?:[\w-]+\s*\/\s*)*(?:public\s+api|api|pub\s+(?:name|item)s?)\b`,
   String.raw`\bapi\b[^\n:：]{0,24}[:：]\s*\**\s*(?:none\b(?!\s+of)|no(?=\s*(?:$|[\n.,;(—-]|changes?\b|new\b|additions?\b))|n\/a|unchanged|无|没有)`,
   String.raw`\bapi\s+(?:is\s+|stays\s+)?unchanged\b|\bapi\s+does\s+not\s+change\b`,
@@ -302,11 +302,18 @@ export function parseReviewLedger(content: string, currentHeadSha: string): {
     const saysApi = (l: string) => API_CHANGE_RE.test(l);
     const saysSlower = (l: string) => PERF_REGRESSION_RE.test(l.replace(PERF_HARMLESS_RE, ""));
     const shown = (l?: string) => l?.replace(/^-\s*/, "").trim().slice(0, 140);
-    if (!NO_API_RE.test(latest.raw) && [heading, ...lines].some(saysApi)) {
+    const fixed = lines.some((l) => l.startsWith("- check: ")); // written by `noop pr review`: fixed lines, no guessing from words
+    if (fixed) {
+      const api = lines.find((l) => l.startsWith("- Public API: ")), lost = lines.find((l) => /^- perf: .* · slower\b/.test(l));
+      if (api) { risks.apiChange = true; risks.apiSummary = shown(api); }
+      if (lost) { risks.perfRegression = true; risks.perfSummary = shown(lost); }
+      latest.raw = `${heading}\n${api ?? "- api: none"}`; // all that `detectBodyRisks` may read out of it
+    }
+    if (!fixed && !NO_API_RE.test(latest.raw) && [heading, ...lines].some(saysApi)) {
       risks.apiChange = true;
       risks.apiSummary = shown(lines.find(saysApi));
     }
-    if (!PERF_CLEAN_RE.test(latest.raw) && [heading, ...lines].some(saysSlower)) {
+    if (!fixed && !PERF_CLEAN_RE.test(latest.raw) && [heading, ...lines].some(saysSlower)) {
       risks.perfRegression = true;
       risks.perfSummary = shown(lines.find(saysSlower));
     }

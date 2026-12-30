@@ -64,6 +64,7 @@ Three old server paths stay as stubs, because installed copies use them (`backen
 | `backend/src/runner.ts` | prompt building and running Claude Code / Codex |
 | `backend/src/decisions.ts`, `backend/src/autonomy.ts` | the judge, proposals, graduated autonomy |
 | `backend/src/gates.ts`, `backend/src/github.ts` | hard gates, GitHub quota etiquette |
+| `backend/src/review.ts` | `noop pr review`: review, ledger entry and label from one form; lists what an approval lacks, recorded only |
 | `backend/src/accounts.ts` | multiple AI accounts, quota cooldown, remote login links |
 | `backend/src/resources.ts` | resource governor and disk cleanup |
 | `backend/src/bench.ts` | `noop bench -- <cmd>`: one measurement at a time per host with the other agents paused; `[host] bench_tasks` in `config.local.toml` sets how many benchmark tasks run side by side (default 1) |
