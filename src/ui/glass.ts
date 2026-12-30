@@ -25,6 +25,12 @@ export const hasLiquidGlass = isLiquidMac || isLiquidIos;
 const pillGlass = isLiquidMac ? "regular" : "clear";
 export const noBackdropBlur =
   platform.os === "linux" || (platform.os === "android" && Number(platform.version) < 31);
+/**
+ * How this system draws the surfaces that float over a conversation: Liquid Glass, a blur, or a plain fill where neither is
+ * drawn. A parameter of theirs, so a headless test, whose system has no version, can check each one.
+ */
+export type FloatingMaterial = "liquid" | "blur" | "opaque";
+const floatingMaterial: FloatingMaterial = hasLiquidGlass ? "liquid" : noBackdropBlur ? "opaque" : "blur";
 
 /**
  * X-style crystal-clear Liquid Glass pill or circular floating button.
@@ -36,30 +42,26 @@ export function clearGlassPill(opts: {
   interactive?: boolean;
   /** Semantic tint: neutral obsidian/white, accent blue (e.g. unread messages), or status color. */
   tone?: "neutral" | "accent" | "danger" | "warn";
-} = {}): ViewStyle {
+} = {}, material = floatingMaterial): ViewStyle {
   const r = opts.radius ?? 999;
   const interactive = opts.interactive ?? true;
   const tone = opts.tone ?? "neutral";
   const dark = isDark();
 
-  if (hasLiquidGlass) {
+  if (material === "liquid") {
     if (tone === "accent" || tone === "danger") {
-      const tint =
-        tone === "accent"
-          ? dark ? "rgba(10, 132, 255, 0.90)" : "rgba(0, 122, 255, 0.92)"
-          : dark ? "rgba(218, 54, 51, 0.90)" : "rgba(207, 34, 46, 0.92)";
-      const wash =
-        tone === "accent"
-          ? dark ? "rgba(10, 132, 255, 0.78)" : "rgba(0, 122, 255, 0.84)"
-          : dark ? "rgba(218, 54, 51, 0.78)" : "rgba(207, 34, 46, 0.84)";
+      // The color is the glass's own tint. A fill of it over the glass reads as a flat, solid button.
       return {
         borderRadius: r,
         borderCurve: "circular",
         borderWidth: 0,
-        backgroundColor: wash,
+        backgroundColor: "transparent",
         boxShadow: "none",
         glassEffect: interactive ? "regular interactive" : "regular",
-        glassTintColor: tint,
+        glassTintColor:
+          tone === "accent"
+            ? dark ? "rgba(10, 132, 255, 0.72)" : "rgba(0, 122, 255, 0.78)"
+            : dark ? "rgba(218, 54, 51, 0.72)" : "rgba(207, 34, 46, 0.78)",
       };
     }
     const glassTintColor =
@@ -77,9 +79,9 @@ export function clearGlassPill(opts: {
     };
   }
 
-  if (noBackdropBlur) {
+  if (material === "opaque") {
     const bg =
-      tone === "accent" ? colors.accentFill
+      tone === "accent" ? (dark ? "#0a84ff" : "#007aff") // its label is white, which the theme's own fill is close to in dark
         : tone === "danger" ? colors.danger
           : colors.popover;
     return {
@@ -97,9 +99,9 @@ export function clearGlassPill(opts: {
   // Earlier macOS/iOS, Web, Android 12+, Windows inline bars: frosted optical fallback with crisp specular rim
   const fallbackBg =
     tone === "accent"
-      ? alpha(colors.accentFill, dark ? 0.86 : 0.90)
+      ? dark ? "rgba(10, 132, 255, 0.72)" : "rgba(0, 122, 255, 0.78)"
       : tone === "danger"
-        ? alpha(colors.danger, dark ? 0.86 : 0.90)
+        ? alpha(colors.danger, dark ? 0.72 : 0.78)
         : dark ? "rgba(14, 17, 23, 0.72)" : "rgba(255, 255, 255, 0.78)";
   const rim = dark
     ? "inset 0 1px 0 rgba(255,255,255,0.22), inset 0 -0.5px 0 rgba(255,255,255,0.10), 0 4px 18px rgba(0,0,0,0.36)"
@@ -115,52 +117,27 @@ export function clearGlassPill(opts: {
 }
 
 /**
- * Adaptive frosted Liquid Glass for the floating message composer:
- * - Unfocused: airy frosted `"regular"` Liquid Glass with a crisp hairline rim (visible capsule, softly blurs text beneath).
- * - Focused: richer frosted opacity so active typing stays 100% sharp over busy chat messages.
+ * Frosted Liquid Glass for the floating message composer: `"regular"` glass, whose own blur keeps the messages behind from
+ * being read, with a tint that is a little firmer while typing. Nothing is filled over the glass: a fill of the theme's
+ * color hides the material and leaves a flat grey slab (`tests/glass.test.tsx` holds this).
  */
-export function clearComposerGlass(cornerRadius: number, active = false): ViewStyle {
+export function clearComposerGlass(cornerRadius: number, active = false, material = floatingMaterial): ViewStyle {
   const dark = isDark();
-  if (isLiquidIos) {
+  if (material === "liquid") {
     return {
       borderRadius: cornerRadius,
       borderCurve: "circular",
       borderWidth: 0,
-      // The tint alone leaves the text behind readable through the placeholder, so a wash goes over the material (iOS
-      // draws a view's background above its glass); the hairline keeps the capsule visible on a white page.
-      backgroundColor: active
-        ? (dark ? "rgba(24, 28, 36, 0.90)" : "rgba(255, 255, 255, 0.94)")
-        : (dark ? "rgba(22, 26, 34, 0.80)" : "rgba(255, 255, 255, 0.84)"),
+      backgroundColor: "transparent",
+      // A hairline, without which the capsule has no edge on a white page.
       boxShadow: dark ? "0 0 0 0.5px rgba(255,255,255,0.12)" : "0 0 0 0.5px rgba(15,23,42,0.12), 0 4px 16px rgba(15,23,42,0.08)",
       glassEffect: "regular",
       glassTintColor: active
-        ? (dark ? "rgba(20, 24, 32, 0.84)" : "rgba(255, 255, 255, 0.88)")
-        : (dark ? "rgba(14, 18, 24, 0.58)" : "rgba(255, 255, 255, 0.62)"),
+        ? (dark ? "rgba(14, 18, 24, 0.50)" : "rgba(255, 255, 255, 0.50)")
+        : (dark ? "rgba(14, 18, 24, 0.36)" : "rgba(255, 255, 255, 0.32)"),
     };
   }
-  if (isLiquidMac) {
-    return {
-      borderRadius: cornerRadius,
-      borderCurve: "circular",
-      borderWidth: 0,
-      glassEffect: "regular",
-      glassTintColor: active
-        ? (dark ? "rgba(24, 28, 36, 0.84)" : "rgba(255, 255, 255, 0.86)")
-        : (dark ? "rgba(20, 24, 32, 0.58)" : "rgba(255, 255, 255, 0.58)"),
-      backdropFilter: active ? "blur(32px) saturate(1.5)" : "blur(24px) saturate(1.5)",
-      backgroundColor: active
-        ? (dark ? "rgba(24, 28, 36, 0.88)" : "rgba(255, 255, 255, 0.92)")
-        : (dark ? "rgba(22, 26, 34, 0.64)" : "rgba(255, 255, 255, 0.68)"),
-      boxShadow: active
-        ? (dark
-          ? "inset 0 1px 0 rgba(255,255,255,0.16), 0 0 0 0.5px rgba(255,255,255,0.14), 0 10px 28px rgba(0,0,0,0.38)"
-          : "inset 0 1px 0 rgba(255,255,255,0.96), 0 0 0 0.5px rgba(15,23,42,0.14), 0 10px 28px rgba(15,23,42,0.10)")
-        : (dark
-          ? "inset 0 1px 0 rgba(255,255,255,0.12), 0 0 0 0.5px rgba(255,255,255,0.09), 0 4px 16px rgba(0,0,0,0.28)"
-          : "inset 0 1px 0 rgba(255,255,255,0.92), 0 0 0 0.5px rgba(15,23,42,0.10), 0 4px 16px rgba(15,23,42,0.06)"),
-    };
-  }
-  if (noBackdropBlur) {
+  if (material === "opaque") {
     return {
       borderRadius: cornerRadius,
       borderCurve: "circular",
@@ -176,7 +153,7 @@ export function clearComposerGlass(cornerRadius: number, active = false): ViewSt
     borderWidth: 1,
     borderColor: active ? alpha(colors.accent, 0.45) : alpha(colors.text, dark ? 0.14 : 0.10),
     backgroundColor: active
-      ? (dark ? "rgba(20, 24, 32, 0.88)" : "rgba(255, 255, 255, 0.90)")
+      ? (dark ? "rgba(20, 24, 32, 0.68)" : "rgba(255, 255, 255, 0.72)")
       : (dark ? "rgba(18, 22, 29, 0.52)" : "rgba(255, 255, 255, 0.56)"),
     backdropFilter: "blur(24px) saturate(1.6)",
     boxShadow: dark

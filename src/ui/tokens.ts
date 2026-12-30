@@ -139,8 +139,8 @@ export const menuGlass = (tint: string, cornerRadius: number): ViewStyle => ({
 });
 
 /**
- * The floating surface of a message composer, which the conversation scrolls under (`clearComposerGlass`): glass under a
- * wash thick enough that the text behind never reads through the placeholder, with a hairline for the capsule's edge.
+ * The floating surface of a message composer, which the conversation scrolls under (`clearComposerGlass`): tinted glass with
+ * a hairline for the capsule's edge, and no fill over it.
  */
 export const composerGlass = (active = false): ViewStyle => ({
   ...clearComposerGlass(corner.composer, active),

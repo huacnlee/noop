@@ -8428,6 +8428,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             <If when={!atEnd() && shown().length > 0}>
               <View style={{ position: "absolute", left: 0, right: 0, bottom: composerHeight() + 4, paddingVertical: 4, alignItems: "center", pointerEvents: "box-none" }}>
                 <View
+                  testID="to-end"
                   role="button"
                   accessibilityLabel={L("Back to bottom", "回到底部")}
                   onPress={jumpToEnd}
@@ -8524,6 +8525,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                 />
               </If>
               <View
+                testID="composer-box"
                 style={{
                   flexDirection: "column",
                   alignItems: "stretch",
