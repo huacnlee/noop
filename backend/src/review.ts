@@ -12,7 +12,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFil
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { type Cfg, P, ROOT, hostName, now, readDoc, signature } from "./core";
 import { parsePrRef } from "./merge";
-import { type GhRunner, NO_API_RE, defaultGh, ledgerPath, runBounded } from "./prs";
+import { type GhRunner, apiSectionOf, changesNothing, defaultGh, ledgerPath, runBounded } from "./prs";
 import { shellBash } from "./shell";
 
 export type Measure = { unit?: string; main?: number; pr?: number; noise_pct?: number };
@@ -87,18 +87,6 @@ export function measuresPerf(body: string): boolean {
     if (/\b(?:before|main|baseline)\b/i.test(header) && line.split("|").filter((c) => cell.test(c)).length >= 2) return true;
   }
   return false;
-}
-
-/** Text of the `## Public API` section of a PR description, "" without one. */
-export function apiSectionOf(body: string): string {
-  const text = body.replace(/\r/g, "").replace(/<!--[\s\S]*?-->/g, "").replace(/^```[\s\S]*?^```/gm, (code) => code.replace(/^#/gm, " #"));
-  return text.match(/^#{1,3}\s*Public API[^\n]*\n([\s\S]*?)(?=^#{1,3}\s|$(?![\s\S]))/im)?.[1]?.trim() ?? "";
-}
-/** The section opens with "None" or the like, and names nothing hidden after it: "None for apps. `x` is new and hidden from the docs". */
-export function changesNothing(section: string): boolean {
-  const first = section.split("\n")[0].replace(/^[-*_`\s]+/, "").trim();
-  return !/doc\(hidden\)|hidden from the docs/i.test(section)
-    && (NO_API_RE.test(first) || /^(?:none\b(?!\s+of)|n\/a|not applicable|unchanged|no(?:\s+(?:new\s+(?:public\s+)?names?|changes?))?\W*$|无|没有)/i.test(first));
 }
 
 /** Every reason this approval would be refused; empty = none. Pure, so it is tested without GitHub. */

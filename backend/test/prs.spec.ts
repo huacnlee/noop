@@ -111,7 +111,7 @@ describe("ledger parsing & authoritative review status", () => {
   test("a review that says the public API stays as it is raises no API flag", () => {
     const flags = (line: string) => parseReviewLedger(`# longbridge/nsh#1\n## 2026-12-29 · T-17794 · head 4b18817829 · ✅ Approve · round 1\n- ${line}\n`, "4b18817829").risks;
     for (const line of [
-      "无公开 API 变化；CI 的 check、clippy 失败在本 PR 没改的文件。", "没有公开 API，每次开菜单只跑一次。", "无新增/变更公开 API", "公开 API 不变，21 个测试通过。",
+      "无公开 API 变化；CI 的 check、clippy 失败在本 PR 没改的文件。", "没有公开 API，每次开菜单只跑一次。", "无新增/变更公开 API", "无新公开 API，Design record 合规。", "公开 API 不变，21 个测试通过。",
       "No new public API.", "New public API: no", "Public API added: none (pub(crate) only)", "Bug fix, no source/API change.", "Fixed; no new pub name.",
     ]) expect({ line, apiChange: flags(line).apiChange }).toEqual({ line, apiChange: false });
     for (const line of [
@@ -144,6 +144,58 @@ describe("ledger parsing & authoritative review status", () => {
     const flag = (sec: string) => detectBodyRisks(`## Public API\n${sec}\n\n## Testing\nok\n`, { apiChange: false, perfRegression: false }).apiChange;
     for (const sec of ["None.", "None: a bug fix inside the backend.", "- No new names.", "No public API change.", "No.", "无"]) expect({ sec, flag: flag(sec) }).toEqual({ sec, flag: false });
     for (const sec of ["Adds `Tree::onItemPress`.", "None of the names change, `press` takes one more field.", "No change to `a`; adds `b`."]) expect({ sec, flag: flag(sec) }).toEqual({ sec, flag: true });
+  });
+
+  test("a Public API section is read past the blank line under its heading", () => {
+    const risks = (sec: string) => detectBodyRisks(`## Public API\n\n${sec}\n\n## Testing\n\nok\n`, { apiChange: false, perfRegression: false });
+    for (const sec of ["None.", "No new public names.", "`None`", "Not applicable.", "_None_", "<!-- every new name -->\nNone", "<!-- every new name -->", "-"])
+      expect({ sec, flag: risks(sec).apiChange }).toEqual({ sec, flag: false });
+    for (const [sec, shown] of [
+      ["- `nsh-core`: `Role::Splitter`", "`nsh-core`: `Role::Splitter`"],
+      ["<!-- every new name -->\n\nAdds `x`.", "Adds `x`."],
+      ["-\nsh-dev: `SceneQuery::ScrollSnaps`", "sh-dev: `SceneQuery::ScrollSnaps`"], // an empty bullet first
+      ["| | |\n|---|---|\n| New names | `font-size` |", "| New names | `font-size` |"],
+      ["```rust\nfn park()\n```", "fn park()"],
+      ["None for apps. `head_deadline` is new and hidden from the docs.", "None for apps. `head_deadline` is new and hidden from the docs."],
+    ]) expect({ sec, ...risks(sec) }).toEqual({ sec, apiChange: true, perfRegression: false, apiSummary: shown });
+  });
+
+  test("opening a pull request keeps what its review says about the API", async () => {
+    const node = (body: string) => ({
+      number: 77777, url: "https://github.com/longbridge/nsh/pull/77777", title: "Fix", state: "OPEN", body, isDraft: false,
+      createdAt: "2026-12-28T00:00:00Z", updatedAt: "2026-12-28T06:00:00Z", baseRefName: "main", headRefName: "fix", headRefOid: "aaaaaaaa11111111",
+      reviewDecision: null, author: { login: "alice" }, repository: { nameWithOwner: "longbridge/nsh" }, labels: { nodes: [] }, latestOpinionatedReviews: { nodes: [] },
+    });
+    let listed = "", opened = "";
+    setPrRunners({
+      gh: async (args) => ({
+        code: 0, err: "",
+        out: JSON.stringify({ data: args.some((a) => a.includes("pullRequest(number:")) ? { d0: { pullRequest: node(opened) } } : { r0: { pullRequests: { nodes: [node(listed)] } } } }),
+      }),
+    });
+    const cfg = { github: { repos: ["longbridge/nsh"] } };
+    const flags = async () => {
+      const list = async () => (await refreshPrSnapshot(cfg, { force: true })).items[0].risks.apiChange;
+      return [await list(), (await hydratePrDetail(cfg, "longbridge/nsh", 77777))!.risks.apiChange, await list()];
+    };
+    listed = opened = "## Public API\n\n`open_path` now works on iOS.\n";
+    expect(await flags()).toEqual([true, true, true]);
+    // a section far down in a long description
+    listed = opened = `${"x".repeat(17_000)}\n\n${listed}`;
+    expect(await flags()).toEqual([true, true, true]);
+    // the author took the change back after the list was read
+    opened = "## Public API\n\nNone.\n";
+    expect((await flags()).slice(0, 2)).toEqual([true, false]);
+    opened = listed;
+    writeFileSync(ledgerPath("longbridge/nsh", 77777), "# longbridge/nsh#77777\n## 2026-12-28 · head aaaaaaaa · ✅ Approve\n- No public API change.\n");
+    try {
+      expect(await flags()).toEqual([false, false, false]);
+      // and what only the review found stays
+      listed = opened = "## Public API\n\nNone.\n";
+      writeFileSync(ledgerPath("longbridge/nsh", 77777), "# longbridge/nsh#77777\n## 2026-12-28 · head aaaaaaaa · ❌ Request Changes\n- Public API: adds `x`.\n- Scrolling is slower.\n- security: S1 · read\n");
+      expect(await flags()).toEqual([true, true, true]);
+      expect((await hydratePrDetail(cfg, "longbridge/nsh", 77777))!.risks).toMatchObject({ perfRegression: true, security: "S1 · read" });
+    } finally { rmSync(ledgerPath("longbridge/nsh", 77777), { force: true }); }
   });
 
   test("NEVER trusts spoofable GitHub Approved label without real review or trusted ledger", () => {
