@@ -293,7 +293,7 @@ function Pager(props: { items: MediaItem[]; start: number; from?: Box }) {
                         accessibilityLabel={L("Close image", "关闭大图")}
                         // zoomed in, a press zooms back out; at full view it closes
                         onPress={() => ((scales[i()]?.() ?? 1) > 1.01 ? zooms[i()]?.zoomTo({ scale: 1 }) : closeMedia())}
-                        style={{ width: page().width || "100%", height: page().height || "100%", alignItems: "center", justifyContent: "center", cursor: "zoom-out" }}
+                        style={{ width: page().width || "100%", height: page().height || "100%", alignItems: "center", justifyContent: "center", cursor: "default" }}
                       >
                         <If when={!broken().has(m().src)} else={<Text testID="media-broken" style={{ fontSize: 14, color: "#ffffff", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, backgroundColor: alpha("#000000", 0.6) }}>{L("This image can’t be shown", "这张图片无法显示")}</Text>}>
                           <Image src={m().src} onError={() => broken.set(new Set(untracked(broken)).add(m().src))} style={{ width: "100%", height: "100%", objectFit: "contain" }} />

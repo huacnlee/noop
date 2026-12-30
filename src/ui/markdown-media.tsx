@@ -44,7 +44,7 @@ export function MarkdownImage(props: { image: TextViewImage; linked?: boolean; d
       <View ref={(r: ViewRef) => { box = r; }} style={{ width: width(), maxWidth: "100%" }}>
         <MediaMenu src={props.image.src} onZoom={props.linked ? undefined : zoom}>
           <If when={!props.linked} else={picture()}>
-            <View testID="markdown-image" role="button" accessibilityLabel={props.image.alt || L("View full size", "查看大图")} onPress={zoom} style={{ cursor: "zoom-in" }}>
+            <View testID="markdown-image" role="button" accessibilityLabel={props.image.alt || L("View full size", "查看大图")} onPress={zoom} style={{ cursor: "pointer" }}>
               {picture()}
             </View>
           </If>
