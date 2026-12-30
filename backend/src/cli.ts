@@ -8,7 +8,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync, mkdirSync } from "
 import { parseArgs } from "node:util";
 import {
   type Cfg, type HostBeat, P, ROOT, _commitPush, _pull, agentName, asText, chooseCli, claim, commitPush, guardMemory, heartbeat, hostCaps, hostName, journal,
-  atFollowupLimit, list, loadConfig, locked, lastSeen, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, benchRunning, benchSlots, benchTasks, isBench, pull, readDoc, remember, workerDisabled, writeDoc,
+  atFollowupLimit, fileId, list, loadConfig, locked, lastSeen, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, benchRunning, benchSlots, benchTasks, isBench, pull, readDoc, remember, workerDisabled, writeDoc,
 } from "./core";
 import { amendDecision, closeDecision, commitWithdrawal, IGNORE, ignoreDecision, openDecision, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision, isWithdrawn, judge, tellWithdrawn, withdrawDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
@@ -17,7 +17,7 @@ import { startScopes } from "./scope";
 import { reapTaskTmp, taskTmpEnv } from "./tasktmp";
 import { KILLED, RUN_LIMIT, STALLED, type Result, agentProcs, ask, buildPrompt, parseResult, quickAsk, runAgent, runLimits, startModel } from "./runner";
 import { loadedRules, maybeCompactMemory, writeRules } from "./rules";
-import { answersFollowUp, backoffMinutes, CHECKED_FALLBACK_MIN, CHECKPOINT_NOTE, isNoChangeRoutine, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta } from "./waits";
+import { answersFollowUp, backoffMinutes, CHECKED_FALLBACK_MIN, CHECKPOINT_NOTE, isNoChangeRoutine, MAX_WAKES, sameWaitAgain, tooManyWakes, VERIFY_CAP, waitMeta, waitReason } from "./waits";
 import { benchCmd, leaseHeld, recoverLease, resetAgents } from "./bench";
 import { allowedParallel, budget, canRunHeavy, ensureDisk, heldForOwner, openTaskIds, pressureOf, sample, settling } from "./resources";
 import { homedir } from "node:os";
@@ -428,14 +428,14 @@ async function processTask(path: string, cfg: Cfg, host: string) {
   }
 
   if (delegated && children.length) { // wait for children, then wake up to consolidate
-    writeDoc(P("tasks", "waiting", `${meta.id}.md`), { ...done, children: children.join(",") }, body + runNote + added);
+    writeDoc(P("tasks", "waiting", `${meta.id}.md`), { ...done, wait_reason: "task", children: children.join(",") }, body + runNote + added);
     journal(host, `🧩 ${meta.id} delegated to ${children.join(", ")}`);
   } else if (res.status === "waiting") { // parked: the slot is free until the wait is over
     const w = waitMeta(res);
     const wakes = Number(meta.wakes ?? 0);
     const waitBase = await parkedWaitBase(res.wait_check || undefined, undefined, meta.id);
     // the owner's approval covers the whole task: a wait for CI before the approved merge must not revoke it
-    writeDoc(P("tasks", "waiting", `${meta.id}.md`), { ...done, gate_override: meta.gate_override, waiting_since: meta.waiting_since || now(), parked_at: now(), wake_at: w.wake_at, wait_kind: w.kind, wakes: wakes ? String(wakes) : undefined,
+    writeDoc(P("tasks", "waiting", `${meta.id}.md`), { ...done, gate_override: meta.gate_override, waiting_since: meta.waiting_since || now(), parked_at: now(), wake_at: w.wake_at, wait_kind: w.kind, wait_reason: waitReason(res), wakes: wakes ? String(wakes) : undefined,
       waiting_on: res.waiting_on ?? "", wait_check: res.wait_check || undefined, wait_check_base: waitBase, wait_note: res.summary?.trim() || meta.wait_note },
       body + runNote + `\n**Waiting on:** ${res.waiting_on ?? "?"} (${w.kind === "human" ? "wakes on the owner's answer or an event" : `check again ${w.wake_at}`})\n`);
     // a stage finished before the wait: bring it to the main chat like a result, once per new summary (a recheck with nothing new stays quiet)
@@ -481,6 +481,7 @@ export function checkpointFallback(id: string, log: string, resumeAt = Date.now(
   return {
     status: "waiting",
     wait_kind: "ci",
+    wait_reason: "time",
     wait_minutes: 5,
     wait_check: `test "$(date +%s)" -ge ${Math.floor(resumeAt / 1000)}`,
     waiting_on: `checkpoint saved after the work limit; resume ${id} from ${log}`,
@@ -489,7 +490,7 @@ export function checkpointFallback(id: string, log: string, resumeAt = Date.now(
 }
 
 export function checkpointRecoveryBody(body: string, log: string, resumeAt: number, resumeMinutes: number): string {
-  return `${body}\n\n# Checkpoint-only recovery\nThe main work window ended. Do not continue broad implementation. Inspect ${log} and the current checkout, preserve all durable progress (including a commit on the existing agent branch when appropriate), and return a structured result. Prefer \`waiting\` with the real external condition's read-only \`wait_check\`. If there is no external condition, use \`wait_kind: "ci"\`, \`wait_minutes: ${resumeMinutes}\`, and \`wait_check: "test \"$(date +%s)\" -ge ${Math.floor(resumeAt / 1000)}"\` so the daemon resumes from the saved checkpoint instead of rerunning immediately.`;
+  return `${body}\n\n# Checkpoint-only recovery\nThe main work window ended. Do not continue broad implementation. Inspect ${log} and the current checkout, preserve all durable progress (including a commit on the existing agent branch when appropriate), and return a structured result. Prefer \`waiting\` with the real external condition's read-only \`wait_check\`. If there is no external condition, use \`wait_kind: "ci"\`, \`wait_reason: "time"\`, \`wait_minutes: ${resumeMinutes}\`, and \`wait_check: "test \"$(date +%s)\" -ge ${Math.floor(resumeAt / 1000)}"\` so the daemon resumes from the saved checkpoint instead of rerunning immediately.`;
 }
 
 export function recordRunLimit(meta: Record<string, string>): number {
@@ -672,6 +673,25 @@ function holdsClaim(meta: Record<string, string>, host: string): boolean {
   return false;
 }
 
+/** Notes set aside by collectNotes (core.ts) go to the end of their task's file, wherever the task is now. A running task is
+ *  left until its run ends, which writes the file anew; a note whose task is unknown stays in tasks/notes/. The note is
+ *  deleted only on a later pass that finds it in the task's file: when the edit loses a sync race, it is added again.
+ *  Call inside `locked`, after a pull that worked, on the primary. */
+export function joinNotes(host: string) {
+  for (const p of list(P("tasks", "notes"), /^T-.*\.md$/)) {
+    const id = fileId(p).replace(/-[0-9a-z]+$/, ""), note = readFileSync(p, "utf8").trim();
+    const folder = ["active", "inbox", "waiting", "blocked", "proposed", "done", "failed", "rejected"].find((d) => existsSync(P("tasks", d, `${id}.md`)));
+    if (!folder) continue;
+    const f = P("tasks", folder, `${id}.md`), doc = readFileSync(f, "utf8");
+    if (doc.includes(note)) { unlinkSync(p); continue; }
+    if (folder === "active" || !readDoc(f).meta.id) continue;
+    writeFileSync(f, `${doc.trimEnd()}\n\n${note}\n`);
+    const closed = ["done", "failed", "rejected"].includes(folder);
+    journal(host, L(`📎 tasks/notes/${fileId(p)}.md added to ${id} (${folder}${closed ? ": already finished, nobody will act on it" : ""})`,
+      `📎 tasks/notes/${fileId(p)}.md 已并入 ${id}（${folder}${closed ? "，任务已结束，不会有人处理" : ""}）`));
+  }
+}
+
 /** Requeue tasks whose claiming host went silent (crash, sleep, network loss). */
 export function reapStale(cfg: Cfg, host: string, ownOnly = false) {
   const alive = new Set(onlineHosts(cfg).map((h) => h.host));
@@ -679,6 +699,7 @@ export function reapStale(cfg: Cfg, host: string, ownOnly = false) {
   const graceMs = (cfg.fleet?.reap_after_minutes ?? 20) * 60_000;
   for (const p of list(P("tasks", "active"), /^T-.*\.md$/)) {
     const { meta, body } = readDoc(p);
+    if (!meta.id) continue; // a stray note, not a task (collectNotes in core.ts)
     const own = meta.claimed_by === host;
     // own tasks not run by this process were orphaned by a crash/restart (we're alive, so no one else reaps them)
     if (own ? runningIds.has(meta.id) : ownOnly || alive.has(meta.claimed_by)) continue;
@@ -715,6 +736,7 @@ export function noteUnservable(cfg: Cfg, host: string, tellOwner: (text: string)
   const graceMs = (cfg.fleet?.host_pin_wait_minutes ?? 20) * 60_000;
   for (const p of list(P("tasks", "inbox"), /^T-.*\.md$/)) {
     const { meta, body } = readDoc(p);
+    if (!meta.id) continue; // a stray note, not a task (collectNotes in core.ts)
     const pins = relaxablePins(meta);
     const fixed = normalizeRequires(meta.requires); // a card edited by hand, or made before the spelling was known
     if (meta.requires && fixed !== meta.requires) {
@@ -936,6 +958,7 @@ export function wakeParents(host: string, ready = new Set<string>()) {
   let newest: ReturnType<typeof newestParkedCopies> | undefined;
   for (const p of list(P("tasks", "waiting"), /^T-.*\.md$/)) {
     const { meta, body } = readDoc(p);
+    if (!meta.id) continue; // a stray note, not a task (collectNotes in core.ts)
     if (meta.wait_kind === "human" && !meta.wake_at) { // waits on a person: only an event wakes it, never the clock
       if (!ready.has(meta.id)) continue;
     }
@@ -1194,6 +1217,7 @@ export async function tick(cfg: Cfg, background = false) {
     if (primary) {
       runRoutines(cfg, host, primary);
       try { const id = maybeCompactMemory(host); if (id) journal(host, `🗜 memory over budget → ${id} compaction`); } catch (e) { journal(host, `💥 memory compaction: ${e}`); }
+      if (synced) joinNotes(host);
       reapStale(cfg, host, !synced); // without a sync every other host looks silent: judge only our own
       wakeParents(host, ready);
       maybeSupervise(cfg, host);
@@ -1330,7 +1354,7 @@ const wakeDaemon = () => wakeUp?.();
 const nap = (ms: number) => Promise.race([Bun.sleep(ms), new Promise<void>((r) => { wakeUp = r; })]).finally(() => { wakeUp = null; });
 
 async function planNow(cfg: Cfg, host: string) {
-  const todo = list(P("tasks", "inbox"), /^T-.*\.md$/).map((p) => ({ p, ...readDoc(p) })).filter((t) => !t.meta.planned).slice(0, 12);
+  const todo = list(P("tasks", "inbox"), /^T-.*\.md$/).map((p) => ({ p, ...readDoc(p) })).filter((t) => t.meta.id && !t.meta.planned).slice(0, 12);
   if (!todo.length) return;
   const workers = onlineWorkers(cfg);
   const hosts = workers.map((h) => `- ${h.host}: ${h.caps.join(",")}`).join("\n");
@@ -1586,7 +1610,7 @@ async function daemon(cfg: Cfg) {
     guardMemory(host, { full: true }); // a crash may have zero-filled a memory file: restore it before anything reads it
     for (const p of list(P("tasks", "active"), /^T-.*\.md$/)) {
       const { meta, body } = readDoc(p);
-      if (meta.claimed_by !== host) continue;
+      if (!meta.id || meta.claimed_by !== host) continue;
       // the note goes in meta (shown to the agent, not to the owner as part of the request)
       writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, requeued: now(),
         requeue_note: `Requeued after daemon restart on ${host}; check for partial work.` }, body);
