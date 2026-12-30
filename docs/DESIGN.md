@@ -98,6 +98,10 @@ legible. When a change here and the code disagree, fix one of them in the same c
   which reads as pressed or disabled.
 - A text field's focus strengthens its edge (`fieldFocus`) and draws no ring. Buttons, switches and chips keep the
   keyboard focus ring (`focusRing`): they have no caret to show where the focus is.
+- `focusRing` goes on `focusVisibleStyle`, never on `focusStyle`: Tab and the keys bring the ring up, while a click or a
+  dialog that opens draws none.
+- A dialog that is only for reading (a report, the shortcuts) opens with `autoFocus={false}`, so that no toolbar button
+  takes the focus and Space presses none; Tab moves into it. Any other dialog focuses its first control, a field if it can.
 
 ## Menus
 

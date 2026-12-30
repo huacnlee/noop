@@ -47,7 +47,7 @@ export function PrRows(props: { host: PrRowsHost; ids: string[] }) {
           {(id) => <PrRow host={props.host} pr={live(id()) ?? seen.get(id())!} ended={!live(id())} />}
         </Each>
         <If when={more()}>
-          <View role="button" testID="msg-prs-more" onPress={() => all.set(true)} hoverStyle={{ backgroundColor: alpha(colors.text, 0.05) }} focusStyle={focusRing()}
+          <View role="button" testID="msg-prs-more" onPress={() => all.set(true)} hoverStyle={{ backgroundColor: alpha(colors.text, 0.05) }} focusVisibleStyle={focusRing()}
             style={{ height: touch ? 40 : 28, justifyContent: "center", paddingLeft: 32, borderRadius: corner.item, borderCurve: "continuous", cursor: "default" }}>
             <Text style={{ fontSize: 12.5, color: colors.muted }}>{L(`Show ${more()} more`, `还有 ${more()} 个`)}</Text>
           </View>
@@ -122,7 +122,7 @@ function PrRow(props: { host: PrRowsHost; pr: PrItem; ended: boolean }) {
         onPress={() => !props.ended && props.host.onOpen(pr().id)}
         hoverStyle={props.ended ? undefined : { backgroundColor: alpha(colors.text, 0.05) }}
         activeStyle={props.ended ? undefined : { backgroundColor: alpha(colors.text, 0.09) }}
-        focusStyle={focusRing()}
+        focusVisibleStyle={focusRing()}
         style={{ flex: 1, minWidth: 0, minHeight: touch ? 46 : narrow() ? 42 : 34, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 9, borderRadius: corner.item, borderCurve: "continuous", cursor: "default" }}
       >
         <If when={spinning()} else={<Icon name={icon().name} size={14} weight={2.3} tint={icon().tint} />}>
@@ -152,7 +152,7 @@ function PrRow(props: { host: PrRowsHost; pr: PrItem; ended: boolean }) {
           popupStartingStyle={menuEnter("bottom")}
           trigger={
             <View role="button" testID={`msg-pr-menu-${ref()}`} accessibilityLabel={L(`More actions for ${ref()}`, `${ref()} 的更多操作`)}
-              hoverStyle={{ backgroundColor: alpha(colors.text, 0.07) }} activeStyle={{ backgroundColor: alpha(colors.text, 0.11) }} focusStyle={focusRing()}
+              hoverStyle={{ backgroundColor: alpha(colors.text, 0.07) }} activeStyle={{ backgroundColor: alpha(colors.text, 0.11) }} focusVisibleStyle={focusRing()}
               style={{ width: touch ? 36 : 26, height: touch ? 36 : 26, alignItems: "center", justifyContent: "center", borderRadius: corner.item, borderCurve: "continuous", cursor: "default" }}>
               <Icon name="ellipsis" size={15} tint={colors.muted} />
             </View>

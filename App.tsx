@@ -3728,7 +3728,7 @@ function Chip(props: { label: string; on: boolean; onPress: () => void; testID?:
       accessibilityState={{ selected: props.on }}
       onPress={props.onPress}
       hoverStyle={props.on ? undefined : { backgroundColor: colors.glassHover }}
-      focusStyle={focusRing()}
+      focusVisibleStyle={focusRing()}
       style={{
         minHeight: touch ? 36 : 26,
         minWidth: 32,
@@ -7173,6 +7173,7 @@ function HelpSheet(props: { open: boolean; onClose: () => void }) {
     <Dialog
       testID="help"
       open={props.open}
+      autoFocus={false}
       animation="fade"
       onOpenChange={({ open }) => !open && props.onClose()}
       backdropClass="bg-scrim"
@@ -8915,6 +8916,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
         <Dialog
           testID="doc-dialog"
           open={!!shownDoc()}
+          autoFocus={false}
           animation="fade"
           onOpenChange={({ open }) => { if (!open) reading.set(null); }}
           backdropClass="bg-scrim"
