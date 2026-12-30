@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { filterPrs, isPrReadyToMerge, isStaleRc, prCounts, prExcerpt, sortPrs } from "../../src/state/prs";
 import { list, newTask, P, readDoc, writeDoc } from "../src/core";
 import {
+  apiSectionOf,
   buildPrGraphqlQueries,
   configuredPrRepos,
   detectBodyRisks,
@@ -144,6 +145,19 @@ describe("ledger parsing & authoritative review status", () => {
     const flag = (sec: string) => detectBodyRisks(`## Public API\n${sec}\n\n## Testing\nok\n`, { apiChange: false, perfRegression: false }).apiChange;
     for (const sec of ["None.", "None: a bug fix inside the backend.", "- No new names.", "No public API change.", "No.", "无"]) expect({ sec, flag: flag(sec) }).toEqual({ sec, flag: false });
     for (const sec of ["Adds `Tree::onItemPress`.", "None of the names change, `press` takes one more field.", "No change to `a`; adds `b`."]) expect({ sec, flag: flag(sec) }).toEqual({ sec, flag: true });
+  });
+
+  test("a Public API section ends at a heading of its own level or above", () => {
+    const grouped = "## Summary\nFix\n\n## Public API\n\n### `gpui-base`\n\n- `accepts_tab`\n\n#### Why\n\n- `set_accepts_tab`\n\n## Testing\n- `other`\n";
+    expect(apiSectionOf(grouped)).toBe("### `gpui-base`\n\n- `accepts_tab`\n\n#### Why\n\n- `set_accepts_tab`");
+    for (const next of ["### Testing", "## Testing", "# Testing"]) expect({ next, section: apiSectionOf(`### Public API\n\n- \`a\`\n\n#### Why\nb\n\n${next}\n- \`other\`\n`) }).toEqual({ next, section: "- `a`\n\n#### Why\nb" });
+  });
+
+  test("a Public API section grouped by headings is judged by what its groups say", () => {
+    const risks = (sec: string) => detectBodyRisks(`## Public API\n\n${sec}\n\n## Testing\n\nok\n`, { apiChange: false, perfRegression: false });
+    for (const sec of ["### Rust\n\nNone.\n\n### TSX\n\nNo new names.", "### Rust\n\n### TSX", "### `gpui-base`\n\n#### Added\n\nNone.", "None.\n\n### Why\n\nA bug fix."]) expect({ sec, flag: risks(sec).apiChange }).toEqual({ sec, flag: false });
+    for (const sec of ["### Rust\n\n- `x`", "### Rust\n\nNone.\n\n### TSX\n\n- `x`"]) expect({ sec, ...risks(sec) }).toEqual({ sec, apiChange: true, perfRegression: false, apiSummary: "`x`" });
+    for (const sec of ["#### `Tree::on_press`", "### Rust\n\nNone.\n\n### `Tree::on_press`"]) expect({ sec, ...risks(sec) }).toEqual({ sec, apiChange: true, perfRegression: false, apiSummary: "`Tree::on_press`" });
   });
 
   test("a Public API section is read past the blank line under its heading", () => {

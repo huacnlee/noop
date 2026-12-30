@@ -105,6 +105,13 @@ describe("reviewProblems", () => {
     expect(codes({}, { body: "## Public API\n\nNone for apps. `a::head_deadline` is new and hidden from the docs.\n" })).toEqual(["api-body"]);
   });
 
+  test("names under the headings of a Public API section are found", () => {
+    const body = "## Public API\n\n### `gpui-base`\n\n- `InputBaseState<M>::accepts_tab(self, accepts_tab: bool) -> Self`\n\n## Testing\n- `other`\n";
+    expect(codes({ names: [{ name: "accepts_tab", decision: "D-1" }] }, { body })).toEqual([]);
+    expect(codes({ names: [{ name: "other", decision: "D-1" }] }, { body })).toEqual(["api-body"]);
+    expect(codes({}, { body })).toEqual(["api-body"]);
+  });
+
   test("a visible change needs both images", () => {
     expect(codes({ ui: undefined })).toEqual(["ui"]);
     expect(codes({ ui: { after: "b.png" } })).toEqual(["ui"]);

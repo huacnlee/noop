@@ -331,24 +331,47 @@ export function parseReviewLedger(content: string, currentHeadSha: string): {
   return { entry, rounds, reportPaths: [...reportPaths], risks, unreviewedHead, latestText };
 }
 
-/** Text of the `## Public API` section of a PR description, "" without one. */
+/** Text of the `## Public API` section of a PR description, up to the next heading of its level or above, "" without one. */
 export function apiSectionOf(body: string): string {
   const text = body.replace(/\r/g, "").replace(/<!--[\s\S]*?-->/g, "").replace(/^```[\s\S]*?^```/gm, (code) => code.replace(/^#/gm, " #"));
-  return text.match(/^#{1,3}\s*Public API[^\n]*\n([\s\S]*?)(?=^#{1,3}\s|$(?![\s\S]))/im)?.[1]?.trim() ?? "";
+  const heading = text.match(/^(#{1,3})\s*Public API[^\n]*\n/im);
+  if (!heading) return "";
+  const rest = text.slice(heading.index! + heading[0].length);
+  const end = rest.search(new RegExp(`^#{1,${heading[1].length}}\\s`, "m"));
+  return (end < 0 ? rest : rest.slice(0, end)).trim();
 }
-/** The section opens with "None" or the like, and names nothing hidden after it: "None for apps. `x` is new and hidden from the docs". */
+const saysSomething = (text: string) => /[\p{L}\p{N}]/u.test(text);
+/**
+ * What a section says: the text before its first subheading, or without one the text under each ("### Rust", "### TSX").
+ * A subheading with nothing under it counts when it is itself a name: "### `Tree::on_press`", not "### `gpui-base`".
+ */
+function statementsOf(section: string): string[] {
+  const [intro, ...groups] = section.split(/^(?=#{2,6}\s)/m);
+  if (saysSomething(intro) && !/^#{2,6}\s/.test(intro)) return [intro];
+  return (/^#{2,6}\s/.test(intro) ? [intro, ...groups] : groups).flatMap((group) => {
+    const [heading, ...lines] = group.split("\n"), text = lines.join("\n");
+    return saysSomething(text) ? [text] : /`[^`]*(?:::|[(<.A-Z])[^`]*`/.test(heading) ? [heading.replace(/^#+\s*/, "")] : [];
+  });
+}
+/**
+ * The section opens with "None" or the like, and names nothing hidden after it: "None for apps. `x` is new and hidden from the docs".
+ * One that goes straight into headings ("### Rust", "### TSX") changes nothing only when that holds under each of them.
+ */
 export function changesNothing(section: string): boolean {
-  const first = section.split("\n")[0].replace(/^[-*_`\s]+/, "").trim();
-  return !/doc\(hidden\)|hidden from the docs/i.test(section)
-    && (NO_API_RE.test(first) || /^(?:none(?:\b|_)(?!\s+of)|n\/a|not applicable|unchanged|no(?:\s+(?:new\s+(?:public\s+)?names?|changes?))?\W*$|无|没有)/i.test(first));
+  if (/doc\(hidden\)|hidden from the docs/i.test(section)) return false;
+  return statementsOf(section).every((text) => {
+    const first = text.trim().split("\n")[0].replace(/^[-*_`\s]+/, "").trim();
+    return NO_API_RE.test(first) || /^(?:none(?:\b|_)(?!\s+of)|n\/a|not applicable|unchanged|no(?:\s+(?:new\s+(?:public\s+)?names?|changes?))?\W*$|无|没有)/i.test(first);
+  });
 }
 
 /** Also flag a `## Public API` section of the PR body that lists a change, unless the review says there is none. */
 export function detectBodyRisks(body: string, base: PrRiskFlags, ledgerText = ""): PrRiskFlags {
   const risks: PrRiskFlags = { ...base };
   const section = apiSectionOf(body);
-  // the first line that says something: no empty bullet, table rule or code fence
-  const first = section.split("\n").find((l) => /[\p{L}\p{N}]/u.test(l) && !/^\s*```/.test(l));
+  // the first line that says something: no subheading, empty bullet, table rule, code fence, or "None" of an earlier group
+  const said = statementsOf(section);
+  const first = (said.find((text) => !changesNothing(text)) ?? said[0])?.split("\n").find((l) => saysSomething(l) && !/^\s*```/.test(l));
   if (!risks.apiChange && first && !changesNothing(section) && !NO_API_RE.test(ledgerText)) {
     risks.apiChange = true;
     risks.apiSummary = first.replace(/^\s*[-*]\s+/, "").trim().slice(0, 140);
