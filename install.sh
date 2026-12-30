@@ -30,7 +30,11 @@ trap on_fail ERR
 
 printf "\n%sNoop%s — your own AI team\n\n" "$B" "$N"
 
-step "git";  command -v git >/dev/null || { printf "%s✗%s install git first\n" "$R" "$N"; exit 1; }; ok
+# Run git, not just look it up: without the Command Line Tools, macOS has a /usr/bin/git that only fails.
+step "git";  run git --version || {
+  hint="install git first"; [ "$(uname -s)" != Darwin ] || hint="install git first: xcode-select --install"
+  printf "%s✗%s %s\n" "$R" "$N" "$hint"; exit 1
+}; ok
 step "bun";  if ! command -v bun >/dev/null; then run bash -c "curl -fsSL https://bun.sh/install | bash"; export PATH="$HOME/.bun/bin:$PATH"; else run bun upgrade; fi; ok "$(bun --version)"
 step "Noop"
 # Rerunning updates the checkout: local edits (a medic's hotfix) are stashed, not lost, and a global
