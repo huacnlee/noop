@@ -120,6 +120,7 @@ extra = []                            # more Claude Code tool patterns to hard-b
 # [review]                              # `noop pr review`
 # approve = true                        # agents may submit a formal Approve with it; without this a ✅ goes out as a comment
 # comment_only = ["login"]              # authors who decide on their own PRs: a rejection stays a comment, new names need no decision card
+# carry = ["owner/repo"]                # repos where `noop pr carry` keeps a ✅ when only the default branch was merged in, without a conflict (never S2; needs a tool in [review.security])
 # labels = "tools/labels.sh"            # script in the data folder that sets a PR's review label: <owner/repo> <number>
 # [review.security]                     # per repo: a tool that prints {"tier": "S0|S1|S2", "head": "<sha>"}, the agent who clears S2, the team list
 # "owner/repo" = { tool = "tools/pr-security.py", reviewer = "whitehat", team = "memory/team.md" }

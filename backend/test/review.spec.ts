@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { P } from "../src/core";
 import { detectBodyRisks, ledgerPath, parseReviewLedger } from "../src/prs";
-import { type Card, type ReviewFacts, type ReviewForm, type Scene, clearedBy, measuresPerf, prReviewCmd, reviewProblems } from "../src/review";
+import { type Card, type ReviewFacts, type ReviewForm, type Scene, clearedBy, measuresPerf, prCarryCmd, prReviewCmd, reviewProblems } from "../src/review";
 
 const HEAD = "ddcc2c980164a5d1e3f8fa4b0b3d6cd2d57bd32e";
 const scene: Scene = { scene: "full column", unit: "ns", main: 10, pr: 10.1, noise_pct: 2, memory: { unit: "MB", main: 48, pr: 48, noise_pct: 1 }, raw: "reports/T-1/raw.txt" };
@@ -302,4 +302,78 @@ describe("prReviewCmd", () => {
     await expect(go()).rejects.toThrow("already posted this verdict");
     expect(posts()).toHaveLength(2);
   });
+});
+
+describe("prCarryCmd", () => {
+  const OLD = "a".repeat(40), file = () => ledgerPath("o/r", 12);
+  const entry = (title: string, ...lines: string[]) => `\n## 2026-12-29 · T-1 (reviewer) · ${title}\n${lines.map((l) => `- ${l}\n`).join("")}`;
+  const ok = entry(`head ${OLD.slice(0, 10)} · ✅ Approve · round 2`, "Public API: park (D-1: A)", "security: S1 · whole diff · nothing found", "check: pass");
+  const view = { state: "OPEN", headRefOid: HEAD, baseRefName: "main", reviewDecision: "APPROVED" as string | null, labels: { nodes: [{ name: "Approved" }] }, timelineItems: { nodes: [] as object[] },
+    latestOpinionatedReviews: { nodes: [{ state: "APPROVED", author: { login: "Boss" }, commit: { oid: OLD } }] } };
+  type World = { pr?: Partial<typeof view>; change?: "base-only" | "resolved" | "new-work" | "unknown"; tier?: string; head?: string; carry?: string[]; down?: boolean; tool?: boolean; dryRun?: boolean };
+  let asked: string[][] = [], compared: string[] = [];
+  const go = async (ledger: string, w: World = {}) => {
+    asked = []; compared = [];
+    mkdirSync(P("reviews"), { recursive: true }); writeFileSync(file(), ledger);
+    const r = await prCarryCmd({ owner: { github: "boss" }, review: { carry: w.carry ?? ["O/r"], security: w.tool === false ? {} : { "o/r": { tool: "tools/sec.py", reviewer: "whitehat" } } } }, "https://github.com/o/r/pull/12", { dryRun: w.dryRun }, {
+      gh: async (args) => { asked.push(args); return w.down ? { code: 1, out: "", err: "HTTP 502" } : { code: 0, out: JSON.stringify({ data: { repository: { defaultBranchRef: { name: "main" }, pullRequest: { ...view, ...w.pr } } } }), err: "" }; },
+      run: async () => { if (w.tier === "none") throw new Error("Executable not found"); return { code: 0, out: JSON.stringify({ tier: w.tier ?? "S1", head: w.head ?? HEAD }), err: "" }; },
+      compare: async (_r, _n, base, approved, head) => { compared.push(base, approved, head); return w.change ?? "base-only"; },
+    });
+    return { ...r, written: readFileSync(file(), "utf8").slice(ledger.length) };
+  };
+
+  test("only the default branch was merged in: the ✅ moves to the new head with what the review found", async () => {
+    const r = await go(ok);
+    expect(r.ok).toBe(true);
+    expect(compared).toEqual(["main", OLD, HEAD]);
+    const read = parseReviewLedger(readFileSync(file(), "utf8"), HEAD);
+    expect(read.entry).toMatchObject({ verdict: "approve", matchesHead: true, headSha: HEAD });
+    expect(read.risks).toMatchObject({ apiChange: true, security: "S1 · whole diff · nothing found" });
+    expect(clearedBy(readFileSync(file(), "utf8"), HEAD, "whitehat")).toBe(false);
+    expect(asked.map((a) => a.slice(0, 2))).toEqual([["api", "graphql"]]); // reads GitHub, posts nothing
+  });
+  test("a second merge keeps the lines once, and the way back to the review", async () => {
+    await go(ok);
+    const r = await go(readFileSync(file(), "utf8").replaceAll(HEAD, "b".repeat(40)));
+    expect(r.ok).toBe(true);
+    expect(r.written.match(/^- Public API/gm)).toHaveLength(1);
+    expect(r.written.match(/^- carried: /gm)).toHaveLength(2);
+    expect(r.written).toContain("T-1 (reviewer)");
+  });
+  test("asked again for the same head, or as a dry run, nothing is written", async () => {
+    expect(await go(entry(`head ${HEAD} · ✅ Approve`))).toMatchObject({ ok: true, written: "" });
+    expect(await go(ok, { dryRun: true })).toMatchObject({ ok: true, written: "" });
+  });
+  test("the full SHA in the ledger needs no Approve on GitHub: the owner's own pull requests have none", async () => {
+    expect(await go(ok.replace(OLD.slice(0, 10), OLD), { pr: { latestOpinionatedReviews: { nodes: [] } } })).toMatchObject({ ok: true });
+  });
+  const refused: [string, string, World][] = [
+    ["a conflict solved by hand", ok, { change: "resolved" }],
+    ["new commits", ok, { change: "new-work" }],
+    ["git gave no answer", ok, { change: "unknown" }],
+    ["S2", ok, { tier: "S2" }],
+    ["the tool could not run", ok, { tier: "none" }],
+    ["the tool read another commit", ok, { head: OLD }],
+    ["S2 in an earlier round", entry("head bbbbbbbbb · ❌ Request Changes", "security: S2 · x") + ok, {}],
+    ["bold S2", entry("head bbbbbbbbb · ❌ Request Changes", "security: **S2** · x") + ok, {}],
+    ["a later ❌", ok + entry("head bbbbbbbbb · ❌ Request Changes"), {}],
+    ["a later note", ok + entry("head bbbbbbbbb · waits for whitehat"), {}],
+    ["the ❌ is for this head", ok + entry(`head ${HEAD} · ❌ Request Changes`), {}],
+    ["newest entry written on top", ok.replace("12-29", "12-30").replace("✅ Approve", "❌ Request Changes") + ok, {}],
+    ["a ✅ that is still to come", entry(`head ${OLD} · 等 whitehat 复核后再 ✅`), {}],
+    ["a short SHA nobody approved on GitHub", ok, { pr: { latestOpinionatedReviews: { nodes: [] } } }],
+    ["a short SHA someone else approved", ok, { pr: { latestOpinionatedReviews: { nodes: [{ state: "APPROVED", author: { login: "someone" }, commit: { oid: OLD } }] } } }],
+    ["our Approve is for another commit", ok, { pr: { latestOpinionatedReviews: { nodes: [{ state: "APPROVED", author: { login: "boss" }, commit: { oid: "c".repeat(40) } }] } } }],
+    ["no tool says the tier", ok, { tool: false }],
+    ["no ledger", "", {}],
+    ["changes requested on GitHub", ok, { pr: { reviewDecision: "CHANGES_REQUESTED" } }],
+    ["the label was turned by hand", ok, { pr: { reviewDecision: null, labels: { nodes: [{ name: "Request Changes" }] } } }],
+    ["into another branch", ok, { pr: { baseRefName: "feature" } }],
+    ["the target branch was changed", ok, { pr: { timelineItems: { nodes: [{}] } } }],
+    ["merged", ok, { pr: { state: "MERGED" } }],
+    ["GitHub is down", ok, { down: true }],
+    ["the repo is not listed", ok, { carry: [] }],
+  ];
+  for (const [name, ledger, w] of refused) test(`needs a review: ${name}`, async () => expect(await go(ledger, w)).toMatchObject({ ok: false, written: "" }));
 });

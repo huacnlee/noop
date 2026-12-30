@@ -8,11 +8,14 @@
 //
 // What stops a post is a broken form: unreadable JSON, a field of the wrong type, or a text that opens with another verdict
 // than the form's.
+//
+// `noop pr carry <PR url>...` keeps a ✅ when nothing but the default branch was merged into the pull request since (`[review] carry`).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { type Cfg, P, ROOT, hostName, now, readDoc, signature } from "./core";
 import { parsePrRef } from "./merge";
-import { type GhRunner, apiSectionOf, changesNothing, defaultGh, ledgerPath, runBounded } from "./prs";
+import { type HeadChange, headChange } from "./merge-queue";
+import { type GhRunner, apiSectionOf, changesNothing, compareCheckout, defaultGh, ledgerPath, parseReviewLedger, runBounded } from "./prs";
 import { shellBash } from "./shell";
 
 export type Measure = { unit?: string; main?: number; pr?: number; noise_pct?: number };
@@ -223,7 +226,7 @@ export function ledgerEntry(form: ReviewForm, problems: Problem[], o: { task: st
     problems.length ? `check: would refuse · ${problems.map((p) => `${p.code}: ${line(p.text)}`).join(" · ")}` : "check: pass",
     said(form.disagree) && problems.length && `check disputed: ${line(form.disagree)}`,
   ].filter(said);
-  return `\n## ${o.date} · ${o.task} (${o.agent}) · head ${form.head.slice(0, 10)} · ${MARK[form.verdict]} ${o.how}${form.round ? ` · round ${form.round}` : ""}\n${lines.map((l) => `- ${l}`).join("\n")}\n`;
+  return `\n## ${o.date} · ${o.task} (${o.agent}) · head ${form.head} · ${MARK[form.verdict]} ${o.how}${form.round ? ` · round ${form.round}` : ""}\n${lines.map((l) => `- ${l}`).join("\n")}\n`;
 }
 
 /** The last verdict of `role` in the ledger for this head lets it through. An entry that waits for one does not count. */
@@ -252,6 +255,18 @@ const list = (v: unknown): string[] => [v ?? []].flat().map((x) => String(x).tri
 
 type Deps = { gh?: GhRunner; run?: typeof runBounded };
 
+type Security = { tool?: string; reviewer?: string; team?: string };
+const securityOf = (cfg: Cfg, repo: string) => Object.entries(cfg.review?.security ?? {}).find(([r]) => r.toLowerCase() === repo.toLowerCase())?.[1] as Security | undefined;
+
+/** The tier the repo's tool gives this head; "unknown" when it could not run or looked at another commit. */
+async function toolTier(tool: string, number: number, head: string, run: typeof runBounded): Promise<string> {
+  try {
+    const r = await run(["python3", P(tool), String(number), "--json"], 5 * 60_000);
+    const got = JSON.parse(r.out) as { tier: string; head: string };
+    return got.tier in LEVEL && got.head === head ? got.tier : "unknown";
+  } catch { return "unknown"; }
+}
+
 export async function prReviewCmd(cfg: Cfg, ref: string, formFile: string, o: { repo?: string; task?: string; dryRun?: boolean }, deps: Deps = {}): Promise<string> {
   const gh = deps.gh ?? defaultGh, run = deps.run ?? runBounded;
   const target = parsePrRef(ref, o.repo);
@@ -269,17 +284,13 @@ export async function prReviewCmd(cfg: Cfg, ref: string, formFile: string, o: { 
 
   const file = ledgerPath(repo, number);
   const ledger = existsSync(file) ? readFileSync(file, "utf8") : "";
-  const sec = Object.entries(cfg.review?.security ?? {}).find(([r]) => r.toLowerCase() === repo)?.[1] as { tool?: string; reviewer?: string; team?: string } | undefined;
+  const sec = securityOf(cfg, repo);
   const facts: ReviewFacts = {
     repo, number, author, head: pr.headRefOid, body: pr.body ?? "", card: answeredCard, kept,
     ownCall: list(cfg.review?.comment_only).includes(author),
   };
   if (sec?.tool) {
-    try {
-      const r = await run(["python3", P(sec.tool), String(number), "--json"], 5 * 60_000);
-      const got = JSON.parse(r.out) as { tier: string; head: string };
-      facts.tier = got.tier in LEVEL && got.head === pr.headRefOid ? got.tier : "unknown";
-    } catch { facts.tier = "unknown"; }
+    facts.tier = await toolTier(sec.tool, number, pr.headRefOid, run);
     const team = sec.team && existsSync(P(sec.team)) ? readFileSync(P(sec.team), "utf8") : "";
     facts.inTeam = [...team.matchAll(/^\|\s*([\w-]+)\s*\|/gm)].some((m) => m[1].toLowerCase() === author);
     facts.cleared = !!sec.reviewer && (agent === sec.reviewer || clearedBy(ledger, pr.headRefOid, sec.reviewer));
@@ -292,7 +303,7 @@ export async function prReviewCmd(cfg: Cfg, ref: string, formFile: string, o: { 
   if (o.dryRun) return `${found}\nnothing posted (--dry-run)`;
 
   const last = ledger.split(/^##\s+/m).slice(1).at(-1) ?? "";
-  const already = (last.includes(` ${task} (${agent}) · head ${form.head.slice(0, 10)} · ${MARK[form.verdict]}`) || "") && last.match(/^- review: (\S+)/m)?.[1];
+  const already = (last.includes(` ${task} (${agent}) · head ${form.head} · ${MARK[form.verdict]}`) || "") && last.match(/^- review: (\S+)/m)?.[1];
   if (already) throw new Error(`${task} already posted this verdict for this head: ${already}`);
 
   // GitHub refuses a formal review on one's own pull request, and some authors decide on theirs: those get a comment
@@ -329,4 +340,91 @@ async function syncLabel(cfg: Cfg, repo: string, number: number, verdict: Review
   const [on, off] = verdict === "approve" ? ["Approved", "Request Changes"] : ["Request Changes", "Approved"];
   const r = await gh(["pr", "edit", String(number), "-R", repo, "--add-label", on, "--remove-label", off]);
   return r.code === 0 ? { said: on } : { error: (r.err || r.out).trim() };
+}
+
+// ------------------------------------------------------------------ keeping a ✅ across a merge of the default branch
+
+const CARRY_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){defaultBranchRef{name} pullRequest(number:$number){
+  state headRefOid baseRefName reviewDecision labels(first:30){nodes{name}}
+  latestOpinionatedReviews(last:30){nodes{state author{login} commit{oid}}}
+  timelineItems(last:1,itemTypes:[BASE_REF_CHANGED_EVENT,AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]){nodes{__typename}} }}}`;
+type CarryView = {
+  state: string; headRefOid: string; baseRefName: string; reviewDecision: string | null;
+  labels: { nodes: { name: string }[] }; timelineItems: { nodes: unknown[] };
+  latestOpinionatedReviews: { nodes: { state: string; author: { login: string } | null; commit: { oid: string } | null }[] };
+};
+
+const CHANGE: Record<Exclude<HeadChange, "base-only">, string> = {
+  resolved: "a merge was edited by hand (a conflict)",
+  "new-work": "it has new commits, or its history was rewritten",
+  unknown: "git could not compare the two commits",
+};
+
+/** The ledger entry that takes the ✅ of the last one to `head`. The lines of that review are repeated, because the PR page and the
+ *  next reviewer read the latest entry for what it found. */
+export function carriedEntry(ledger: string, head: string, date: string): string {
+  const [title = "", ...body] = (ledger.split(/^##\s+/m).slice(1).at(-1) ?? "").trimEnd().split("\n");
+  const lines = body.filter((l) => l.trim() && !l.startsWith("- carried: "));
+  const from = title.match(/\bhead\s+([0-9a-f]{7,40})\b/i)?.[1] ?? "?";
+  const chain = body.filter((l) => l.startsWith("- carried: "));
+  return `\n## ${date} · noop pr carry · head ${head} · ✅ kept from ${from.slice(0, 10)}\n${[...lines, ...chain, `- carried: only the default branch was merged in, without a conflict; not reviewed again. Entry before: ${line(title)}`].join("\n")}\n`;
+}
+
+type CarryDeps = Deps & { compare?: (repo: string, number: number, baseRef: string, approved: string, head: string) => Promise<HeadChange> };
+
+/** Moves the ✅ in the ledger to the current head when only the default branch was merged in since. Otherwise says why it needs a review.
+ *  Nothing goes to GitHub: the Approve and the label there stay as they are. */
+export async function prCarryCmd(cfg: Cfg, ref: string, o: { repo?: string; dryRun?: boolean }, deps: CarryDeps = {}): Promise<{ ok: boolean; text: string }> {
+  const gh = deps.gh ?? defaultGh, run = deps.run ?? runBounded;
+  const target = parsePrRef(ref, o.repo);
+  if (!target) throw new Error("usage: noop pr carry <PR url | owner/repo#N>... [--dry-run]");
+  const { repo, number } = target, label = `${repo}#${number}`;
+  const no = (why: string) => ({ ok: false, text: `${label}: review it, ${why}` });
+  if (!list(cfg.review?.carry).includes(repo.toLowerCase())) return no("the repo is not in [review] carry");
+
+  const file = ledgerPath(repo, number);
+  const ledger = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const [owner, name] = repo.split("/");
+  const got = await gh(["api", "graphql", "-f", `query=${CARRY_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`]);
+  let pr: CarryView | undefined, main = "";
+  try {
+    const r = JSON.parse(got.out).data.repository;
+    pr = r.pullRequest; main = r.defaultBranchRef.name;
+  } catch { /* said below */ }
+  if (got.code !== 0 || !pr || !main) return no(`GitHub did not answer: ${(got.err || got.out).trim().slice(0, 200)}`);
+  if (pr.state !== "OPEN") return no(`it is ${pr.state}`);
+
+  // the newest entry itself has to be the ✅: a note after it may say that something is still open
+  const read = parseReviewLedger(ledger, pr.headRefOid), last = read.rounds[0];
+  if (last?.matchesHead) return last.verdict === "approve" && !read.unreviewedHead ? { ok: true, text: `${label}: the ✅ is for this head already` } : no("the last entry for this head is no ✅");
+  // "waits for whitehat, then ✅" is no ✅: the mark has to open a part of the title
+  const title = ledger.split(/^##\s+/m).at(-1)!.split("\n")[0];
+  if (last?.verdict !== "approve" || !last.headSha || read.unreviewedHead || !/·\s*✅/.test(title)) return no("its last ledger entry is no ✅ with a head");
+  if (read.rounds.some((e) => e.date > last.date)) return no("its ledger is not in the order of time");
+  if (pr.reviewDecision === "CHANGES_REQUESTED" || pr.labels.nodes.some((l) => l.name === "Request Changes")) return no("changes were requested on GitHub");
+  if (pr.baseRefName !== main) return no(`it goes into ${pr.baseRefName}, not ${main}`);
+  if (pr.timelineItems.nodes.length) return no("its target branch was changed, so the ✅ may be for another diff");
+  if (/\bsecurity:[\s*]*S2\b/i.test(ledger)) return no("an earlier review put it at S2");
+
+  // a commit with the same first digits can be made on purpose, so a short SHA counts only with the full one GitHub kept with our Approve
+  const me = String(cfg.owner?.github ?? "").trim().replace(/^@/, "").toLowerCase(), noted = last.headSha.toLowerCase();
+  const approved = noted.length === 40 ? noted
+    : pr.latestOpinionatedReviews.nodes.find((x) => x.state === "APPROVED" && x.author?.login.toLowerCase() === me && x.commit?.oid.startsWith(noted))?.commit?.oid;
+  if (!approved) return no("the ledger has only a short SHA, and no Approve of ours on GitHub gives the full one");
+
+  const compare = deps.compare ?? (async (r, n, baseRef, from, head) => {
+    const dir = await compareCheckout(r, cfg);
+    return dir ? headChange((args) => run(["git", ...args], 5 * 60_000, dir), n, baseRef, from, head) : "unknown";
+  });
+  const change = await compare(repo, number, main, approved, pr.headRefOid);
+  if (change !== "base-only") return no(CHANGE[change]);
+  const tool = securityOf(cfg, repo)?.tool;
+  const tier = tool ? await toolTier(tool, number, pr.headRefOid, run) : "unknown";
+  if (LEVEL[tier] === 2) return no(tier === "unknown" ? "its security tier could not be read, which counts as S2" : "it is S2");
+
+  const moved = `${label}: ✅ kept from ${approved.slice(0, 9)} to ${pr.headRefOid.slice(0, 9)}, only ${main} was merged in`;
+  if (o.dryRun) return { ok: true, text: `${moved} (--dry-run, nothing written)` };
+  if (readFileSync(file, "utf8") !== ledger) return no("its ledger changed meanwhile");
+  appendFileSync(file, carriedEntry(ledger, pr.headRefOid, now().slice(0, 10)));
+  return { ok: true, text: moved };
 }

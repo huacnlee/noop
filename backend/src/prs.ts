@@ -1435,7 +1435,7 @@ function mergeTask(id: string): { state: "open" | "done" | "canceled" | "failed"
 
 /** Where the commits of a PR are compared: the owner's checkout, else a clone without file contents kept for this only.
  *  null when neither is there; asked again at the next try. */
-async function compareCheckout(repo: string, cfg: Cfg): Promise<string | null> {
+export async function compareCheckout(repo: string, cfg: Cfg): Promise<string | null> {
   const own = localCheckout(repo, cfg);
   if (existsSync(join(own, ".git"))) return own;
   const dir = join(workspaceRoot(cfg), "pr-compare", repo.replace("/", "-"));
