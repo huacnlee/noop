@@ -2,6 +2,7 @@
 // which may be what is broken) with the error, logs and environment; it diagnoses, fixes, verifies, and
 // if framework code changed, pushes a branch + PR so every machine gets the fix. Inspired by Omarchy's
 // "something's wrong → ask AI to fix it" integration.
+import { restrictedPushGates } from "./gates";
 import { $ } from "bun";
 import { codexMessages } from "./codex-output";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -66,7 +67,7 @@ export async function medic(problem: string, cfg: Cfg, opts: { auto?: boolean; k
   if (!cli) { console.error("medic: neither claude nor codex is installed"); return null; }
   const prompt = PROMPT(problem, await context(), cfg.medic?.push !== false);
   const cmd = cli === "claude"
-    ? ["claude", "-p", "--output-format", "text", "--permission-mode", "bypassPermissions", "--disallowedTools", "Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(rm -rf /:*)", "Bash(rm -rf ~:*)"]
+    ? ["claude", "-p", "--output-format", "text", "--permission-mode", "bypassPermissions", "--disallowedTools", ...restrictedPushGates(["--force", "-f"]), "Bash(rm -rf /:*)", "Bash(rm -rf ~:*)"]
     : ["codex", "exec", "--json", "--skip-git-repo-check", "--approve-for-me", "-c", "sandbox_workspace_write.network_access=true", "-"];
   console.error(`🩺 medic (${cli}) is looking at: ${problem.split("\n")[0].slice(0, 120)}`);
   const input = promptStdin(prompt);
