@@ -34,14 +34,13 @@ fi
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
       stdout: "pipe",
       stderr: "pipe",
-      timeout: 90_000,
     });
     expect(proc.stderr.toString()).toBe("");
     expect(proc.exitCode).toBe(0);
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }
-}, 120_000); // Let the child reach its 90 s timeout: 20 s was too short under self-update load, and its kill is not reported as a timeout.
+}, 120_000); // The child imports the whole CLI; 20 s was too short under self-update load.
 
 test.skipIf(process.platform === "win32")("ask (judge) falls back to another installed CLI when the configured CLI hits quota", () => {
   const bin = mkdtempSync(join(tmpdir(), "noop-bin-"));
@@ -78,14 +77,13 @@ printf '\`\`\`json\\n{"verdict":"hold","answer":"A","reason":"fallback claude ra
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
       stdout: "pipe",
       stderr: "pipe",
-      timeout: 90_000,
     });
     expect(proc.stderr.toString()).toBe("");
     expect(proc.exitCode).toBe(0);
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }
-}, 120_000); // Let the child reach its 90 s timeout: 20 s was too short under self-update load, and its kill is not reported as a timeout.
+}, 120_000); // The child imports the whole CLI; 20 s was too short under self-update load.
 
 test.skipIf(process.platform === "win32")("inbox planning waits out cooldowns across ticks while a one-shot judge can still try", () => {
   const bin = mkdtempSync(join(tmpdir(), "noop-bin-"));
@@ -119,7 +117,6 @@ echo '{"cli":"${cli}"}'
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
       stdout: "pipe",
       stderr: "pipe",
-      timeout: 90_000,
     });
     expect(proc.stderr.toString()).toBe("");
     expect(proc.exitCode).toBe(0);

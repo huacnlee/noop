@@ -93,7 +93,6 @@ test("planning and soft-pin recovery use eligible workers even while the coordin
     env: { ...process.env, HUB_HOST: "", [pathKey]: `${bin}${delimiter}${process.env.PATH}` },
     stdout: "pipe",
     stderr: "pipe",
-    timeout: 90_000,
   });
   if (proc.exitCode !== 0) throw new Error(proc.stderr.toString() || proc.stdout.toString());
   expect(proc.exitCode).toBe(0);

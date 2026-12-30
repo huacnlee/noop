@@ -68,7 +68,7 @@ test("closing a task discards only the run that was alive: the run after a reope
     assert.equal(await closeTask("worker", "T-9603", true), "done");
     await runReopened("T-9603");
     process.exit(0);
-  `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 90_000 });
+  `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe" });
   expect(proc.stderr.toString()).toBe("");
   expect(proc.exitCode).toBe(0);
 }, 120_000);

@@ -48,7 +48,7 @@ test("a tick that holds queued tasks but starts none journals why, once per hour
     allow = 0;
     await tick({ ...cfg, host: { max_parallel: 0 } }, false);
     assert.equal((read().match(/none started|一个都没启动/g) ?? []).length, 2);
-  `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 90_000 });
+  `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe" });
   expect(proc.stderr.toString()).toBe("");
   expect(proc.exitCode).toBe(0);
 }, 120_000); // The child imports the whole CLI; under self-update load that alone has taken over 20 s.

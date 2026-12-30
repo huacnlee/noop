@@ -14,6 +14,9 @@ import { join } from "node:path";
 // each test file as it loads, on its first line so stack-trace line numbers stay right. `bun test --timeout` would
 // also work, but self-update runs plain `bun test` from the previous release's code. The filter must match the suite's
 // file names: the rename to *.spec.ts slipped past it and put every file back at 5 s.
+// A test that runs a child with Bun.spawnSync gives the child no shorter `timeout` of its own: at the test's timeout bun
+// kills the child and prints "timed out after", which self-update retries later. The child's own timeout only shows as
+// a failed exit code, and that refused 3a901c3 as broken code on a machine that was merely slow.
 const DEFAULT_TIMEOUT = 60_000;
 setDefaultTimeout(DEFAULT_TIMEOUT);
 Bun.plugin({

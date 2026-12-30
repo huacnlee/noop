@@ -88,7 +88,7 @@ test("the owner's answer is handled while the judge still reads another card", (
     assert.equal(changed.question, "Take the new one?");
     assert.ok(!changed.held && !changed.shadow_answer, "judged again on the next tick");
     process.exit(0);
-  `], { cwd: resolve(import.meta.dir, ".."), env: process.env, stderr: "pipe", stdout: "pipe", timeout: 60_000 });
+  `], { cwd: resolve(import.meta.dir, ".."), env: process.env, stderr: "pipe", stdout: "pipe" });
   expect(proc.stderr.toString()).toBe("");
   expect(proc.exitCode).toBe(0);
 }, 90_000);

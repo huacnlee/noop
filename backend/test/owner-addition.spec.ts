@@ -109,7 +109,7 @@ const cases: Record<string, string> = {
 
 for (const [name, body] of Object.entries(cases)) test(name, () => {
   const proc = Bun.spawnSync([process.execPath, "--preload", "./test/preload.ts", "--eval", `${setup}${body}\n    process.exit(0);`],
-    { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 90_000 });
+    { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe" });
   expect(proc.stderr.toString()).toBe("");
   expect(proc.exitCode).toBe(0);
 }, 120_000);

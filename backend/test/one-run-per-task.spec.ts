@@ -120,7 +120,7 @@ test("a task requeued by a host that wrongly thinks this one is offline keeps it
     await tick({ ...cfg, fleet: { ...cfg.fleet, primary: "worker" }, supervisor: { enabled: false }, idle: { enabled: false } }, false);
     assert.ok(existsSync(file("active", "T-9506")), "requeued without a sync");
     process.exit(0);
-  `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 90_000 });
+  `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe" });
   expect(proc.stderr.toString()).toBe("");
   expect(proc.exitCode).toBe(0);
 }, 120_000);

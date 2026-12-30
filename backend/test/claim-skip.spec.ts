@@ -71,7 +71,7 @@ test("a task whose claim fails is skipped for the rest of the tick, and a tick s
     claims = [];
     await tick(cfg, false);
     assert.deepEqual(claims, ["T-example-f", "T-example-f"]);
-  `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe", timeout: 90_000 });
+  `], { cwd: resolve(import.meta.dir, ".."), stdout: "pipe", stderr: "pipe" });
   expect(proc.stderr.toString()).toBe("");
   expect(proc.exitCode).toBe(0);
 }, 120_000); // The child imports the whole CLI; under host load that alone has taken over 20 s.
