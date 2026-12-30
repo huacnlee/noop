@@ -1,4 +1,4 @@
-- Merge once and Noop sees it through: a merge you ask for is kept until the pull request is merged. Noop retries temporary failures, has an agent resolve conflicts, and shows each one under "Noop is merging", where you can cancel it.
-- Images and videos open full size: press a screenshot or a video in a pull request, a message or a report to view, zoom, copy or save it.
-- Made for iPhone and iPad: forms and confirmations are system sheets, a pull request is its own page, and its actions are in the navigation bar.
-- Consistent colors in light and dark, and failure messages that look like failures and stay long enough to read.
+- Merge from the conversation: a reply that names open pull requests lists them under its text, each with its state and a Merge button. While an agent is on an action, its button says so.
+- A clearer pull request page: the review comes first, long descriptions fold more cleanly, and pull requests waiting for changes have a tab of their own.
+- Settings keep your edits: what you typed stays when a save fails or you switch tabs, and saved values no longer jump back.
+- Keyboard on iPhone: titles, tabs and messages stay in reach while the keyboard is open, and form sheets show the system's Liquid Glass.
