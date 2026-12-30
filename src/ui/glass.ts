@@ -133,8 +133,8 @@ export function clearComposerGlass(cornerRadius: number, active = false, materia
       boxShadow: dark ? "0 0 0 0.5px rgba(255,255,255,0.12)" : "0 0 0 0.5px rgba(15,23,42,0.12), 0 4px 16px rgba(15,23,42,0.08)",
       glassEffect: "regular",
       glassTintColor: active
-        ? (dark ? "rgba(14, 18, 24, 0.50)" : "rgba(255, 255, 255, 0.50)")
-        : (dark ? "rgba(14, 18, 24, 0.36)" : "rgba(255, 255, 255, 0.32)"),
+        ? (dark ? "rgba(14, 18, 24, 0.64)" : "rgba(255, 255, 255, 0.50)")
+        : (dark ? "rgba(14, 18, 24, 0.58)" : "rgba(255, 255, 255, 0.32)"),
     };
   }
   if (material === "opaque") {
