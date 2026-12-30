@@ -2,7 +2,7 @@
 // copy from the stale claim and reset its attempt/stall counters, so a task could retry forever.
 // 2026-11-25: 69 "requeued (host … offline)" lines for three tasks, all on the host that was writing them.
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { DATA, HOME_DIR, P, claim, collectNotes, readDoc, writeDoc } from "../src/core";
 import { joinNotes, reapStale, wakeParents } from "../src/cli";
 import * as sync from "../src/sync";
@@ -157,4 +157,27 @@ test("a file that is still empty or torn by a crash is neither requeued nor move
   pass();
   expect(existsSync(empty) && existsSync(torn)).toBe(true);
   expect(existsSync(P("tasks", "inbox", "undefined.md"))).toBe(false);
+});
+
+test.skipIf(process.platform === "win32")("text still being written when its file is set aside ends up in the note", () => {
+  const id = "T-9606", fd = openSync(at("active", id), "a");
+  writeSync(fd, "\n## CI snapshot\n");
+  collectNotes();
+  writeSync(fd, "- https://github.com/o/r/pull/1\n");
+  closeSync(fd);
+  const [kept] = notesOf(id);
+  clean.push(P("tasks", "notes", kept));
+  expect(readFileSync(P("tasks", "notes", kept), "utf8")).toBe(note);
+});
+
+test("claiming a task keeps a note written to its place in active", async () => {
+  const id = "T-9607", inbox = at("inbox", id), active = at("active", id);
+  writeDoc(inbox, { id, title: "queued" }, "body\n");
+  writeFileSync(active, note);
+  sync.setTransport(null);
+  expect(await claim(inbox, "h1")).toBe(active);
+  expect(readDoc(active).body).toBe("body\n");
+  const [kept] = notesOf(id);
+  clean.push(P("tasks", "notes", kept));
+  expect(readFileSync(P("tasks", "notes", kept), "utf8")).toBe(note);
 });
