@@ -327,7 +327,7 @@ export async function onAccounts<T>(cfg: Cfg, cli: string, attempt: (a: Account)
   for (const a of tries.length ? tries : list.slice(0, 1)) {
     const { result, output } = await attempt(a);
     if (result !== null) return result;
-    const kind = classify(output);
+    const kind = classifyFor(a, output);
     if (!kind) break;
     await reportFailure(a, kind, output, cfg);
   }
@@ -379,6 +379,20 @@ export function classify(output: string): Failure {
   if (AUTH.test(tail)) return "auth";
   if (QUOTA.test(tail)) return "quota";
   return null;
+}
+
+/** A bare "403 Forbidden" with no reason: an API gateway's proxy turning this machine away (an IP allow-list that only
+ *  admits the company network). The key is never looked at. */
+export function gatewayRefused(output: string): boolean {
+  const tail = output.slice(-4000);
+  return /API Error: 403 Forbidden[ \t]*(?=["\\\r\n]|$)/.test(tail) && !NETWORK.test(tail);
+}
+
+/** `classify` for a run on a known account. A gateway that refuses this machine says nothing about the other accounts,
+ *  which do not go through it: park this one and fail over. Unrecognised, the run woke the medic and used up the task's
+ *  attempts while working subscriptions sat idle (T-J1006). On a direct login the same 403 stays unclassified. */
+export function classifyFor(a: Account, output: string): Failure {
+  return classify(output) ?? (gatewayRefused(output) && usesGateway(a) ? "auth" : null);
 }
 
 /** Try to read the reset time from messages like "resets at 3pm", "resets 7:20pm", "try again in 2h 13m". */
@@ -484,10 +498,13 @@ export async function reportFailure(a: Account, kind: Failure, output: string, c
     const day = new Date().toISOString().slice(0, 10);
     if (st.told !== `gateway:${day}`) {
       st.told = `gateway:${day}`;
-      journal(host, `${key(a)} gateway auth failed → cooldown 1h (no OAuth login for gateway accounts)`);
+      const refused = classify(output) === null && gatewayRefused(output);
+      journal(host, refused ? `${key(a)} gateway refused this machine (403 Forbidden) → cooldown 1h` : `${key(a)} gateway auth failed → cooldown 1h (no OAuth login for gateway accounts)`);
       const other = cliName(OTHER_CLI[a.cli] ?? "claude");
       const where = a.cli === "claude" ? "~/.claude/settings.json (ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN)" : "~/.codex/config.toml ([model_providers.*]: experimental_bearer_token / env_key / base_url)";
-      void notify([L(`${cliName(a.cli)} (${host}) authenticates through an API gateway and the gateway rejected the token. Tasks go to ${other} for now. No login link will be sent: replace the token in ${where}.`,
+      if (refused) void notify(L(`${cliName(a.cli)} (${host}): the API gateway refuses this machine (403 Forbidden), most likely because it is not on the company network. Tasks go to the other accounts for now. Connect the VPN on that machine, or have its IP allowed on the gateway.`,
+        `${cliName(a.cli)}（${host}）：API 网关拒绝了这台机器（403 Forbidden），多半是因为它不在公司网络里，任务暂时交给其他账户。请在那台机器上连接 VPN，或在网关放行它的 IP。`), cfg, { kind: "notice" });
+      else void notify([L(`${cliName(a.cli)} (${host}) authenticates through an API gateway and the gateway rejected the token. Tasks go to ${other} for now. No login link will be sent: replace the token in ${where}.`,
         `${cliName(a.cli)}（${host}）使用 API 网关鉴权，网关拒绝了令牌，任务暂时交给 ${other}。这里不适用 OAuth 登录，不会再发登录链接；请更换 ${where} 里的令牌。`)].join("\n"), cfg, { kind: "notice" });
     }
   } else if (sharedToken) {

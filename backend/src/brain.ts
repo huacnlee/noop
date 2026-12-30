@@ -8,7 +8,7 @@
 // owner messages reach this daemon over the existing owner→fleet inbox (long-polled, so within milliseconds), and the
 // reply goes back as a normal feed event.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { type Account, accountEnv, accounts, claudeAuthArgs, classify, reportFailure, sharedKeyId, usable } from "./accounts";
+import { type Account, accountEnv, accounts, claudeAuthArgs, classify, classifyFor, gatewayRefused, reportFailure, sharedKeyId, usable } from "./accounts";
 import { sharedSecrets } from "./secrets";
 import { channelPrompt } from "./channels";
 import { homedir } from "node:os";
@@ -264,7 +264,7 @@ export class ClaudeModel implements Model {
         send: async (text: string) => {
           try { return await session.send(text); }
           catch (error) {
-            const kind = classify(String(error));
+            const kind = classifyFor(a, String(error));
             if (kind) await reportFailure(a, kind, String(error), cfg);
             throw error;
           }
@@ -272,7 +272,7 @@ export class ClaudeModel implements Model {
       };
     } }));
     if (!models.length) throw new Error("No Claude account available");
-    return new FallbackModel(models, undefined, (err) => classify(String(err)) !== null).open(system);
+    return new FallbackModel(models, undefined, (err) => classify(String(err)) !== null || gatewayRefused(String(err))).open(system);
   }
 }
 
