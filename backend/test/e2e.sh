@@ -29,7 +29,7 @@ elif grep -q "^# Task T-[0-9]*: part" <<<"$p"; then echo '```json
 {"status":"done","summary":"part finished"}
 ```'
 elif grep -q "^# Task T-[0-9]*: PARKME" <<<"$p" && ! grep -q "please finish" <<<"$p"; then echo '```json
-{"status":"waiting","summary":"parked run '$(date +%s%N)'","waiting_on":"CI","wait_kind":"ci","wait_minutes":60}
+{"status":"waiting","summary":"parked run '$(date +%s%N)'","waiting_on":"CI","wait_kind":"ci","wait_reason":"machine","wait_minutes":60}
 ```'
 elif grep -q "^# Task T-[0-9]*: PARKME" <<<"$p"; then echo '```json
 {"status":"done","summary":"no changes, finished as asked"}
@@ -110,12 +110,18 @@ kinds() { bun -e "import {feed} from '$SRC/src/server.ts'; console.log(feed().fi
 say() { bun -e "import {addFollowUp} from '$SRC/src/brain.ts'; import {commitPush} from '$SRC/src/core.ts'; addFollowUp('tasks/waiting/$PK.md','$1',true); await commitPush('say')"; }
 wake() { bun -e "import {wakeParents} from '$SRC/src/cli.ts'; import {commitPush} from '$SRC/src/core.ts'; wakeParents('pc', new Set(['$PK'])); await commitPush('wake')"; test -f tasks/inbox/$PK.md; }
 tick_until "test -f tasks/waiting/$PK.md"; test "$(kinds)" = system
+grep -q "^wait_reason: machine$" tasks/waiting/$PK.md && grep -q "^wait_kind: ci$" tasks/waiting/$PK.md
 say "where are the notes?"
 tick_until "test -f tasks/waiting/$PK.md"; test "$(kinds)" = system,notice
 wake
 tick_until "test -f tasks/waiting/$PK.md"; test "$(kinds)" = system,notice,system
 say "please finish"
 tick_until "test -f tasks/done/$PK.md"; test "$(kinds)" = system,notice,system,notice
+# a note written to the old place of a finished task joins its file; it is never queued as a task of its own
+printf '\n## late note\nfor %s\n' "$PK" > tasks/active/$PK.md
+tick_until "grep -q '## late note' tasks/done/$PK.md"
+tick_until "! ls tasks/notes/$PK-*.md 2>/dev/null"
+test ! -e tasks/active/$PK.md && test ! -e tasks/inbox/undefined.md && grep -q "tasks/notes/$PK-" journal/*.md
 # a second host joins and mirrors the same data
 NOOP_HOME="$W/w2" HUB_DATA="$W/w2/data" HUB_HOST=w2 bun "$SRC/src/cli.ts" init --worker http://unused --token x >/dev/null
 cmp tasks/done/T-0001.md "$W/w2/data/tasks/done/T-0001.md"
