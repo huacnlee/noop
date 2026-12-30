@@ -32,6 +32,20 @@ import { ACCOUNT_SECRET, seal, secretProblem, unseal } from "./secrets";
 import { type OAuthState, PENDING_TTL_MS, authorizeUrl, callbackPage, discover, freshTokens, oauthVar, pkceChallenge, randomToken, register, tokenRequest } from "./mcp-oauth";
 import { mcpServers } from "../../../src/state/mcp-servers";
 
+/** The settings view with one save laid over it, until the primary reports it applied. */
+function withSettingsPatch(view: any, patch: any): any {
+  const deep = (a: any, b: any): any => { const o = { ...a }; for (const [k, v] of Object.entries(b ?? {})) o[k] = v && typeof v === "object" && !Array.isArray(v) ? deep(o[k] ?? {}, v) : v; return o; };
+  const next = { ...view, current: deep(view.current ?? {}, patch) };
+  const gh = patch?.github;
+  if (gh && typeof gh === "object") {
+    const effective: any = { ...(next.effective?.github ?? {}) };
+    if (Array.isArray(gh.repos)) next.current.github.repos = effective.repos = [...new Set(gh.repos.map((r: unknown) => String(r).trim().toLowerCase()).filter((r: string) => /^[\w.-]+\/[\w.-]+$/.test(r)))].slice(0, 40);
+    if (typeof gh.default_merge_method === "string") effective.default_merge_method = gh.default_merge_method;
+    next.effective = { ...next.effective, github: effective };
+  }
+  return next;
+}
+
 const b64 = (t: string) => btoa(String.fromCharCode(...new TextEncoder().encode(t)));
 async function cfMail(binding: SendEmail, from: string, to: string, subject: string, text: string, html?: string) {
   const raw = [`From: Noop <${from}>`, `To: ${to}`, `Subject: =?UTF-8?B?${b64(subject)}?=`,
@@ -1118,36 +1132,24 @@ export class Hub extends DurableObject<Env> {
     if (p === "/api/settings" && m === "PUT") {
       const patch = await req.json();
       this.toInbox({ type: "settings", patch });
-      const view = this.get("settings") ?? { current: {} };
-      const deep = (a: any, b: any): any => { const o = { ...a }; for (const [k, v] of Object.entries(b ?? {})) o[k] = v && typeof v === "object" && !Array.isArray(v) ? deep(o[k] ?? {}, v) : v; return o; };
-      view.current = deep(view.current ?? {}, patch);
-      const gh = patch && typeof patch === "object" ? (patch as any).github : undefined;
-      if (gh && typeof gh === "object") {
-        view.effective = view.effective ?? {};
-        view.effective.github = { ...(view.effective.github ?? {}) };
-        if (Array.isArray(gh.repos)) {
-          const repos = [...new Set(gh.repos.map((r: unknown) => String(r).trim().toLowerCase()).filter((r: string) => /^[\w.-]+\/[\w.-]+$/.test(r)))].slice(0, 40);
-          view.current.github = { ...(view.current.github ?? {}), repos };
-          view.effective.github.repos = repos;
-          const allowed = new Set(repos);
-          const curPrs = this.get("prs");
-          if (curPrs && typeof curPrs === "object") {
-            const nextUpdatedAt: Record<string, string> = {};
-            for (const [k, v] of Object.entries((curPrs.repoUpdatedAt ?? {}) as Record<string, string>)) {
-              if (allowed.has(k)) nextUpdatedAt[k] = v;
-            }
-            const nextPrs = {
-              ...curPrs,
-              repos,
-              items: Array.isArray(curPrs.items) ? curPrs.items.filter((x: any) => allowed.has(String(x?.repo ?? "").toLowerCase())) : [],
-              repoUpdatedAt: nextUpdatedAt,
-            };
-            this.set("prs", nextPrs);
-            this.pushPrs();
+      const view = withSettingsPatch(this.get("settings") ?? {}, patch);
+      if (Array.isArray((patch as any)?.github?.repos)) {
+        const repos: string[] = view.effective.github.repos;
+        const allowed = new Set(repos);
+        const curPrs = this.get("prs");
+        if (curPrs && typeof curPrs === "object") {
+          const nextUpdatedAt: Record<string, string> = {};
+          for (const [k, v] of Object.entries((curPrs.repoUpdatedAt ?? {}) as Record<string, string>)) {
+            if (allowed.has(k)) nextUpdatedAt[k] = v;
           }
-        }
-        if (typeof gh.default_merge_method === "string") {
-          view.effective.github.default_merge_method = gh.default_merge_method;
+          const nextPrs = {
+            ...curPrs,
+            repos,
+            items: Array.isArray(curPrs.items) ? curPrs.items.filter((x: any) => allowed.has(String(x?.repo ?? "").toLowerCase())) : [],
+            repoUpdatedAt: nextUpdatedAt,
+          };
+          this.set("prs", nextPrs);
+          this.pushPrs();
         }
       }
       this.set("settings", view);
@@ -1187,11 +1189,16 @@ export class Hub extends DurableObject<Env> {
       return json(this.append(e));
     }
     if (p === "/api/host/state" && m === "PUT") {
-      const { status, settings } = (await req.json()) as { status?: unknown; settings?: unknown };
+      const { status, settings, inbox } = (await req.json()) as { status?: unknown; settings?: unknown; inbox?: number };
       // over budget the dashboard refreshes at most every 10 minutes
       const shed = this.level() === "shed" && Date.now() - (this.flushed.get("status_at") ?? 0) < 10 * 60_000;
       if (status && !shed) { this.flushed.set("status_at", Date.now()); this.set("status", status); this.mcp.onChanged(["noop://status"]); this.pushStatus(); }
-      if (settings) this.set("settings", settings);
+      if (settings) {
+        // The primary works through its inbox in order, so this snapshot can be older than a save still waiting there
+        // (`inbox`: the last item it handled). Lay those saves over it, or the owner's edits snap back until their turn.
+        const waiting = this.sql.exec("SELECT json FROM inbox WHERE seq > ? ORDER BY seq", Number(inbox) || this.acked).toArray().map((r) => JSON.parse(r.json as string));
+        this.set("settings", waiting.filter((it) => it.type === "settings").reduce((v, it) => withSettingsPatch(v, it.patch), settings));
+      }
       this.touchHost();
       // watchers: owner clients connected right now. With none, the primary skips live-activity-only refreshes.
       return json({ ok: true, watchers: this.ctx.getWebSockets("owner").length, level: this.level() });

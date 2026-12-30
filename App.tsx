@@ -3773,8 +3773,8 @@ function PrimaryBadge(props: { host: string }) {
   );
 }
 
-function HostPriorityRows(props: { hosts: { host: string; priority: number; primary?: boolean }[]; save: (patch: Record<string, unknown>) => Promise<void>; row: (host: string, index: number, input: JSX.Element, primary: boolean) => JSX.Element }) {
-  const draft = signal<Record<string, number>>({});
+function HostPriorityRows(props: { hosts: { host: string; priority: number; primary?: boolean }[]; settings: Settings; row: (host: string, index: number, input: JSX.Element, primary: boolean) => JSX.Element }) {
+  const draft = props.settings.drafts.priority;
   const busy = signal(false);
   const value = (h: { host: string; priority: number }) => draft()[h.host] ?? h.priority;
   const changed = () => Object.entries(draft()).filter(([host, v]) => props.hosts.find((h) => h.host === host)?.priority !== v);
@@ -3782,7 +3782,8 @@ function HostPriorityRows(props: { hosts: { host: string; priority: number; prim
     const table = Object.fromEntries(changed());
     if (!Object.keys(table).length || busy()) return;
     busy.set(true);
-    try { await props.save({ fleet: { host_priority: table } }); draft.set({}); } finally { busy.set(false); }
+    if (await props.settings.save({ fleet: { host_priority: table } })) dropSaved(draft, table);
+    busy.set(false);
   };
   return (
     <>
@@ -3806,26 +3807,29 @@ const hostAbilities = (h: HostRow) => (h.caps ?? []).filter((c) => !/^(host|arch
 const tagsText = (tags: string[] | undefined) => (tags ?? []).join(", ");
 const tagsList = (text: string) => [...new Set(text.split(/[\s,]+/).map((t) => t.trim().toLowerCase()).filter(Boolean))];
 /** Machine tags: what each machine can do (Android emulator, iOS simulator, Windows guest, benchmarks…). Tasks name a tag in
- *  `requires`, so the scheduler only sends Android work to a machine tagged android. Edits stay a draft until Save. */
-function HostTagRows(props: { hosts: HostRow[]; save: (patch: Record<string, unknown>) => Promise<void> }) {
-  const draft = signal<Record<string, string>>({});
-  const busy = signal(false);
-  const changed = () => Object.entries(draft()).filter(([host, v]) => tagsText(tagsList(v)) !== tagsText(props.hosts.find((h) => h.host === host)?.tags));
-  const commit = async () => {
-    const table = Object.fromEntries(changed().map(([h, v]) => [h, tagsList(v)]));
-    if (!Object.keys(table).length || busy()) return;
-    busy.set(true);
-    try { await props.save({ fleet: { host_tags: table } }); draft.set({}); } finally { busy.set(false); }
+ *  `requires`, so the scheduler only sends Android work to a machine tagged android. Edits stay a draft until Save, which
+ *  sits in the row being edited: with several machines the end of the list is out of sight. */
+function HostTagRows(props: { hosts: HostRow[]; settings: Settings }) {
+  const draft = props.settings.drafts.tags;
+  const saving = signal<string[]>([]);
+  const changed = (h: HostRow) => draft()[h.host] !== undefined && tagsText(tagsList(draft()[h.host])) !== tagsText(h.tags);
+  const commit = async (h: HostRow) => {
+    const { host } = h;
+    if (!changed(h) || saving().includes(host)) return;
+    const text = draft()[host];
+    saving.update((s) => [...s, host]);
+    if (await props.settings.save({ fleet: { host_tags: { [host]: tagsList(text) } } })) dropSaved(draft, { [host]: text });
+    saving.update((s) => s.filter((x) => x !== host));
   };
   return (
-    <>
-      <Each of={props.hosts}>
-        {(h, i) => (
-          <SettingsItem testID={`tags-row-${h().host}`} first={i() === 0} style={{ gap: 8 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
-              <Text style={{ fontSize: 13, fontWeight: "500", color: colors.text, marginRight: 4 }}>{h().host}</Text>
-              <Each of={hostAbilities(h())}>{(t) => <Badge label={t()} variant="neutral" size="sm" pill />}</Each>
-            </View>
+    <Each of={props.hosts} key={(h) => h.host}>
+      {(h, i) => (
+        <SettingsItem testID={`tags-row-${h().host}`} first={i() === 0} style={{ gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+            <Text style={{ fontSize: 13, fontWeight: "500", color: colors.text, marginRight: 4 }}>{h().host}</Text>
+            <Each of={hostAbilities(h())}>{(t) => <Badge label={t()} variant="neutral" size="sm" pill />}</Each>
+          </View>
+          <View style={{ flexDirection: touch ? "column" : "row", gap: 8 }}>
             <Input
               autoComplete="off"
               autoCorrect={false}
@@ -3833,22 +3837,22 @@ function HostTagRows(props: { hosts: HostRow[]; save: (patch: Record<string, unk
               accessibilityLabel={L(`Tags of ${h().host}`, `${h().host} 的标签`)}
               value={draft()[h().host] ?? tagsText(h().tags)}
               onChange={({ value }) => draft.update((d) => ({ ...d, [h().host]: value }))}
+              submitBehavior="submit"
+              onSubmit={() => void commit(h())}
               placeholder={L("e.g. android, bench, windows-vm", "例如：android, bench, windows-vm")}
               class="placeholder:text-faint"
               hoverStyle={fieldHover()}
               focusStyle={fieldFocus()}
-              style={{ ...fieldLook(), height: touch ? size.field : 28, fontSize: 12.5, borderRadius: 6 }}
+              style={{ ...fieldLook(), ...(touch ? {} : { flex: 1, minWidth: 0 }), height: touch ? size.field : 28, fontSize: 12.5, borderRadius: 6 }}
             />
-          </SettingsItem>
-        )}
-      </Each>
-      <If when={changed().length > 0}>
-        <SettingsItem style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-          <Button testID="tags-reset" size="sm" pill label={L("Discard", "放弃")} variant="ghost" disabled={busy()} onPress={() => draft.set({})} />
-          <Button testID="tags-save" size="sm" pill label={L("Save", "保存")} variant="primary" disabled={busy()} onPress={commit} />
+            <If when={changed(h())}>
+              <DraftActions testID={`tags-${h().host}`} busy={saving().includes(h().host)} onSave={() => void commit(h())}
+                onDiscard={() => draft.update((d) => Object.fromEntries(Object.entries(d).filter(([k]) => k !== h().host)))} />
+            </If>
+          </View>
         </SettingsItem>
-      </If>
-    </>
+      )}
+    </Each>
   );
 }
 const TAGS_HINT = () => L(
@@ -4197,7 +4201,8 @@ function createSettings(hub: Hub) {
         loading = false;
       });
   };
-  async function save(patch: Record<string, unknown>) {
+  /** Whether it was saved. What a control was editing must stay in it until this says so. */
+  async function save(patch: Record<string, unknown>): Promise<boolean> {
     revision++;
     error.set("");
     toast.dismiss();
@@ -4209,8 +4214,11 @@ function createSettings(hub: Hub) {
       const request = writes.then(() => hub.settings(patch));
       writes = request.then(() => {}, () => {});
       confirmed = await request;
+      return true;
     } catch (e) {
       error.set(e instanceof Error ? e.message : String(e));
+      toast.show(error(), "danger"); // the page's own line is at its top, often scrolled away
+      return false;
     } finally {
       pending.splice(pending.indexOf(item), 1);
       refresh();
@@ -4220,6 +4228,16 @@ function createSettings(hub: Hub) {
       }
     }
   }
+  /** Edits that wait for their Save. Kept here, not in the page: another tab, or closing the window, does not drop them. */
+  const drafts = {
+    tags: signal<Record<string, string>>({}),
+    priority: signal<Record<string, number>>({}),
+    slackSignature: signal<string | undefined>(undefined),
+    discordSignature: signal<string | undefined>(undefined),
+    discordKeywords: signal<string | undefined>(undefined),
+    repo: signal(""),
+    allowIps: signal<string[] | null>(null), // null: no edits
+  };
   // the command being added in 常用指令 (kept here: the settings page may be laid out again while typing)
   /** The command editor: `editing` is undefined when closed, "" for a new command, else the name being edited. */
   const commandDraft = { name: signal(""), text: signal(""), editing: signal<string | undefined>(undefined), note: signal("") };
@@ -4275,9 +4293,28 @@ function createSettings(hub: Hub) {
     const r = await hub.api("DELETE", `/api/mcp-oauth?name=${encodeURIComponent(name)}`);
     if (r.ok && Array.isArray(r.data.servers)) { oauth.set(r.data.servers as never); toast.show(L("Signed out", "已退出登录")); }
   };
-  return { view, error, toast, saving, load, save, commandDraft, mcpDraft, tab, secrets, loadSecrets, putSecret, revealSecrets, hostAccounts, secretDraft, oauth, oauthBusy, loadOAuth, signIn, signOut };
+  return { view, error, toast, saving, load, save, drafts, commandDraft, mcpDraft, tab, secrets, loadSecrets, putSecret, revealSecrets, hostAccounts, secretDraft, oauth, oauthBusy, loadOAuth, signIn, signOut };
 }
 type Settings = ReturnType<typeof createSettings>;
+
+/** Send a field's draft. It leaves the field only once it was saved, and only if nothing was typed meanwhile. */
+async function saveDraft(draft: Signal<string | undefined>, send: (value: string) => Promise<boolean>) {
+  const sent = untracked(draft);
+  if (sent !== undefined && (await send(sent)) && untracked(draft) === sent) draft.set(undefined);
+}
+/** The same for a table of drafts, one per machine. */
+function dropSaved<T>(draft: Signal<Record<string, T>>, sent: Record<string, T>) {
+  draft.update((d) => Object.fromEntries(Object.entries(d).filter(([k, v]) => !(k in sent) || v !== sent[k])));
+}
+/** Discard and Save, beside the edits they act on. */
+function DraftActions(props: { testID: string; saveID?: string; busy?: boolean; onDiscard: () => void; onSave: () => void }) {
+  return (
+    <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 6 }}>
+      <Button testID={`${props.testID}-discard`} size="sm" pill label={L("Discard", "放弃")} variant="ghost" disabled={props.busy} onPress={props.onDiscard} />
+      <Button testID={props.saveID ?? `${props.testID}-save`} size="sm" pill label={L("Save", "保存")} variant="primary" disabled={props.busy} onPress={props.onSave} />
+    </View>
+  );
+}
 
 /** The sections of the wide settings page, in its sidebar's order. */
 const SETTINGS_TABS = () => [
@@ -4369,9 +4406,8 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
   const found = () => query().trim() ? matchTabs(query()) : new Set(SETTINGS_TABS().map((t) => t[0]));
   const cmdEditing = () => on("commands") && props.settings.commandDraft.editing() !== undefined;
   const goTab = (next: SettingsTab) => {
-    props.settings.commandDraft.editing.set(undefined);
     const cur = untracked(tab);
-    if (next === cur) return;
+    if (next === cur) return props.settings.commandDraft.editing.set(undefined); // back to the list
     hist.update((h) => [...h, cur]);
     fwd.set([]);
     tab.set(next);
@@ -4549,7 +4585,7 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
         </View>
 
         <Scroll ref={(r) => { detailScroll = r; }} fadingEdgeLength={LIST_FADE} style={{ flex: 1 }}>
-          <View style={{ width: "100%", maxWidth: 620, alignSelf: "center", gap: 22, paddingHorizontal: props.wide ? 28 : 16, paddingTop: 20, paddingBottom: 48 }}>
+          <View style={{ width: "100%", maxWidth: 620, alignSelf: "center", gap: 22, paddingHorizontal: props.wide ? 28 : 16, paddingTop: 20, paddingBottom: 76 /* clears a toast */ }}>
             <If when={error()}>
               <Text testID="settings-note" style={{ alignSelf: "flex-end", fontSize: 12.5, color: error() ? colors.danger : colors.up }}>{error()}</Text>
             </If>
@@ -4649,10 +4685,10 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
                   </Group>
                   <If when={(e().hosts ?? []).length > 0}>
                   <Group title={L("Machine tags", "机器标签")} hint={TAGS_HINT()}>
-                    <HostTagRows hosts={e().hosts ?? []} save={save} />
+                    <HostTagRows hosts={e().hosts ?? []} settings={props.settings} />
                   </Group>
                   <Group title={L("Machine priority", "机器优先级")} hint={PRIORITY_HINT()}>
-                    <HostPriorityRows hosts={e().hosts ?? []} save={save} row={(host, i, input, primary) => (
+                    <HostPriorityRows hosts={e().hosts ?? []} settings={props.settings} row={(host, i, input, primary) => (
                       <SettingsItem first={i === 0} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}>
                           <Text style={{ flexShrink: 1, fontSize: 13, color: colors.text, numberOfLines: 1 }}>{host}</Text>
@@ -4764,7 +4800,7 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
               </SettingsItem>
             </Group>
             <Group title={L("IP allow-list", "IP 白名单")} hint={ALLOW_HINT()}>
-              <AllowIpRows hub={props.hub} />
+              <AllowIpRows hub={props.hub} settings={props.settings} />
             </Group>
             <Group title={L("Privacy", "隐私保护")} hint={L("Server addresses, emails and IPs show as **** while this is off, so screenshots and screen sharing stay safe.", "关闭时，服务器地址、邮箱和 IP 都显示为 ****，截图或共享屏幕时不会泄露。")}>
               <SettingsRow
@@ -4922,7 +4958,7 @@ function useCommandEditor(settings: Settings) {
   const close = () => editing.set(undefined);
   const others = () => savedCommands(view()).filter((c) => c.name !== editing());
   const clean = () => name().trim().replace(/^\//, "").replace(/\s+/g, "-");
-  const ok = () => !!clean() && !!text().trim();
+  const ok = () => !!clean() && !!text().trim() && !settings.saving();
   const submit = async () => {
     const n = clean(), t = text().trim();
     if (!n) return note.set(L("Give the command a name", "给指令起个名字"));
@@ -4932,8 +4968,9 @@ function useCommandEditor(settings: Settings) {
     const list = savedCommands(view());
     const i = list.findIndex((c) => c.name === editing());
     const next = i < 0 ? [...list, { name: n, text: t }] : list.map((c, j) => (j === i ? { name: n, text: t } : c));
-    close();
-    await save({ commands: next });
+    const was = editing();
+    if (!(await save({ commands: next }))) return note.set(settings.error());
+    if (editing() === was) close();
   };
   const remove = async () => {
     const n = editing();
@@ -5168,7 +5205,7 @@ function AccountRows(props: { settings: Settings }) {
   const cur = () => list().find((r) => r.pref === editing());
   const prioOk = () => !prio().trim() || /^-?\d{1,2}$/.test(prio().trim());
   const clean = () => name().trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-  const ok = () => prioOk() && (editing() ? true : !!clean() && (kind() === "oauth" ? !!token().trim() : !!key().trim()));
+  const ok = () => prioOk() && !st.saving() && (editing() ? true : !!clean() && (kind() === "oauth" ? !!token().trim() : !!key().trim()));
   const reset = () => {
     editing.set(""); name.set(""); kind.set("oauth"); token.set(""); key.set(""); base.set(""); note.set(""); label.set(""); prio.set("");
     enabledDraft.set(true); values.set(null); drafts.set({}); addingHost.set(false);
@@ -5206,7 +5243,8 @@ function AccountRows(props: { settings: Settings }) {
       }
       if (r.kind === "api" && done && base().trim()) { done = await st.putSecret(n.base, base().trim()); if (done) values.update((v) => ({ ...v, [n.base]: base().trim() })); }
       if (r.kind === "api" && done) done = (await tidy(n.key)) && (await tidy(n.base));
-      if (done) { open.set(false); await savePref(r.pref, enabledDraft() === on(r) ? undefined : enabledDraft()); }
+      if (done) done = await savePref(r.pref, enabledDraft() === on(r) ? undefined : enabledDraft());
+      if (done) { if (editing() === r.pref) open.set(false); }
       else note.set(st.error());
       return;
     }
@@ -5214,11 +5252,16 @@ function AccountRows(props: { settings: Settings }) {
     if (!/^[A-Z]/.test(n)) return note.set(L("Start the name with a letter", "名称需以字母开头"));
     if (list().some((a) => a.prefix === `CLAUDE_ACCOUNT_${n}_`)) return note.set(L(`“${n.toLowerCase()}” already exists`, `已经有「${n.toLowerCase()}」了`));
     const p = `CLAUDE_ACCOUNT_${n}_`;
-    const done = kind() === "oauth" ? await st.putSecret(p + "TOKEN", token().trim())
+    const stored = kind() === "oauth" ? await st.putSecret(p + "TOKEN", token().trim())
       : (await st.putSecret(p + "API_KEY", key().trim())) && (!base().trim() || (await st.putSecret(p + "BASE_URL", base().trim())));
     // a new account starts switched on, even when a deleted one of the same name had been switched off
-    if (done) { await st.save({ claude_accounts: { [n.toLowerCase()]: { enabled: true } } }); if (label().trim() || prio().trim()) await savePref(n.toLowerCase()); open.set(false); reset(); }
-    else note.set(st.error());
+    if (!stored) return note.set(st.error());
+    const pref = n.toLowerCase();
+    if ((await st.save({ claude_accounts: { [pref]: { enabled: true } } })) && (!(label().trim() || prio().trim()) || (await savePref(pref)))) { open.set(false); reset(); return; }
+    // the key is stored, so the account exists: the same editor goes on as its editor, with what was typed
+    values.set({});
+    editing.set(pref);
+    note.set(st.error());
   };
   /** Leave one stored value under the plain name and delete the numbered extras Noop 1.2.11 could add: the one in use
    *  (the plain name, else the lowest number) stays, the others go. Without the revealed value nothing is moved. */
@@ -5429,9 +5472,9 @@ type AllowView = { entries: { value: string; mine: boolean }[]; on: boolean; ip:
 const ALLOW_ENTRY = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:]*:[0-9a-f:.]*)(\/\d{1,3})?$/i;
 
 /** The Worker's IP allow-list (HUB_ALLOW_IPS): edit the rows, then Save once. */
-function AllowIpRows(props: { hub: Hub }) {
+function AllowIpRows(props: { hub: Hub; settings: Settings }) {
   const view = signal<AllowView | null>(null);
-  const draft = signal<string[] | null>(null); // null: no edits
+  const draft = props.settings.drafts.allowIps;
   const busy = signal(false), note = signal("");
   const adding = signal(false), entry = signal(""), entryNote = signal("");
   let alive = true, polling = false;
@@ -5653,15 +5696,16 @@ function McpEditor(props: { settings: Settings }) {
     if (p.code === "url") return L("The address starts with https://", "地址以 https:// 开头");
     return L(`${p.field} looks like a key. Add it under Keys and write \${NAME} here`, `${p.field} 看起来是密钥。请在「密钥」里添加，这里写 \${NAME}`);
   };
-  const ok = () => !!d.name().trim() && (d.type() === "http" ? !!d.url().trim() : !!d.command().trim());
+  const ok = () => !!d.name().trim() && (d.type() === "http" ? !!d.url().trim() : !!d.command().trim()) && !props.settings.saving();
   const submit = async () => {
     const s = draft();
     const bad = problem(s);
     if (bad) return d.note.set(bad);
     const cur = list();
     const i = cur.findIndex((o) => o.name === d.editing());
-    close();
-    await save({ mcp_servers: i < 0 ? [...cur, s] : cur.map((o, j) => (j === i ? s : o)) });
+    const was = d.editing();
+    if (!(await save({ mcp_servers: i < 0 ? [...cur, s] : cur.map((o, j) => (j === i ? s : o)) }))) return d.note.set(props.settings.error());
+    if (d.editing() === was) close();
   };
   const remove = async () => {
     const n = d.editing();
@@ -6001,17 +6045,20 @@ const SLACK_LIMITS = [0, 5, 10, 20];
 const slackLimitLabel = (n: number) => n === 0 ? L("Never, ask me", "不代答，全部问我") : L(`${n} replies`, `${n} 条`);
 
 /** The channels Noop may answer in: DMs first (always), one row per channel with Remove, then Add. Each change saves. */
-function SlackChannelRows(props: { channels: string[]; names?: Record<string, string>; save: (list: string[]) => Promise<void> | void }) {
-  const adding = signal(false), entry = signal(""), note = signal("");
+function SlackChannelRows(props: { channels: string[]; names?: Record<string, string>; save: (list: string[]) => Promise<boolean> }) {
+  const adding = signal(false), entry = signal(""), note = signal(""), busy = signal(false);
   const parsed = () => slackChannels(entry());
   const openAdd = () => { entry.set(""); note.set(""); adding.set(true); };
-  const add = () => {
+  const add = async () => {
+    if (busy()) return;
     const ids = parsed();
     if (!ids.length) return note.set(L("Paste a channel link or ID (it starts with C, e.g. C0123ABCD)", "请粘贴频道链接或 ID（以 C 开头，如 C0123ABCD）"));
     const fresh = ids.filter((c) => !props.channels.includes(c));
     if (!fresh.length) return note.set(L("Already on the list", "已经在列表里"));
-    adding.set(false);
-    void props.save([...props.channels, ...fresh]);
+    busy.set(true);
+    if (await props.save([...props.channels, ...fresh])) adding.set(false);
+    else note.set(L("Not saved. Try again.", "没有保存成功，请重试。"));
+    busy.set(false);
   };
   return (
     <>
@@ -6043,7 +6090,7 @@ function SlackChannelRows(props: { channels: string[]; names?: Record<string, st
         onClose={() => adding.set(false)}
         title={L("Add channel", "添加频道")}
         subtitle={L("In Slack: channel name → Copy link, or the ID at the bottom of the channel details", "在 Slack 里：点频道名 → 复制链接，或频道详情底部的 ID")}
-        action={{ label: L("Add", "添加"), disabled: !entry().trim(), onPress: add, testID: "slack-channel-confirm" }}
+        action={{ label: L("Add", "添加"), disabled: !entry().trim() || busy(), onPress: () => void add(), testID: "slack-channel-confirm" }}
         note={note()}
       >
         <Field
@@ -6054,7 +6101,7 @@ function SlackChannelRows(props: { channels: string[]; names?: Record<string, st
           testID="slack-channel-entry"
           autoFocus
           hint={parsed().length > 1 ? L(`Adds ${parsed().length} channels`, `将添加 ${parsed().length} 个频道`) : L("Several at once: separate with commas", "一次添加多个：用逗号分隔")}
-          onSubmit={add}
+          onSubmit={() => void add()}
         />
       </FormDialog>
     </>
@@ -6174,7 +6221,7 @@ const DISCORD_PORTAL = "https://discord.com/developers/applications";
  *  Like Settings → Slack, but Noop speaks as its own bot to a community, not as the owner. */
 function GithubSettings(props: { hub: Hub; settings: Settings; Wrap: (p: { title: string; hint?: string; children: JSX.Element }) => JSX.Element }) {
   const { view, save } = props.settings;
-  const draft = signal("");
+  const draft = props.settings.drafts.repo;
   const currentRepos = () => {
     const cur = (view()?.current as Record<string, unknown> | undefined)?.github as { repos?: string[] } | undefined;
     const eff = view()?.effective?.github;
@@ -6187,21 +6234,27 @@ function GithubSettings(props: { hub: Hub; settings: Settings; Wrap: (p: { title
     const m = cur?.default_merge_method ?? eff ?? "squash";
     return m === "merge" || m === "rebase" ? m : "squash";
   };
-  const addRepo = () => {
-    const raw = untracked(draft).trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/\/+$/, "");
+  /** Shows the list at once; a refused save puts the previous one back. */
+  const setRepos = async (next: string[]) => {
+    const before = currentRepos();
+    props.hub.setPrRepos(next);
+    const saved = await save({ github: { repos: next } });
+    if (!saved) props.hub.setPrRepos(before);
+    return saved;
+  };
+  const addRepo = async () => {
+    const typed = untracked(draft);
+    const raw = typed.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/\/+$/, "");
     const m = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/.exec(raw);
     if (!m) return;
     const slug = m[1].toLowerCase();
     draft.set("");
     const next = currentRepos().includes(slug) ? currentRepos() : [...currentRepos(), slug];
-    props.hub.setPrRepos(next);
-    save({ github: { repos: next } });
-    void props.hub.refreshPrs(true, slug);
+    if (await setRepos(next)) void props.hub.refreshPrs(true, slug);
+    else if (!untracked(draft)) draft.set(typed);
   };
   const removeRepo = (slug: string) => {
-    const next = currentRepos().filter((x) => x !== slug.toLowerCase());
-    props.hub.setPrRepos(next);
-    save({ github: { repos: next } });
+    void setRepos(currentRepos().filter((x) => x !== slug.toLowerCase()));
   };
   const Wrap = props.Wrap;
   return (
@@ -6216,11 +6269,11 @@ function GithubSettings(props: { hub: Hub; settings: Settings; Wrap: (p: { title
               testID="github-repo-input"
               value={draft()}
               onChange={draft.set}
-              onSubmit={addRepo}
+              onSubmit={() => void addRepo()}
               placeholder="owner/repo"
             />
           </View>
-          <Button testID="github-repo-add" size="sm" variant="secondary" label={L("Add", "添加")} disabled={!draft().trim()} onPress={addRepo} />
+          <Button testID="github-repo-add" size="sm" variant="secondary" label={L("Add", "添加")} disabled={!draft().trim()} onPress={() => void addRepo()} />
         </SettingsItem>
         <Each of={currentRepos()} key={(r) => r}>
           {(r) => (
@@ -6261,10 +6314,10 @@ function DiscordSettings(props: { settings: Settings; Wrap: (p: { title: string;
   const saved = () => !!has("DISCORD_BOT_TOKEN");
   const d = st.secretDraft;
   const openKey = (name: string) => { d.name.set(name); d.value.set(""); d.note.set(""); d.editing.set(name); };
-  const signature = signal<string | undefined>(undefined);
-  const saveSignature = () => { if (signature() === undefined) return; void save(patches.discord({ signature: signature()! })); signature.set(undefined); };
-  const keywords = signal<string | undefined>(undefined);
-  const saveKeywords = () => { if (keywords() === undefined) return; void save(patches.discord({ keywords: keywords()!.split(/[,，\n]/).map((k) => k.trim()).filter(Boolean) })); keywords.set(undefined); };
+  const signature = st.drafts.discordSignature;
+  const saveSignature = () => void saveDraft(signature, (v) => save(patches.discord({ signature: v })));
+  const keywords = st.drafts.discordKeywords;
+  const saveKeywords = () => void saveDraft(keywords, (v) => save(patches.discord({ keywords: v.split(/[,，\n]/).map((k) => k.trim()).filter(Boolean) })));
   const open = (url: string) => void openUrl(url).catch(() => st.error.set(L("Could not open the browser", "无法打开浏览器")));
   const invite = () => { const v = dv(); if (v?.app) open(discordInviteUrl(v.app, v.permissions)); };
   const watchedIn = (g: string) => dv()?.rules.guilds.find((x) => x.id === g)?.channels ?? [];
@@ -6405,9 +6458,7 @@ function DiscordSettings(props: { settings: Settings; Wrap: (p: { title: string;
                 testID="discord-signature"
               />
               <If when={signature() !== undefined}>
-                <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-                  <Button label={L("Save", "保存")} size="sm" variant="primary" onPress={saveSignature} testID="discord-save" />
-                </View>
+                <DraftActions testID="discord-signature" saveID="discord-save" busy={st.saving() > 0} onSave={saveSignature} onDiscard={() => signature.set(undefined)} />
               </If>
             </View>
             <View style={{ gap: 12, paddingHorizontal: 14, paddingVertical: 12 }}>
@@ -6421,9 +6472,7 @@ function DiscordSettings(props: { settings: Settings; Wrap: (p: { title: string;
                 testID="discord-keywords"
               />
               <If when={keywords() !== undefined}>
-                <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-                  <Button label={L("Save", "保存")} size="sm" variant="primary" onPress={saveKeywords} testID="discord-keywords-save" />
-                </View>
+                <DraftActions testID="discord-keywords" saveID="discord-keywords-save" busy={st.saving() > 0} onSave={saveKeywords} onDiscard={() => keywords.set(undefined)} />
               </If>
             </View>
           </W>
@@ -6446,8 +6495,8 @@ function SlackSettings(props: { hub: Hub; settings: Settings; Wrap: (p: { title:
   const saved = () => SLACK_KEYS.every((k) => has(k.name));
   const d = st.secretDraft;
   const openKey = (name: string) => { d.name.set(name); d.value.set(""); d.note.set(""); d.editing.set(name); };
-  const signature = signal<string | undefined>(undefined);
-  const saveSignature = () => { if (signature() === undefined) return; void save(patches.slack({ signature: signature()! })); signature.set(undefined); };
+  const signature = st.drafts.slackSignature;
+  const saveSignature = () => void saveDraft(signature, (v) => save(patches.slack({ signature: v })));
   const create = () => { const m = sv()?.manifest; if (m) void openUrl(slackCreateUrl(m)).catch(() => st.error.set(L("Could not open the browser", "无法打开浏览器"))); };
   return (
     <If when={sv()} else={<W title="Slack"><Text style={{ padding: 14, fontSize: 14, color: colors.faint }}>{view() ? L("The primary machine runs an older Noop: update it to use Slack.", "主控机的 Noop 版本较旧，更新后才能使用 Slack。") : L("Loading…", "读取中…")}</Text></W>}>
@@ -6550,9 +6599,7 @@ function SlackSettings(props: { hub: Hub; settings: Settings; Wrap: (p: { title:
                 <Text style={{ fontSize: 11.5, color: colors.faint }}>{(signature() ?? v().rules.signature).trim() || slackSignature(v().user)}</Text>
               </View>
               <If when={signature() !== undefined}>
-                <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-                  <Button label={L("Save", "保存")} size="sm" variant="primary" onPress={saveSignature} testID="slack-save" />
-                </View>
+                <DraftActions testID="slack-signature" saveID="slack-save" busy={st.saving() > 0} onSave={saveSignature} onDiscard={() => signature.set(undefined)} />
               </If>
             </View>
           </W>
@@ -6774,10 +6821,10 @@ function PhoneSettingsSection(props: { section: PhoneSection; hub: Hub; push: Pu
                 </Section>
                 <If when={(e().hosts ?? []).length > 0}>
                   <Section title={L("Machine tags", "机器标签")} hint={TAGS_HINT()}>
-                    <HostTagRows hosts={e().hosts ?? []} save={save} />
+                    <HostTagRows hosts={e().hosts ?? []} settings={props.settings} />
                   </Section>
                   <Section title={L("Machine priority", "机器优先级")} hint={PRIORITY_HINT()}>
-                    <HostPriorityRows hosts={e().hosts ?? []} save={save} row={(host, i, input, primary) => <SetRow first={i === 0} label={host} badge={primary ? <PrimaryBadge host={host} /> : undefined} trailing={input} />} />
+                    <HostPriorityRows hosts={e().hosts ?? []} settings={props.settings} row={(host, i, input, primary) => <SetRow first={i === 0} label={host} badge={primary ? <PrimaryBadge host={host} /> : undefined} trailing={input} />} />
                   </Section>
                 </If>
               </If>
@@ -6832,7 +6879,7 @@ function PhoneSettingsSection(props: { section: PhoneSection; hub: Hub; push: Pu
           <SetRow label={demoLabel(props.hub.cfg)} onPress={() => void toggleDemo(props.hub.cfg, { keepSettingsTab: "account", onNeedLogin: props.onDisconnect })} testID="switch-demo" inset={0} />
         </Section>
         <Section title={L("IP allow-list", "IP 白名单")} hint={ALLOW_HINT()}>
-          <AllowIpRows hub={props.hub} />
+          <AllowIpRows hub={props.hub} settings={props.settings} />
         </Section>
         <Section title={L("Privacy", "隐私")} hint={L("Server addresses, emails and IPs show as **** while this is off, so screenshots and screen sharing stay safe.", "关闭时，服务器地址、邮箱和 IP 都显示为 ****，截图或共享屏幕时不会泄露。")}>
           <SetRow first label={L("Show addresses and emails", "显示地址和邮箱")} trailing={<PrivateSwitch />} />

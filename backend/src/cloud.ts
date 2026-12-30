@@ -105,13 +105,21 @@ export function startCloudBridge(cfg: Cfg) {
   // push the dashboard at once when its shape changes (an answered decision must leave "待你决定" at once); live agent
   // activity alone is pushed at most once a minute and only while an owner client is open; an unchanged dashboard
   // every ~15 min (Cloudflare free plan: backend/cloud/src/budget.ts)
+  // One at a time, each with the settings as they are when it goes out: an older snapshot must not land after a newer one.
+  // `inbox` is the last item already handled, so the Worker keeps the saves this snapshot does not have yet.
+  let statePush: Promise<unknown> = Promise.resolve();
+  const pushState = (body: { status?: unknown }): Promise<any> => {
+    const r = statePush.then(() => call(cfg, "/api/host/state", { method: "PUT", body: JSON.stringify({ ...body, inbox: after, settings: settingsView() }) }));
+    statePush = r.catch(() => {});
+    return r;
+  };
   const pushStatus = async (force = false) => {
     const s = status();
     const st = JSON.stringify(s);
     const shape = JSON.stringify({ ...s, active: s.active.map(({ activity: _, ...t }) => t) });
     const due = shape !== lastShape || (watchers > 0 && st !== lastStatus && Date.now() - lastPush > 60_000) || force;
     if (!due) return;
-    const r = await call(cfg, "/api/host/state", { method: "PUT", body: JSON.stringify({ status: s, settings: settingsView() }) });
+    const r = await pushState({ status: s });
     if (r) { lastStatus = st; lastShape = shape; lastPush = Date.now(); if (typeof r.watchers === "number") watchers = r.watchers; }
   };
   // housekeeping every few seconds: mirror events up, push the dashboard (both cost nothing when nothing changed)
@@ -192,7 +200,8 @@ export function startCloudBridge(cfg: Cfg) {
       await pushStatus(true);
     } else if (it.type === "settings") {
       await saveSettings(it.patch);
-      await call(cfg, "/api/host/state", { method: "PUT", body: JSON.stringify({ settings: settingsView() }) });
+      after = it.seq; saveCursor();
+      await pushState({});
     }
     after = it.seq; saveCursor();
   };
