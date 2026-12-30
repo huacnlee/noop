@@ -4,7 +4,7 @@ config.local.toml
 logs/
 .nsh/
 dist/
-node_modules/
+node_modules
 .wrangler/
 .claude/
 .dev.vars
