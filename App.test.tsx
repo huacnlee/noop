@@ -2524,6 +2524,28 @@ describe("team settings", () => {
     expect(app.value("id:tags-mini")).toBe("ios");
   });
 
+  test("an edit put back by hand is not saved over a later change", async () => {
+    const puts: any[] = [];
+    const net = tagHub({}, puts) as any;
+    const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 900, platform: "macos", network: net });
+    await openParallel(app);
+    await app.press("id:priority-mini-inc");
+    await app.press("id:priority-mini-dec");
+    await app.waitUntil(() => !app.shows("id:priority-save"));
+    // another device sets it to 5; this app reads it the next time settings open
+    net[`PUT ${URL}/api/settings`]({ body: JSON.stringify({ fleet: { host_priority: { mini: 5 } } }) });
+    puts.length = 0;
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:tags-mini"));
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.waitUntil(() => app.value("id:priority-mini") === "5");
+    await app.press("id:priority-box-inc");
+    await app.press("id:priority-save");
+    await app.waitUntil(() => puts.length === 1);
+    expect(puts).toEqual([{ fleet: { host_priority: { box: 1 } } }]);
+  });
+
   test("a refused save leaves an editor open with what was typed", async () => {
     const gate: { fail?: boolean } = { fail: true }, puts: any[] = [];
     const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 900, platform: "macos", network: tagHub(gate, puts) });
@@ -3993,6 +4015,18 @@ describe("commands", () => {
     await app.waitUntil(() => sent.length === 1);
     expect(sent[0]).toEqual({ entries: ["203.0.113.7", "192.220.47.149"], force: false });
     await app.waitUntil(() => app.count("id:allow-row-198.51.100.0/24") === 0);
+    // an edit left unsaved survives the window closing, and does not undo what another device added meanwhile
+    await app.press("id:allow-remove-192.220.47.149");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:allow-add"));
+    live = [...live, "2001:db8::/64"];
+    await app.press("id:user-menu");
+    await app.press("id:settings");
+    await app.waitFor("id:allow-row-2001:db8::/64");
+    await app.press("id:allow-save");
+    await app.waitUntil(() => sent.length === 2);
+    expect(sent[1].entries).toEqual(["203.0.113.7", "2001:db8::/64"]);
+    await app.waitUntil(() => !app.shows("id:allow-save"));
     // removing this device's own entry is refused by the server, and the reason stays on screen
     await app.press("id:allow-remove-203.0.113.7");
     await app.press("id:allow-save");

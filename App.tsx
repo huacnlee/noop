@@ -3789,7 +3789,7 @@ function HostPriorityRows(props: { hosts: { host: string; priority: number; prim
     <>
       <Each of={props.hosts}>
         {(h, i) => props.row(h().host, i(), (
-          <PriorityInput host={h().host} value={value(h())} onChange={(v) => draft.update((d) => ({ ...d, [h().host]: v }))} />
+          <PriorityInput host={h().host} value={value(h())} onChange={(v) => setDraft(draft, h().host, v, h().priority)} />
         ), !!h().primary)}
       </Each>
       <If when={changed().length > 0}>
@@ -3803,7 +3803,7 @@ function HostPriorityRows(props: { hosts: { host: string; priority: number; prim
 }
 type HostRow = { host: string; priority: number; primary?: boolean; tags?: string[]; caps?: string[] };
 /** What a machine can do, as the scheduler sees it: its OS plus every tag it reported (detected or the owner's). */
-const hostAbilities = (h: HostRow) => (h.caps ?? []).filter((c) => !/^(host|arch|cli):/.test(c)).map((c) => c.replace(/^os:/, ""));
+const hostAbilities = (h: HostRow) => [...new Set((h.caps ?? []).filter((c) => !/^(host|arch|cli):/.test(c)).map((c) => c.replace(/^os:/, "")))];
 const tagsText = (tags: string[] | undefined) => (tags ?? []).join(", ");
 const tagsList = (text: string) => [...new Set(text.split(/[\s,]+/).map((t) => t.trim().toLowerCase()).filter(Boolean))];
 /** Machine tags: what each machine can do (Android emulator, iOS simulator, Windows guest, benchmarks…). Tasks name a tag in
@@ -3836,7 +3836,7 @@ function HostTagRows(props: { hosts: HostRow[]; settings: Settings }) {
               testID={`tags-${h().host}`}
               accessibilityLabel={L(`Tags of ${h().host}`, `${h().host} 的标签`)}
               value={draft()[h().host] ?? tagsText(h().tags)}
-              onChange={({ value }) => draft.update((d) => ({ ...d, [h().host]: value }))}
+              onChange={({ value }) => setDraft(draft, h().host, value, tagsText(h().tags))}
               submitBehavior="submit"
               onSubmit={() => void commit(h())}
               placeholder={L("e.g. android, bench, windows-vm", "例如：android, bench, windows-vm")}
@@ -3847,7 +3847,7 @@ function HostTagRows(props: { hosts: HostRow[]; settings: Settings }) {
             />
             <If when={changed(h())}>
               <DraftActions testID={`tags-${h().host}`} busy={saving().includes(h().host)} onSave={() => void commit(h())}
-                onDiscard={() => draft.update((d) => Object.fromEntries(Object.entries(d).filter(([k]) => k !== h().host)))} />
+                onDiscard={() => setDraft(draft, h().host, "", "")} />
             </If>
           </View>
         </SettingsItem>
@@ -4236,7 +4236,8 @@ function createSettings(hub: Hub) {
     discordSignature: signal<string | undefined>(undefined),
     discordKeywords: signal<string | undefined>(undefined),
     repo: signal(""),
-    allowIps: signal<string[] | null>(null), // null: no edits
+    /** What to add to and take off the list, not a copy of it: a copy would undo what another device changed meanwhile. */
+    allowIps: signal<{ add: string[]; remove: string[] }>({ add: [], remove: [] }),
   };
   // the command being added in 常用指令 (kept here: the settings page may be laid out again while typing)
   /** The command editor: `editing` is undefined when closed, "" for a new command, else the name being edited. */
@@ -4305,6 +4306,10 @@ async function saveDraft(draft: Signal<string | undefined>, send: (value: string
 /** The same for a table of drafts, one per machine. */
 function dropSaved<T>(draft: Signal<Record<string, T>>, sent: Record<string, T>) {
   draft.update((d) => Object.fromEntries(Object.entries(d).filter(([k, v]) => !(k in sent) || v !== sent[k])));
+}
+/** One machine's draft changed. Put back to the saved value it is no edit any more, so it must not hide a later change made elsewhere. */
+function setDraft<T>(draft: Signal<Record<string, T>>, key: string, value: T, saved: T) {
+  draft.update((d) => { const { [key]: _, ...rest } = d; return value === saved ? rest : { ...rest, [key]: value }; });
 }
 /** Discard and Save, beside the edits they act on. */
 function DraftActions(props: { testID: string; saveID?: string; busy?: boolean; onDiscard: () => void; onSave: () => void }) {
@@ -4429,7 +4434,6 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
   const goFwd = () => {
     const f = untracked(fwd);
     if (!f.length) return;
-    props.settings.commandDraft.editing.set(undefined);
     hist.update((h) => [...h, untracked(tab)]);
     tab.set(f[0]);
     fwd.set(f.slice(1));
@@ -4968,9 +4972,9 @@ function useCommandEditor(settings: Settings) {
     const list = savedCommands(view());
     const i = list.findIndex((c) => c.name === editing());
     const next = i < 0 ? [...list, { name: n, text: t }] : list.map((c, j) => (j === i ? { name: n, text: t } : c));
-    const was = editing();
-    if (!(await save({ commands: next }))) return note.set(settings.error());
-    if (editing() === was) close();
+    const was = editing(), saved = await save({ commands: next });
+    if (editing() !== was || clean() !== n || text().trim() !== t) return; // closed meanwhile, or another one is open
+    if (saved) close(); else note.set(settings.error());
   };
   const remove = async () => {
     const n = editing();
@@ -5257,7 +5261,9 @@ function AccountRows(props: { settings: Settings }) {
     // a new account starts switched on, even when a deleted one of the same name had been switched off
     if (!stored) return note.set(st.error());
     const pref = n.toLowerCase();
-    if ((await st.save({ claude_accounts: { [pref]: { enabled: true } } })) && (!(label().trim() || prio().trim()) || (await savePref(pref)))) { open.set(false); reset(); return; }
+    const saved = (await st.save({ claude_accounts: { [pref]: { enabled: true } } })) && (!(label().trim() || prio().trim()) || (await savePref(pref)));
+    if (editing() || clean() !== n) return; // closed meanwhile, or another account is open
+    if (saved) { open.set(false); reset(); return; }
     // the key is stored, so the account exists: the same editor goes on as its editor, with what was typed
     values.set({});
     editing.set(pref);
@@ -5495,22 +5501,23 @@ function AllowIpRows(props: { hub: Hub; settings: Settings }) {
   };
   void load().then(() => { if (view()?.pending) void watch(); });
   const live = () => (view()?.entries ?? []).map((e) => e.value);
-  const list = () => draft() ?? live();
+  const list = () => [...live().filter((v) => !draft().remove.includes(v)), ...draft().add.filter((v) => !live().includes(v))];
   const mine = (v: string) => (view()?.entries ?? []).some((e) => e.value === v && e.mine);
-  const dirty = () => draft() !== null && draft()!.join(",") !== live().join(",");
-  const remove = (v: string) => { draft.set(list().filter((x) => x !== v)); note.set(""); };
+  const dirty = () => list().join(",") !== live().join(",");
+  const clear = () => draft.set({ add: [], remove: [] });
+  const remove = (v: string) => { draft.update((d) => ({ add: d.add.filter((x) => x !== v), remove: live().includes(v) ? [...d.remove, v] : d.remove })); note.set(""); };
   const openAdd = () => { entry.set(view()?.ip && !list().length ? view()!.ip : ""); entryNote.set(""); adding.set(true); };
   const add = () => {
     const v = entry().trim().toLowerCase();
     if (!ALLOW_ENTRY.test(v)) return entryNote.set(L("Enter an IPv4 or IPv6 address, optionally with /prefix", "请输入 IPv4 或 IPv6 地址，可带 /网段长度"));
     if (list().includes(v)) return entryNote.set(L(`${v} is already on the list`, `${v} 已经在名单里`));
-    draft.set([...list(), v]); note.set(""); adding.set(false);
+    draft.update((d) => ({ add: live().includes(v) ? d.add : [...d.add, v], remove: d.remove.filter((x) => x !== v) })); note.set(""); adding.set(false);
   };
   const save = async (force = false): Promise<void> => {
     busy.set(true); note.set("");
     const r = await props.hub.api("PUT", "/api/allow-ips", { entries: list(), force }).catch(() => null);
     busy.set(false);
-    if (r?.ok) { view.set(r.data as unknown as AllowView); draft.set(null); void watch(); return; }
+    if (r?.ok) { view.set(r.data as unknown as AllowView); clear(); void watch(); return; }
     const msg = String(r?.data.error ?? L(`Couldn’t save (${r?.status ?? "offline"})`, `保存失败（${r?.status ?? "离线"}）`));
     if (r?.data.code === "machines") {
       const a = await showAlert({
@@ -5556,7 +5563,7 @@ function AllowIpRows(props: { hub: Hub; settings: Settings }) {
             <Text testID="allow-note" style={{ fontSize: 13, color: colors.danger, userSelect: "text" }}>{note()}</Text>
           </If>
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-            <Button label={L("Discard", "放弃修改")} variant="ghost" disabled={busy() || !dirty()} onPress={() => { draft.set(null); note.set(""); }} testID="allow-discard" />
+            <Button label={L("Discard", "放弃修改")} variant="ghost" disabled={busy() || !dirty()} onPress={() => { clear(); note.set(""); }} testID="allow-discard" />
             <Button label={busy() ? L("Saving…", "正在保存…") : L("Save", "保存")} variant="primary" disabled={busy() || !dirty()} onPress={() => void save()} testID="allow-save" />
           </View>
         </View>
@@ -5703,9 +5710,10 @@ function McpEditor(props: { settings: Settings }) {
     if (bad) return d.note.set(bad);
     const cur = list();
     const i = cur.findIndex((o) => o.name === d.editing());
-    const was = d.editing();
-    if (!(await save({ mcp_servers: i < 0 ? [...cur, s] : cur.map((o, j) => (j === i ? s : o)) }))) return d.note.set(props.settings.error());
-    if (d.editing() === was) close();
+    const was = d.editing(), typed = JSON.stringify([d.name(), d.command(), d.env(), d.url(), d.headers()]);
+    const saved = await save({ mcp_servers: i < 0 ? [...cur, s] : cur.map((o, j) => (j === i ? s : o)) });
+    if (d.editing() !== was || typed !== JSON.stringify([d.name(), d.command(), d.env(), d.url(), d.headers()])) return; // closed meanwhile, or another one is open
+    if (saved) close(); else d.note.set(props.settings.error());
   };
   const remove = async () => {
     const n = d.editing();
@@ -6239,7 +6247,7 @@ function GithubSettings(props: { hub: Hub; settings: Settings; Wrap: (p: { title
     const before = currentRepos();
     props.hub.setPrRepos(next);
     const saved = await save({ github: { repos: next } });
-    if (!saved) props.hub.setPrRepos(before);
+    if (!saved) { props.hub.setPrRepos(before); void props.hub.loadPrs(); } // with the pull requests taken off with it
     return saved;
   };
   const addRepo = async () => {
