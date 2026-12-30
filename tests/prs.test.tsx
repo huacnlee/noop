@@ -567,10 +567,14 @@ describe("Pull Requests workspace in the app", () => {
     const above = () => { const b = last(); return b.y + b.height <= app.layout("id:pr-composer")!.y; };
     // what is sent is shown
     await app.waitUntil(above);
+    // the suggestion bar comes in while the chat still scrolls
+    await app.setKeyboardHeight(290);
+    await app.wait(80);
     await app.setKeyboardHeight(336);
     await app.waitUntil(() => app.layout("id:pr-composer")!.y < 844 - 336 && above());
     await app.setKeyboardHeight(0);
     await app.waitUntil(() => app.layout("id:pr-composer")!.y > 844 - 336 && above());
+    await app.wait(600);
     await app.scroll("id:pr-detail-scroll", -600);
     const y = last().y;
     await app.setKeyboardHeight(336);

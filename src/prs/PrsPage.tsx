@@ -417,11 +417,16 @@ export function PrsPage(props: {
   // The chat follows its end as the keyboard comes and goes, as the main one does; read further up, it stays there.
   let detailScroll: ScrollRef | undefined;
   const detailAt = { offset: 0, viewport: 0, content: 0 };
-  const chatToEnd = () => setTimeout(() => detailScroll?.scrollToEnd({ animated: !reduceMotion() }), 40);
+  // On its way there, it counts as there: a keyboard's suggestion bar changes the height again before the scroll ends.
+  let endingUntil = 0;
+  const chatToEnd = () => {
+    endingUntil = Date.now() + 500;
+    setTimeout(() => detailScroll?.scrollToEnd({ animated: !reduceMotion() }), 40);
+  };
   effect(() => {
     keyboardFrame().height;
     // the sizes are still those from before the keyboard moved
-    if (untracked(detailTab) === "chat" && detailAt.content - detailAt.offset - detailAt.viewport <= 24) chatToEnd();
+    if (untracked(detailTab) === "chat" && (Date.now() < endingUntil || detailAt.content - detailAt.offset - detailAt.viewport <= 24)) chatToEnd();
   });
   const activeChatTaskId = signal<string | null>(null);
   const taskHistory = signal<{ id: string; events: HubEvent[]; decisions: string[]; loading: boolean }>({
@@ -2024,7 +2029,7 @@ export function PrsPage(props: {
         {/* No fading edges: the header's hairline ends the top, and the scrim under the composer the bottom. */}
         <Scroll
           testID="pr-detail-scroll"
-          ref={(r) => { detailScroll = r; }}
+          ref={(r) => { detailScroll = r; detailAt.offset = 0; endingUntil = 0; }}
           onLayout={({ bounds }) => { detailAt.viewport = bounds.size.height; }}
           onScroll={(ev) => { detailAt.offset = ev.offset.y; }}
           keyboardShouldPersistTaps="handled"
