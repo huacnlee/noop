@@ -1,7 +1,7 @@
 import type { JSX } from "nsh";
 import { effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton, Dialog } from "nsh/base";
-import { liquidGlassButton, sheetWash } from "./glass";
+import { glassSuccessInk, liquidGlassButton, sheetWash } from "./glass";
 import { Icon } from "./icons";
 import { Spinner } from "./index";
 import { alpha, colors, isDark } from "./theme";
@@ -105,7 +105,7 @@ function SheetAction(props: { action: FormSheetAction }) {
   const green = () => props.action.tone === "success";
   // under way it keeps its color; with nothing to do yet it is grey, as the system's
   const off = () => !!props.action.disabled && !props.action.loading;
-  const ink = () => off() ? colors.faint : green() ? colors.prApprovedFg : colors.onAccent;
+  const ink = () => off() ? colors.faint : green() ? glassSuccessInk() : colors.onAccent;
   return (
     <BaseButton testID={props.action.testID} accessibilityLabel={props.action.label} disabled={idle()} onPress={() => props.action.onPress()} class="active:opacity-80"
       style={{

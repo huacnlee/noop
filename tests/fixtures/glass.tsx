@@ -1,6 +1,6 @@
-/** The entry `glass.test.tsx` opens: the styles of the surfaces that float over a conversation, for each material. */
+/** The entry `glass.test.tsx` opens: the styles of the surfaces that float over a conversation and of the Merge button, for each material. */
 import { mount, Text, View } from "nsh";
-import { clearComposerGlass, clearGlassPill, type FloatingMaterial } from "../../src/ui/glass";
+import { clearComposerGlass, clearGlassPill, liquidGlassButton, type FloatingMaterial } from "../../src/ui/glass";
 
 const styles = (m: FloatingMaterial) => ({
   "composer": clearComposerGlass(24, false, m),
@@ -8,6 +8,8 @@ const styles = (m: FloatingMaterial) => ({
   "back to bottom": clearGlassPill({ tone: "neutral" }, m),
   "new messages": clearGlassPill({ tone: "accent" }, m),
   "notice": clearGlassPill({ interactive: false }, m),
+  "merge": liquidGlassButton("success", false, m),
+  "merging": liquidGlassButton("success", true, m),
 });
 
 mount(() => (

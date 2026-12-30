@@ -138,10 +138,10 @@ function PrRow(props: { host: PrRowsHost; pr: PrItem; ended: boolean }) {
       </View>
       <If when={!props.ended}>
         <If when={!under() && conflict() && !solving()}>
-          <Button testID={`msg-pr-resolve-${ref()}`} size="sm" pill variant="secondary" label={L("Resolve", "解决冲突")} accessibilityLabel={L(`Resolve conflicts of ${ref()}`, `解决 ${ref()} 的冲突`)} disabled={busy()} onPress={() => void act("resolve_conflict")} />
+          <Button testID={`msg-pr-resolve-${ref()}`} size="sm" pill glass variant="secondary" label={L("Resolve", "解决冲突")} accessibilityLabel={L(`Resolve conflicts of ${ref()}`, `解决 ${ref()} 的冲突`)} disabled={busy()} onPress={() => void act("resolve_conflict")} />
         </If>
         <If when={!under() && isPrReadyToMerge(pr())}>
-          <Button testID={`msg-pr-merge-${ref()}`} size="sm" pill variant="success" label={L("Merge", "合并")} accessibilityLabel={L(`Merge ${ref()}`, `合并 ${ref()}`)} disabled={busy()} onPress={() => props.host.onMerge(pr())} />
+          <Button testID={`msg-pr-merge-${ref()}`} size="sm" pill glass variant="success" label={L("Merge", "合并")} accessibilityLabel={L(`Merge ${ref()}`, `合并 ${ref()}`)} disabled={busy()} onPress={() => props.host.onMerge(pr())} />
         </If>
         <Menu
           placement="bottom"

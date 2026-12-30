@@ -1,6 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 
-// The composer and the pills over a conversation are glass. A fill over the material, or a tint close to solid, turns them
+// The composer, the pills over a conversation and the Merge button are glass. A fill over the material, or a tint close to solid, turns them
 // into flat slabs, which has happened twice. Do not raise these limits to make a change pass: see docs/DESIGN.md.
 const MAX_TINT = 0.8;
 const MAX_BLUR_FILL = 0.8;
@@ -17,11 +17,11 @@ const alphaOf = (color?: string | null): number => {
 
 type Styles = Record<string, { backgroundColor?: string; backdropFilter?: string; glassEffect?: string; glassTintColor?: string }>;
 
-for (const colorScheme of ["dark", "light"] as const) describe(`floating surfaces are glass (${colorScheme})`, () => {
+for (const colorScheme of ["dark", "light"] as const) describe(`the composer, pills and Merge are glass (${colorScheme})`, () => {
   test("Liquid Glass shows through a tint, with no fill over it", async () => {
     const app = await open("./fixtures/glass.tsx", { platform: "ios", colorScheme });
     const styles: Styles = JSON.parse(app.texts("id:liquid")[0]);
-    expect(Object.keys(styles)).toHaveLength(5);
+    expect(Object.keys(styles)).toHaveLength(7);
     for (const [name, style] of Object.entries(styles)) {
       expect([name, style.backgroundColor]).toEqual([name, "transparent"]);
       expect([name, /^(regular|clear)( interactive)?$/.test(style.glassEffect ?? "")]).toEqual([name, true]);
@@ -32,11 +32,19 @@ for (const colorScheme of ["dark", "light"] as const) describe(`floating surface
   test("before Liquid Glass, a blur shows through the fill", async () => {
     const app = await open("./fixtures/glass.tsx", { platform: "ios", colorScheme });
     const styles: Styles = JSON.parse(app.texts("id:blur")[0]);
-    expect(Object.keys(styles)).toHaveLength(5);
+    expect(Object.keys(styles)).toHaveLength(7);
     for (const [name, style] of Object.entries(styles)) {
       expect([name, /blur\(/.test(style.backdropFilter ?? "")]).toEqual([name, true]);
       expect([name, alphaOf(style.backgroundColor) <= MAX_BLUR_FILL]).toEqual([name, true]);
     }
+  });
+
+  test("Merge in a message is the glass button", async () => {
+    const app = await open("../App.tsx", { storage: { "hub.url": "http://demo", "hub.token": "demo" }, width: 390, height: 800, platform: "ios", colorScheme });
+    const merge = "id:msg-pr-merge-nsh#8625";
+    await app.waitFor(merge, { timeout: 15000 });
+    const fill = alphaOf(app.viewStyle(merge)?.backgroundColor); // the system has no version here, so it is the blur
+    expect(fill > 0 && fill <= 0.3).toBe(true);
   });
 
   for (const platform of ["ios", "macos", "android"] as const) test(`the chat page uses them as they are (${platform})`, async () => {

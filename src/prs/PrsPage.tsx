@@ -24,7 +24,7 @@ import { parseHubMarkdown } from "../state/markdown";
 import { VIDEO } from "../state/markdown-media";
 import { MarkdownImage, MarkdownVideo } from "../ui/markdown-media";
 import type { HubEvent } from "../state/hub";
-import { liquidGlassButton } from "../ui/glass";
+import { glassSuccessInk, liquidGlassButton } from "../ui/glass";
 import type { IconName } from "../ui/icons";
 import { menuBox, menuEnter, MenuPanel, menuRow, menuRowCorner, menuRowHover, MenuRow, MenuSep } from "../ui/menu";
 import { L } from "../state/i18n";
@@ -1590,9 +1590,9 @@ export function PrsPage(props: {
                 }}
               >
                 <If when={merging()}>
-                  <Spinner size={12} tint={colors.prApprovedFg} />
+                  <Spinner size={12} tint={glassSuccessInk()} />
                 </If>
-                <Text style={{ fontSize: 13, fontWeight: "600", color: colors.prApprovedFg, numberOfLines: 1 }}>
+                <Text style={{ fontSize: 13, fontWeight: "600", color: glassSuccessInk(), numberOfLines: 1 }}>
                   {merging() ? mergeLabel(pr()) : L("Merge", "合并")}
                 </Text>
               </View>

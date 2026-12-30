@@ -295,22 +295,22 @@ export function toastGlassSurface(radius = 18): ViewStyle {
   };
 }
 
+/** What a button is for; it decides the color of its glass. */
+type GlassButton = "primary" | "success" | "secondary" | "outline" | "ghost" | "danger" | "tinted";
+
+/** The label of the green button (Merge): the color itself over a light tint of it, not white on a solid block. */
+export const glassSuccessInk = (): string => (isDark() ? "#5fe3a1" : "#0b7a45");
+
 /**
- * Interactive Liquid Glass capsule button for prominent action bars (e.g., PR decision actions).
- * Uses native `glassEffect: "regular interactive"` with semantic `glassTintColor` on macOS/iOS 26+,
- * and a crisp frosted specular capsule on earlier OSes / Windows / Linux / Web.
+ * Interactive glass capsule button: native Liquid Glass on macOS and iOS 26+, a frosted capsule elsewhere. Its color is the
+ * glass's own tint. Only `primary` has a fill as well: its label is the page's color, which a tint alone may not carry.
  */
-export function liquidGlassButton(
-  variant: "primary" | "success" | "secondary" | "outline" | "ghost" | "danger" | "tinted",
-  disabled = false,
-): ViewStyle {
+export function liquidGlassButton(variant: GlassButton, disabled = false, material = floatingMaterial): ViewStyle {
   const dark = isDark();
-  if (hasLiquidGlass) {
-    // NSGlassEffectView's glassTintColor alone stays subtle over opaque panes; colored primary/success pills pair
-    // native interactive glass with a translucent color wash so both the vibrant emerald/ink tint and glass rim read cleanly.
+  if (material === "liquid") {
     const tint =
       variant === "success"
-        ? dark ? "rgba(38, 166, 100, 0.90)" : "rgba(34, 168, 97, 0.92)"
+        ? dark ? "rgba(52, 211, 138, 0.26)" : "rgba(24, 168, 102, 0.20)"
         : variant === "primary"
           ? dark ? "rgba(230, 237, 243, 0.88)" : "rgba(24, 26, 31, 0.88)"
           : variant === "danger"
@@ -318,17 +318,11 @@ export function liquidGlassButton(
             : variant === "tinted"
               ? dark ? "rgba(10, 132, 255, 0.26)" : "rgba(0, 122, 255, 0.16)"
               : dark ? "rgba(255, 255, 255, 0.08)" : "rgba(255, 255, 255, 0.56)";
-    const wash =
-      variant === "success"
-        ? dark ? "rgba(38, 166, 100, 0.78)" : "rgba(34, 168, 97, 0.86)"
-        : variant === "primary"
-          ? dark ? "rgba(230, 237, 243, 0.84)" : "rgba(24, 26, 31, 0.82)"
-          : "transparent";
     return {
       borderRadius: 999,
       borderCurve: "circular",
       borderWidth: 0,
-      backgroundColor: wash,
+      backgroundColor: variant === "primary" ? (dark ? "rgba(230, 237, 243, 0.84)" : "rgba(24, 26, 31, 0.82)") : "transparent",
       boxShadow: "none",
       glassEffect: disabled ? "regular" : "regular interactive",
       glassTintColor: tint,
@@ -336,7 +330,7 @@ export function liquidGlassButton(
   }
   const bg =
     variant === "success"
-      ? colors.prApproved
+      ? dark ? "rgba(52, 211, 138, 0.20)" : "rgba(24, 168, 102, 0.16)"
       : variant === "primary"
         ? colors.accentFill
         : variant === "danger"
@@ -345,7 +339,7 @@ export function liquidGlassButton(
             ? colors.buttonTinted
             : dark ? "rgba(255, 255, 255, 0.09)" : "rgba(255, 255, 255, 0.82)";
   const rim =
-    variant === "success" || variant === "primary"
+    variant === "primary"
       ? (dark
           ? "inset 0 1px 0 rgba(255,255,255,0.22), 0 2px 10px rgba(0,0,0,0.30)"
           : "inset 0 1px 0 rgba(255,255,255,0.28), 0 2px 10px rgba(15,23,42,0.12)")
@@ -357,7 +351,7 @@ export function liquidGlassButton(
     borderCurve: "circular",
     borderWidth: 0,
     backgroundColor: bg,
-    ...(noBackdropBlur ? {} : { backdropFilter: "blur(20px) saturate(1.6)" }),
+    ...(material === "opaque" ? {} : { backdropFilter: "blur(20px) saturate(1.6)" }),
     boxShadow: rim,
   };
 }
