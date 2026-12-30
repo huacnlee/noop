@@ -106,6 +106,11 @@ test("a network Anthropic refuses is neither a login nor a quota problem", () =>
   const dropped = "API Error: Connection dropped (ECONNRESET). A VPN, firewall, or security software can cause this. Check those or switch networks, then try again.\n[exit 1] SessionEnd hook [node x.mjs SessionEnd] failed: Hook cancelled";
   expect(failureKind("agent returned no result block", dropped)).toBe("gateway");
   expect(failureKind("agent returned no result block", "git fetch: ECONNRESET\n[exit 1] boom")).toBe("tooling"); // only the model API's own drop counts
+  // Codex when OpenAI has no room for the model (T-0539): it gives up after its own reconnects
+  const full = "ERROR: Reconnecting... 5/5\nERROR: Selected model is at capacity. Please try a different model.\n";
+  expect(failureKind("agent returned no result block", `[exit 1] ${full}`)).toBe("gateway");
+  expect(failureKind("agent returned no result block", "[exit 1] ERROR: Selected model is at capacity. Please try a different model.")).toBe("gateway");
+  expect(failureKind("agent returned no result block", "notes: 'Selected model is at capacity' was seen\n[exit 1] boom")).toBe("tooling"); // only Codex's own error line counts
 });
 
 test("a proxy answering for Anthropic is the network too", () => {
