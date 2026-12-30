@@ -541,6 +541,44 @@ describe("Pull Requests workspace in the app", () => {
     expect(app.shows("id:pr-detail-title")).toBe(true);
   });
 
+  test("with the keyboard up, a PR's page ends above it: the title, the tabs and the first message stay in reach", async () => {
+    const app = await open("./fixtures/pr-page.tsx", { width: 390, height: 844, platform: "ios" });
+    await app.press("id:pr-tab-chat");
+    await app.type("id:pr-composer-input", "one more thing");
+    const box = (id: string) => app.layout(id)!;
+    const title = box("id:pr-detail-title").y;
+    await app.setKeyboardHeight(336);
+    await app.waitUntil(() => box("id:pr-composer").y + box("id:pr-composer").height <= 844 - 336);
+    const list = box("id:pr-detail-scroll");
+    expect(list.y + list.height).toBeLessThanOrEqual(844 - 336);
+    expect(list.height).toBeGreaterThan(200);
+    expect(box("id:pr-detail-title").y).toBe(title);
+    await app.setKeyboardHeight(0);
+    await app.waitUntil(() => box("id:pr-detail-scroll").y + box("id:pr-detail-scroll").height === 844);
+  });
+
+  test("a PR's chat read at its end stays at its end when the keyboard comes up, and one scrolled up stays there", async () => {
+    const app = await open("./fixtures/pr-page.tsx", { width: 390, height: 844, platform: "ios" });
+    await app.press("id:pr-tab-chat");
+    await app.type("id:pr-composer-input", `First line\n${"another line\n".repeat(50)}last line`);
+    await app.press("id:pr-composer-send");
+    await app.waitUntil(() => app.value("id:pr-composer-input") === "");
+    const last = () => app.layout("text:/^First line/")!;
+    const above = () => { const b = last(); return b.y + b.height <= app.layout("id:pr-composer")!.y; };
+    // what is sent is shown
+    await app.waitUntil(above);
+    await app.setKeyboardHeight(336);
+    await app.waitUntil(() => app.layout("id:pr-composer")!.y < 844 - 336 && above());
+    await app.setKeyboardHeight(0);
+    await app.waitUntil(() => app.layout("id:pr-composer")!.y > 844 - 336 && above());
+    await app.scroll("id:pr-detail-scroll", -600);
+    const y = last().y;
+    await app.setKeyboardHeight(336);
+    await app.waitUntil(() => app.layout("id:pr-composer")!.y < 844 - 336);
+    await app.wait(200);
+    expect(last().y).toBe(y);
+  });
+
   test("the confirmation keeps the PR it was opened for when the page moves on to another", async () => {
     const app = await open("./fixtures/pr-moves-on.tsx", { width: 1200, height: 820, platform: "macos" });
     await app.waitFor("id:pr-merge-btn");

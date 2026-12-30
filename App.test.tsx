@@ -576,6 +576,22 @@ describe("channel", () => {
     expect(middle("id:task-composer")).toBe(middle("id:task-composer-box"));
   });
 
+  test("with the keyboard up, a task page ends above it: its head stays in reach", async () => {
+    const app = await open("./App.tsx", { storage: STORAGE, network: {
+      ...hub([]),
+      [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "done", created: ts(1), request: "请修复登录页", runs: [] } },
+    }, width: 390, height: 844, platform: "ios" });
+    await app.press("text:T-0005 >> nth=0");
+    await app.waitFor("id:task-composer");
+    const head = app.layout("id:task-head")!.y;
+    await app.type("id:task-composer", "a");
+    await app.setKeyboardHeight(336);
+    const bottom = (id: string) => { const b = app.layout(id)!; return b.y + b.height; };
+    await app.waitUntil(() => bottom("id:task-composer-box") <= 844 - 336);
+    expect(bottom("id:task-page")).toBeLessThanOrEqual(844 - 336);
+    expect(app.layout("id:task-head")!.y).toBe(head);
+  });
+
   test("a task page is its conversation: what was said about it, and a box that adds to it", async () => {
     const posts: { text: string; reply_to?: string }[] = [];
     const said = [

@@ -16,7 +16,7 @@
  *   7. Balanced single-row bottom action bar with numbered shortcuts (`1 / 2 / 3`) that never wraps.
  */
 import type { HeaderItem, InputRef, JSX, ViewRef, ViewStyle } from "nsh";
-import { cleanup, computed, effect, Image, Keyboard, keyboardFrame, keymap, List, openUrl, reduceMotion, safeArea, Scroll, signal, Storage, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Image, Keyboard, keyboardFrame, keymap, List, openUrl, reduceMotion, safeArea, Scroll, signal, Storage, Text, untracked, View, type ScrollRef } from "nsh";
 import { Dialog, Input as BaseInput, Menu, Submenu, TextView } from "nsh/base";
 import type { MenuItem } from "nsh/desktop";
 import { layers } from "../state/layers";
@@ -414,6 +414,15 @@ export function PrsPage(props: {
   const composerFocused = signal(false);
   const composerHeight = signal(66);
   const composerSending = signal(false);
+  // The chat follows its end as the keyboard comes and goes, as the main one does; read further up, it stays there.
+  let detailScroll: ScrollRef | undefined;
+  const detailAt = { offset: 0, viewport: 0, content: 0 };
+  const chatToEnd = () => setTimeout(() => detailScroll?.scrollToEnd({ animated: !reduceMotion() }), 40);
+  effect(() => {
+    keyboardFrame().height;
+    // the sizes are still those from before the keyboard moved
+    if (untracked(detailTab) === "chat" && detailAt.content - detailAt.offset - detailAt.viewport <= 24) chatToEnd();
+  });
   const activeChatTaskId = signal<string | null>(null);
   const taskHistory = signal<{ id: string; events: HubEvent[]; decisions: string[]; loading: boolean }>({
     id: "",
@@ -709,6 +718,7 @@ export function PrsPage(props: {
       text,
     };
     localChat.update((arr) => [...arr, optimistic]);
+    chatToEnd();
 
     try {
       if (targetTaskId && b.onSendToTask) {
@@ -1860,6 +1870,9 @@ export function PrsPage(props: {
     );
 
     return (
+      // Ends above the keyboard, as the channel does: else iOS moves the whole page up to clear the composer, and the title,
+      // the tabs and the first messages go behind the bar, where no scrolling brings them back.
+      <View style={{ flex: 1, minWidth: 0, backgroundColor: colors.background, paddingBottom: keyboardFrame().height }}>
       <View testID="prs-detail" style={{ flex: 1, minWidth: 0, overflow: "hidden", backgroundColor: colors.background }}>
         {/* Pinned Sticky Top Header: Author/Meta + PR Title + Status + Compact Tabs */}
         <View
@@ -2011,9 +2024,14 @@ export function PrsPage(props: {
         {/* No fading edges: the header's hairline ends the top, and the scrim under the composer the bottom. */}
         <Scroll
           testID="pr-detail-scroll"
+          ref={(r) => { detailScroll = r; }}
+          onLayout={({ bounds }) => { detailAt.viewport = bounds.size.height; }}
+          onScroll={(ev) => { detailAt.offset = ev.offset.y; }}
+          keyboardShouldPersistTaps="handled"
           style={{ flex: 1, minWidth: 0 }}
         >
           <View
+            onLayout={({ bounds }) => { detailAt.content = bounds.size.height; }}
             style={{
               width: "100%",
               // the padding is inside here, and outside the header's and the composer's column: the three share their edges
@@ -2734,6 +2752,7 @@ export function PrsPage(props: {
             </View>
           </Dialog>
         </If>
+      </View>
       </View>
     );
   };

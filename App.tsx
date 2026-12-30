@@ -2862,6 +2862,8 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
       onReply={() => hint.set(L("Write your instructions in the box below.", "在下面的输入框继续说。"))} />;
   };
   return (
+    // ends above the keyboard, as the channel does: else iOS moves the whole page up, its head out of reach
+    <View style={{ flex: 1, paddingBottom: keyboardFrame().height }}>
     <View style={{ flex: 1 }}>
     <List
       testID="task-page"
@@ -2963,6 +2965,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
         </View>
       </View>
     </If>
+    </View>
     </View>
   );
 }
