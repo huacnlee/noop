@@ -1,4 +1,3 @@
-- Merge from the conversation: a reply that names open pull requests lists them under its text, each with its state and a Merge button. While an agent is on an action, its button says so.
-- A clearer pull request page: the review comes first, long descriptions fold more cleanly, and pull requests waiting for changes have a tab of their own.
-- Settings keep your edits: what you typed stays when a save fails or you switch tabs, and saved values no longer jump back.
-- Keyboard on iPhone: titles, tabs and messages stay in reach while the keyboard is open, and form sheets show the system's Liquid Glass.
+- Liquid Glass is back: the message box and the new-messages button show the system's glass again instead of a flat color, on iPhone, iPad and Mac.
+- A lighter Merge button: Merge is now green glass, in a conversation, on the pull request page and in its confirmation.
+- Easier to read in the dark: the message box is tinted a little more, so messages passing behind it do not compete with what you type.
