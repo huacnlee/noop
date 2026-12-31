@@ -1,5 +1,5 @@
 /**
- * Unified Nex-style Settings primitives (Section, Card, Row, NavPill, Gradient Tile, Choices).
+ * Unified Nex-style Settings primitives (Section, Card, Row, NavPill, SectionIcon, Choices).
  *
  * Strict 3-size typographic scale across every Settings page:
  * - Page title: 15pt bold (drawn by the Settings shell title bar)
@@ -7,7 +7,7 @@
  * - Descriptions, captions, footnotes: 11.5pt (mono identifiers: 12pt)
  */
 import type { JSX, ViewStyle } from "nsh";
-import { platform, Text, View } from "nsh";
+import { platform, Text, token, View } from "nsh";
 import { Button as BaseButton, Radio, RadioGroup } from "nsh/base";
 import { isLiquidMac } from "./glass";
 import { Icon, type IconName } from "./icons";
@@ -185,60 +185,29 @@ export function SettingsNavPill(props: {
   );
 }
 
-/** Category icon palette with top-to-bottom Nex-style luminous gradients. */
-export const tileColors = {
-  red: "#ff453a",
-  orange: "#ff9f0a",
-  yellow: "#e5a50a",
-  green: "#30d158",
-  teal: "#30b0c7",
-  blue: "#0a84ff",
-  indigo: "#5e5ce6",
-  purple: "#bf5af2",
-  pink: "#ff375f",
-  brown: "#ac8e68",
-  gray: "#8e8e93",
-  clay: "#d97757",
+/**
+ * The colors of the sections' icons: the theme's agent colors, bright on the dark page and deep on the light one
+ * (names, since `token` reads the appearance of the moment).
+ */
+const sectionColors = {
+  orange: "agent-1",
+  lime: "agent-2",
+  sky: "agent-3",
+  violet: "agent-4",
+  amber: "agent-5",
+  teal: "agent-6",
+  pink: "agent-7",
+  indigo: "agent-8",
+  neutral: "foreground",
 } as const;
-export type TileColor = keyof typeof tileColors;
+export type SectionColor = keyof typeof sectionColors;
 
-const tileGradients: Record<TileColor, [string, string]> = {
-  red: ["#ff6961", "#d93228"],
-  orange: ["#ffb340", "#e08200"],
-  yellow: ["#f5c438", "#c98b00"],
-  green: ["#45de6d", "#24ad48"],
-  teal: ["#4ec8de", "#1e93aa"],
-  blue: ["#389bff", "#0069d9"],
-  indigo: ["#7b79f5", "#4845cc"],
-  purple: ["#d178ff", "#9b3bd1"],
-  pink: ["#ff6182", "#d91f48"],
-  brown: ["#c2a57e", "#8e714c"],
-  gray: ["#a5a8b0", "#767980"],
-  clay: ["#e69072", "#bf5e3e"],
-};
-
-/** A section's icon: a 20pt rounded square with a subtle top-to-bottom Nex gradient and crisp white glyph. */
-export function SettingsTile(props: { icon: IconName; color: TileColor; size?: number }) {
+/** A section's icon: a line glyph in the section's color over a light wash of it, with no tile behind. `size` is its box. */
+export function SectionIcon(props: { icon: IconName; color: SectionColor; size?: number }) {
   const s = () => props.size ?? 20;
-  const grad = () => {
-    const [hi, lo] = tileGradients[props.color];
-    return `linear-gradient(180deg, ${hi}, ${lo})`;
-  };
   return (
-    <View
-      style={{
-        width: s(),
-        height: s(),
-        borderRadius: Math.round(s() * 0.25),
-        borderCurve: "continuous",
-        backgroundColor: tileColors[props.color],
-        backgroundImage: grad(),
-        boxShadow: "inset 0 0.5px 0 rgba(255,255,255,0.28)",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      <Icon name={props.icon} size={Math.round(s() * 0.6)} tint="#ffffff" weight={2.1} />
+    <View style={{ width: s(), height: s(), alignItems: "center", justifyContent: "center" }}>
+      <Icon name={props.icon} size={Math.round(s() * 0.85)} tint={token(sectionColors[props.color])} washed />
     </View>
   );
 }

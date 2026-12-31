@@ -6,6 +6,8 @@ const MAX_TINT = 0.8;
 // The send button alone is stronger: it has to stay black on the white composer.
 const MAX_SEND_TINT = 0.9;
 const MAX_BLUR_FILL = 0.8;
+// The colored ones (new messages, Merge) are a light tint under a label of the color, never a block of it.
+const MAX_COLOR_TINT = 0.3;
 
 /** The alpha of `rgba(...)`, `#rrggbbaa`, the theme's `alpha()` (a `color-mix`) or `transparent`; any other color is solid. */
 const alphaOf = (color?: string | null): number => {
@@ -27,6 +29,7 @@ for (const colorScheme of ["dark", "light"] as const) describe(`the composer, pi
     for (const [name, style] of Object.entries(styles)) {
       expect([name, style.backgroundColor]).toEqual([name, "transparent"]);
       expect([name, /^(regular|clear)( interactive)?$/.test(style.glassEffect ?? "")]).toEqual([name, true]);
+      if (name === "new messages" || name.startsWith("merg")) expect([name, alphaOf(style.glassTintColor) <= MAX_COLOR_TINT]).toEqual([name, true]);
       expect([name, alphaOf(style.glassTintColor) <= (name.startsWith("send") ? MAX_SEND_TINT : MAX_TINT)]).toEqual([name, true]);
     }
   });
@@ -89,7 +92,7 @@ for (const colorScheme of ["dark", "light"] as const) describe(`the composer, pi
     await app.waitFor("id:to-end");
     expect(seeThrough("id:to-end")).toBe(true);
     later.push({ id: "new", ts: new Date().toISOString(), from: "agent", kind: "notice", text: "New" });
-    await app.waitFor("1 new messages", { timeout: 10000 });
+    await app.waitFor("1 new message", { timeout: 10000 });
     expect(seeThrough("id:to-end")).toBe(true);
   });
 });

@@ -2,7 +2,7 @@
 // Design: the NSH gallery's (~/work/nsh/examples/gallery): its theme tokens (theme.json is the
 // gallery's), its shared UI layer (nsh-gallery-ui: palette, icons, tooltips, scroll bars), its
 // sidebar + toolbar layout; sized up for reading a chat all day (16 pt text, 40 pt controls).
-import { composerBeam } from "./src/ui/composer-beam";
+import { beamColors, composerBeam } from "./src/ui/composer-beam";
 import { L, lang, LANG_KEY, LANGS } from "./src/state/i18n";
 import { followLang } from "./src/state/interface-locale";
 
@@ -86,6 +86,7 @@ import { prCounts, type PrSnapshot } from "./src/state/prs";
 import {
   alpha,
   clearGlassPill,
+  glassAccentInk,
   colors,
   focusRing,
   fieldFocus,
@@ -151,9 +152,9 @@ import {
   SettingsRow,
   SettingsNavPill,
   SettingsChoices,
-  SettingsTile,
+  SectionIcon,
   sidebarBevel,
-  type TileColor,
+  type SectionColor,
   NumberField,
   CodeField,
   PageHeader,
@@ -161,7 +162,6 @@ import {
   font,
   leading,
   Segmented,
-  tileColors,
   usesFormSheet,
 } from "./src/ui";
 import {
@@ -4327,7 +4327,7 @@ const SETTINGS_TABS = () => [
   ["members", L("Members", "成员"), "users"],
   ["routines", L("Routines", "例行任务"), "routine"],
   ["parallel", L("Parallelism", "并行"), "layers"],
-  ["commands", L("Commands", "常用指令"), "terminal"],
+  ["commands", L("Commands", "常用指令"), "square-terminal"],
   ["mcp", "MCP", "components"],
   ["claude", L("AI accounts", "AI 账号"), "key"],
   ["slack", "Slack", "hash"],
@@ -4340,10 +4340,10 @@ const SETTINGS_TABS = () => [
 ] as const;
 type SettingsTab = ReturnType<typeof SETTINGS_TABS>[number][0];
 
-/** Each section's icon tile color, as the system's Settings colors its sections. */
-const TAB_TILE: Record<SettingsTab | "general", TileColor> = {
-  notify: "red", members: "purple", routines: "orange", parallel: "teal", commands: "gray", mcp: "indigo",
-  claude: "clay", slack: "blue", discord: "indigo", github: "gray", storage: "pink", version: "green", rules: "brown", account: "blue", general: "blue",
+/** Each section's icon color: neighbours in the list never share one. */
+const SECTION_COLOR: Record<SettingsTab | "general", SectionColor> = {
+  notify: "amber", members: "violet", routines: "orange", parallel: "sky", commands: "lime", mcp: "teal",
+  claude: "orange", slack: "pink", discord: "indigo", github: "neutral", storage: "sky", version: "lime", rules: "amber", account: "sky", general: "teal",
 };
 
 /** The sidebar's groups of sections (the account sits above them, as the connection card). */
@@ -4528,7 +4528,7 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
                         hoverStyle={on(k()) ? undefined : { backgroundColor: colors.glassHover }}
                         style={{ flexDirection: "row", alignItems: "center", gap: 9, height: 32, paddingHorizontal: 6, borderRadius: 8, borderCurve: "continuous", cursor: "default", ...(on(k()) ? selectedGlass() : {}) }}
                       >
-                        <SettingsTile icon={SETTINGS_TABS().find((t) => t[0] === k())![2]} color={TAB_TILE[k()]} />
+                        <SectionIcon icon={SETTINGS_TABS().find((t) => t[0] === k())![2]} color={SECTION_COLOR[k()]} />
                         <Text style={{ fontSize: 13, fontWeight: on(k()) ? "500" : "400", color: colors.text, numberOfLines: 1 }}>{SETTINGS_TABS().find((t) => t[0] === k())![1]}</Text>
                       </View>
                     )}
@@ -6688,7 +6688,7 @@ function PhoneSettings(props: { hub: Hub; push: Push; settings: Settings; onOpen
   const row = (s: PhoneSection, first: boolean, value?: () => string | undefined) => (
     <SetRow
       first={first}
-      leading={<SettingsTile icon={phoneSectionIcon(s)} color={TAB_TILE[s]} size={29} />}
+      leading={<SectionIcon icon={phoneSectionIcon(s)} color={SECTION_COLOR[s]} size={29} />}
       inset={57}
       label={phoneSectionTitle(s)}
       value={value?.()}
@@ -8438,16 +8438,21 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                     alignItems: "center",
                     gap: 8,
                     height: 38,
-                    paddingHorizontal: 16,
+                    // The arrow and the key take slots of one width, so the label is in the pill's centre. With no key, the
+                    // label's end gets a little more room than the arrow, whose glyph is inset in its box.
+                    paddingLeft: 14,
+                    paddingRight: touch ? 18 : 14,
                     ...clearGlassPill({ radius: 19, interactive: true, tone: unseen() ? "accent" : "neutral" }),
                   }}
                 >
-                  <Icon name="arrow-down" size={15} tint={unseen() ? "#ffffff" : colors.text} />
-                  <Text style={{ fontSize: 14, fontWeight: "600", color: unseen() ? "#ffffff" : colors.text }}>
-                    {unseen() ? L(`${unseen()} new messages`, `${unseen()} 条新消息`) : L("Back to bottom", "回到底部")}
+                  <View style={{ width: 16, alignItems: "center" }}>
+                    <Icon name="arrow-down" size={15} tint={unseen() ? glassAccentInk() : colors.text} />
+                  </View>
+                  <Text style={{ fontSize: 14, lineHeight: 20, fontWeight: "600", color: unseen() ? glassAccentInk() : colors.text }}>
+                    {unseen() ? L(`${unseen()} new ${unseen() === 1 ? "message" : "messages"}`, `${unseen()} 条新消息`) : L("Back to bottom", "回到底部")}
                   </Text>
                   <If when={!touch}>
-                    <Text style={{ fontSize: 12, color: unseen() ? "rgba(255,255,255,0.78)" : colors.faint }}>G</Text>
+                    <Text style={{ width: 16, textAlign: "center", fontSize: 12, lineHeight: 20, color: unseen() ? alpha(glassAccentInk(), 0.7) : colors.faint }}>G</Text>
                   </If>
                 </View>
               </View>
@@ -8546,7 +8551,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                     <Shader
                       testID="composer-sweep"
                       source={composerBeam}
-                      uniforms={{ radius: compactComposer() ? corner.composerCompact : corner.composer, tint: colors.info, duration: beamDuration / 1000, until: sweepUntil() }}
+                      uniforms={{ radius: compactComposer() ? corner.composerCompact : corner.composer, ...beamColors(isDark()), duration: beamDuration / 1000, until: sweepUntil() }}
                       style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none" }}
                     />
                   )}

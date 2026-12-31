@@ -50,7 +50,7 @@ export function clearGlassPill(opts: {
 
   if (material === "liquid") {
     if (tone === "accent" || tone === "danger") {
-      // The color is the glass's own tint. A fill of it over the glass reads as a flat, solid button.
+      // The color is the glass's own tint, as light as Merge's: the label carries the color (`glassAccentInk`).
       return {
         borderRadius: r,
         borderCurve: "circular",
@@ -60,7 +60,7 @@ export function clearGlassPill(opts: {
         glassEffect: interactive ? "regular interactive" : "regular",
         glassTintColor:
           tone === "accent"
-            ? dark ? "rgba(10, 132, 255, 0.72)" : "rgba(0, 122, 255, 0.78)"
+            ? dark ? "rgba(64, 156, 255, 0.28)" : "rgba(0, 122, 255, 0.18)"
             : dark ? "rgba(218, 54, 51, 0.72)" : "rgba(207, 34, 46, 0.78)",
       };
     }
@@ -81,14 +81,14 @@ export function clearGlassPill(opts: {
 
   if (material === "opaque") {
     const bg =
-      tone === "accent" ? (dark ? "#0a84ff" : "#007aff") // its label is white, which the theme's own fill is close to in dark
+      tone === "accent" ? (dark ? "#16304d" : "#dcebff") // the pale blue the glass comes to, under the same ink
         : tone === "danger" ? colors.danger
           : colors.popover;
     return {
       borderRadius: r,
       borderCurve: "circular",
       borderWidth: 1,
-      borderColor: tone === "neutral" ? colors.border : "transparent",
+      borderColor: tone === "neutral" ? colors.border : tone === "accent" ? alpha(glassAccentInk(), 0.28) : "transparent",
       backgroundColor: bg,
       boxShadow: dark
         ? "0 2px 10px rgba(0,0,0,0.45)"
@@ -99,7 +99,7 @@ export function clearGlassPill(opts: {
   // Earlier macOS/iOS, Web, Android 12+, Windows inline bars: frosted optical fallback with crisp specular rim
   const fallbackBg =
     tone === "accent"
-      ? dark ? "rgba(10, 132, 255, 0.72)" : "rgba(0, 122, 255, 0.78)"
+      ? dark ? "rgba(24, 58, 98, 0.66)" : "rgba(214, 232, 255, 0.72)"
       : tone === "danger"
         ? alpha(colors.danger, dark ? 0.72 : 0.78)
         : dark ? "rgba(14, 17, 23, 0.72)" : "rgba(255, 255, 255, 0.78)";
@@ -297,6 +297,9 @@ export function toastGlassSurface(radius = 18): ViewStyle {
 
 /** What a button is for; it decides the color of its glass. */
 type GlassButton = "primary" | "success" | "secondary" | "outline" | "ghost" | "danger" | "tinted";
+
+/** The label of a blue glass pill (new messages): the color itself over a light tint of it, as Merge's green. */
+export const glassAccentInk = (): string => (isDark() ? "#9ccbff" : "#0759b8");
 
 /** The label of the green button (Merge): the color itself over a light tint of it, not white on a solid block. */
 export const glassSuccessInk = (): string => (isDark() ? "#5fe3a1" : "#0b7a45");

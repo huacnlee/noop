@@ -61,6 +61,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  SquareTerminal,
   Sun,
   SunMoon,
   Terminal,
@@ -150,18 +151,32 @@ const ICONS = {
   "routine": CalendarClock,
   "key": KeyRound,
   "hash": Hash,
+  "square-terminal": SquareTerminal,
   "package": Package,
 } satisfies Record<string, string>;
 
 export type IconName = keyof typeof ICONS;
 
+/** The closed shapes of a section's icon that take the wash, by their place in the glyph. An icon not named here has none. */
+const WASHED: Partial<Record<IconName, number[]>> = {
+  "bell": [1], "users": [3], "routine": [5], "layers": [0], "square-terminal": [2], "components": [0, 1, 2, 3], "key": [0],
+  "chat": [0], "photos": [3], "package": [0], "scroll": [3], "user": [0], "globe": [0],
+};
+
+/** The glyph with a light wash of its own color inside those shapes. */
+export const washedGlyph = (name: IconName): string => {
+  const shapes = WASHED[name];
+  let i = -1;
+  return shapes ? ICONS[name].replace(/\/%3E/g, (end) => (shapes.includes(++i) ? ` fill='currentColor' fill-opacity='0.2'${end}` : end)) : ICONS[name];
+};
+
 /** Adaptive Lucide stroke weight (Nex convention): slightly heavier at small sizes so glyphs match SF Symbols optical weight. */
 const strokeFor = (size: number): number => (size <= 12 ? 2.25 : size <= 15 ? 2.0 : 1.75);
 
-/** An icon in `tint`; `weight` overrides the adaptive optical stroke width. */
-export function Icon(props: { name: IconName; size?: number; tint: string; weight?: number }) {
+/** An icon in `tint`; `weight` overrides the adaptive optical stroke width, `washed` fills its closed shapes lightly. */
+export function Icon(props: { name: IconName; size?: number; tint: string; weight?: number; washed?: boolean }) {
   const sz = () => props.size ?? 20;
   // The icon draws in the text color, which any element takes.
   const style = (): TextStyle => ({ pointerEvents: "none", color: props.tint });
-  return <SetIcon icon={ICONS[props.name]} size={sz()} strokeWidth={props.weight ?? strokeFor(sz())} style={style()} />;
+  return <SetIcon icon={props.washed ? washedGlyph(props.name) : ICONS[props.name]} size={sz()} strokeWidth={props.weight ?? strokeFor(sz())} style={style()} />;
 }
