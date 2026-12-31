@@ -7920,7 +7920,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       }
       if (!lit || sweepUntil() < 1e6) return;
       for (const id of composerSent) if (!outbox().some((o) => o.id === id && (o.state === "held" || o.state === "sending"))) composerSent.delete(id);
-      // Finish fading from where the light is now, and never cut short its first lap.
+      // Finish fading from where the light is now, and show for `beamDuration` at least.
       const now = (Date.now() - sweepStart) / 1000;
       const until = Math.max(now + 0.18 * beamDuration / 1000, beamDuration / 1000);
       sweepUntil.set(until);
@@ -8551,7 +8551,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                     <Shader
                       testID="composer-sweep"
                       source={composerBeam}
-                      uniforms={{ radius: compactComposer() ? corner.composerCompact : corner.composer, ...beamColors(isDark()), duration: beamDuration / 1000, until: sweepUntil() }}
+                      uniforms={{ radius: (compactComposer() ? corner.composerCompact : corner.composer) - Number(composerGlass().borderWidth ?? 0), ...beamColors(isDark()), duration: beamDuration / 1000, until: sweepUntil() }}
                       style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none" }}
                     />
                   )}
