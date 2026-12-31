@@ -563,12 +563,14 @@ export function Input(props: {
   /** Takes the keyboard focus once shown. */
   autoFocus?: boolean;
   testID?: string;
+  inputRef?: (r: InputRef) => void;
   accessibilityLabel?: string;
   /** Layout only (`flex`, a width): the look is the field's. */
   style?: ViewStyle;
 }): JSX.Element {
   return (
     <BaseInput
+      ref={props.inputRef}
       testID={props.testID}
       value={props.value}
       placeholder={props.placeholder}

@@ -472,6 +472,11 @@ export function PrsPage(props: {
   const overrideTarget = signal<"approved" | "changes_requested">("changes_requested");
   const overrideReason = signal("");
   const overrideDispatch = signal(true);
+  /** Apply was pressed on a Request Changes without a reason: the dialog asks for one once, and the next press goes on without. */
+  const overrideAsked = signal(false);
+  let overrideAskedAt = 0;
+  let overrideReasonRef: InputRef | undefined;
+  const reasonMissing = () => overrideAsked() && overrideTarget() === "changes_requested" && !overrideReason().trim();
 
   const snap = () => b.prs();
   // Single source of truth: follow Settings → GitHub repository list strictly (never pollute with stray PR repos)
@@ -762,6 +767,14 @@ export function PrsPage(props: {
     feedback.set(null);
     const status = untracked(overrideTarget);
     const reason = untracked(overrideReason).trim();
+    if (status === "changes_requested" && !reason && !untracked(overrideAsked)) {
+      overrideAsked.set(true);
+      overrideAskedAt = Date.now();
+      overrideReasonRef?.focus();
+      return;
+    }
+    // the second half of a double click is no answer to a question that has just come up
+    if (status === "changes_requested" && !reason && Date.now() - overrideAskedAt < 600) return;
     const dispatchFix = status === "changes_requested" && untracked(overrideDispatch);
     // 0ms non-blocking close + honest "Updating…" state until GitHub confirms (never fakes removal then snaps back)
     overrideOpen.set(false);
@@ -799,6 +812,7 @@ export function PrsPage(props: {
     overrideTarget.set(pr.reviewStatus === "approved" ? "changes_requested" : "approved");
     overrideReason.set("");
     overrideDispatch.set(pr.reviewStatus === "approved");
+    overrideAsked.set(false);
     overrideOpen.set(true);
   }
 
@@ -1799,8 +1813,17 @@ export function PrsPage(props: {
             />
           </View>
         </If>
+        <If when={overrideTarget() === "changes_requested" && !!pr().ownerAccepted}>
+          <View testID="pr-override-accepted" style={{ flexDirection: "row", gap: 8 }}>
+            <View style={{ paddingTop: usesFormSheet ? 3 : 2 }}><Icon name="alert-triangle" size={14} weight={2} tint={colors.warn} /></View>
+            <Text style={{ flex: 1, fontSize: usesFormSheet ? 14 : 13, lineHeight: usesFormSheet ? 20 : 18, color: colors.text }}>
+              {L(`This commit was approved on your answer to ${pr().ownerAccepted?.id}. Nothing was pushed since.`, `这个提交已按你在 ${pr().ownerAccepted?.id} 的回答通过，之后没有新提交。`)}
+            </Text>
+          </View>
+        </If>
         <If when={usesFormSheet} else={
           <Input
+            inputRef={(r) => { overrideReasonRef = r; }}
             testID="pr-override-reason"
             value={overrideReason()}
             onChange={overrideReason.set}
@@ -1808,6 +1831,7 @@ export function PrsPage(props: {
           />
         }>
           <BaseInput
+            ref={(r) => { overrideReasonRef = r; }}
             testID="pr-override-reason"
             value={overrideReason()}
             onChange={({ value }) => overrideReason.set(value)}
@@ -1818,6 +1842,13 @@ export function PrsPage(props: {
             class={fieldHint}
             style={{ ...fieldBox(), minHeight: 48, borderWidth: 0, color: colors.text, fontSize: 16, lineHeight: 22 }}
           />
+        </If>
+        <If when={reasonMissing()}>
+          <Text testID="pr-override-no-reason" accessibilityLiveRegion="polite" style={{ fontSize: usesFormSheet ? 14 : 13, lineHeight: usesFormSheet ? 20 : 18, color: colors.warn }}>
+            {overrideDispatch()
+              ? L("No reason yet. One sentence is enough, or the agent has to ask you. Press again to go on without it.", "还没写原因。写一句就行，否则 Agent 还得回来问你。不想写就再点一次。")
+              : L("No reason yet, so the author will not know what to change. Press again to go on without it.", "还没写原因，作者会不知道要改什么。不想写就再点一次。")}
+          </Text>
         </If>
         <If when={overrideTarget() === "changes_requested"}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -1863,7 +1894,7 @@ export function PrsPage(props: {
           title={L("Override review", "改判评审状态")}
           action={{
             testID: "pr-override-confirm",
-            label: L("Apply", "确认"),
+            label: reasonMissing() ? L("Skip", "不写") : L("Apply", "确认"),
             tone: overrideTarget() === "approved" ? "success" : undefined,
             disabled: held(),
             onPress: () => void submitOverride(pr()),
@@ -2748,7 +2779,7 @@ export function PrsPage(props: {
                     pill
                     glass
                     variant={overrideTarget() === "approved" ? "success" : "primary"}
-                    label={L("Apply", "确认改判")}
+                    label={reasonMissing() ? L("Go on without a reason", "不写原因，继续") : L("Apply", "确认改判")}
                     disabled={held()}
                     onPress={() => void submitOverride(pr())}
                   />

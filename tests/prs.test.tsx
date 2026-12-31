@@ -619,6 +619,41 @@ describe("Pull Requests workspace in the app", () => {
   });
 });
 
+describe("Request Changes without a reason", () => {
+  for (const platform of ["macos", "ios"] as const) {
+    test(`asks for one once, and names the card the commit was accepted on (${platform})`, async () => {
+      const phone = platform === "ios";
+      const app = await open("../App.tsx", { network: {}, platform, ...(phone ? { width: 390, height: 844 } : { width: 1280, height: 820 }) });
+      const shot = async (name: string) => { if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/${name}-${platform}.png`); };
+      await app.waitFor("id:try-demo");
+      await app.press("id:try-demo");
+      if (phone) { await app.waitFor("label:Menu"); await app.press("label:Menu"); }
+      await app.waitFor("id:sidebar-prs");
+      await app.press("id:sidebar-prs");
+      await app.waitFor("id:pr-row-longbridge-nsh-8625");
+      await app.press("id:pr-row-longbridge-nsh-8625");
+      await app.waitFor("id:pr-more-btn");
+      await app.press("id:pr-more-btn");
+      await app.waitFor("id:pr-override-btn");
+      await app.press("id:pr-override-btn");
+      await app.waitFor("id:pr-override-accepted");
+      expect(app.shows("id:pr-override-no-reason")).toBe(false);
+      await shot("override-open");
+      await app.press("id:pr-override-confirm");
+      await app.waitFor("id:pr-override-no-reason");
+      expect(app.shows("id:pr-override-confirm")).toBe(true);
+      await shot("override-asks");
+      // a reason takes the question away; blanks are none
+      await app.type("id:pr-override-reason", "  ");
+      expect(app.shows("id:pr-override-no-reason")).toBe(true);
+      await app.type("id:pr-override-reason", "Slower on Android 16");
+      await app.waitUntil(() => !app.shows("id:pr-override-no-reason"));
+      await app.press("id:pr-override-confirm");
+      await app.waitUntil(() => !app.shows("id:pr-override-confirm"));
+    });
+  }
+});
+
 describe("Pull requests under a message", () => {
   const demo = async (options: Parameters<typeof open>[1]) => {
     const app = await open("../App.tsx", { network: {}, ...options });
@@ -671,6 +706,12 @@ describe("Pull requests under a message", () => {
     await app.waitFor("id:pr-override-btn");
     await app.press("id:pr-override-btn");
     await app.waitFor("id:pr-override-confirm");
+    // no reason yet: the first press asks for one and changes nothing, the second goes on without
+    await app.press("id:pr-override-confirm");
+    await app.waitFor("id:pr-override-no-reason");
+    await app.press("id:pr-override-confirm"); // a double click's second half
+    expect(app.shows("id:pr-override-no-reason")).toBe(true);
+    await new Promise((done) => setTimeout(done, 700));
     await app.press("id:pr-override-confirm");
     await app.waitFor("text:Making the changes…");
     await app.press("Back to Channel");

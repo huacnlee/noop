@@ -146,6 +146,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           matchesHead: true,
         },
         ledgerPath: "reviews/longbridge__nsh#8625.md",
+        ownerAccepted: { id: "D-0042", at: iso(40) },
         latestReview: { author: "huacnlee", state: "APPROVED", body: "✅ LGTM: verified on Android 14 & 16 emulators, no API change.", at: iso(25) },
         discussions: [
           {
@@ -866,6 +867,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           ...x,
           reviewStatus: nextStatus,
           reviewSource: "owner",
+          ownerAccepted: undefined,
           reviewStale: false,
           staleRcDays: 0,
           ledger: { date: iso(0).slice(0, 10), headSha: x.headSha.slice(0, 9), verdict: nextStatus === "approved" ? "approve" : "changes_requested", summary: reason || `Owner override: ${nextStatus}`, ownerOverride: true, matchesHead: true },
