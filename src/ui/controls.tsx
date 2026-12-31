@@ -11,7 +11,7 @@ import type { InputRef, JSX, ViewStyle } from "nsh";
 import { signal, Text, View } from "nsh";
 import { Input as BaseInput, NumberInput as BaseNumberInput, OtpInput, type OtpInputRef, Switch as BaseSwitch } from "nsh/base";
 import { Icon, type IconName } from "./icons";
-import { glassSuccessInk, hasLiquidGlass, liquidGlassButton } from "./glass";
+import { glassSuccessInk, hasLiquidGlass, liquidGlassButton, sendGlass } from "./glass";
 import { alpha, colors, fieldFocus, focusRing, isDark, motion, tints } from "./theme";
 import { controlFont, controlMetrics, corner, duration, edge, fill, font, leading, press as give, size, space, touch } from "./tokens";
 import { follow, Spinner } from "./index";
@@ -233,7 +233,10 @@ export function IconButton(props: {
   const sm = () => props.size === "sm";
   // the same scale, fills, corner and press as `Button` (gpui-kit's icon-only button): a square of the size's height
   const m = () => metrics(sm());
-  const box = () => (primary() ? size.send : m().height);
+  // The send button is a circle inside the room `size.send` takes. The glass is on the pressable view itself, since
+  // interactive glass takes the touches that land on it.
+  const box = () => (primary() ? (touch ? 32 : 28) : m().height);
+  const around = () => (primary() ? (size.send - box()) / 2 : 0);
   const glyph = () => m().icon;
   const over = signal(false);
   const showTip = () => !touch && props.tooltip !== false;
@@ -249,31 +252,31 @@ export function IconButton(props: {
       onMouseEnter={() => over.set(true)}
       onMouseLeave={() => over.set(false)}
       tooltip={showTip() ? <Tooltip label={props.label} shortcut={props.shortcut} /> : undefined}
-      hoverStyle={props.disabled ? undefined : primary() ? { opacity: 0.88 } : wash(fill.ghostHover)}
-      activeStyle={props.disabled ? undefined : { ...(primary() ? { opacity: 0.78 } : wash(fill.ghostPress)), transform: [{ scale: give.control }] }}
-      focusVisibleStyle={focusRing()}
+      hitSlop={around()}
+      hoverStyle={props.disabled ? undefined : primary() ? (hasLiquidGlass ? undefined : { opacity: 0.88 }) : wash(fill.ghostHover)}
+      activeStyle={props.disabled ? undefined : { ...(primary() ? (hasLiquidGlass ? {} : { opacity: 0.78 }) : wash(fill.ghostPress)), transform: [{ scale: give.control }] }}
+      focusVisibleStyle={focusRing(0, primary())}
       style={{
         width: box(),
         height: box(),
+        margin: around(),
         flexShrink: 0,
         alignItems: "center",
         justifyContent: "center",
         borderRadius: primary() ? box() / 2 : corner.control,
-        borderCurve: "continuous",
-        borderWidth: 1,
+        borderCurve: primary() ? "circular" : "continuous",
+        borderWidth: primary() ? 0 : 1,
         borderColor: "transparent",
         opacity: props.disabled ? DISABLED : 1,
         cursor: "default",
         transitionProperty: "background-color, opacity, transform",
         transitionDuration: duration.settle,
         transitionTimingFunction: "ease-out",
-        ...(props.selected && !primary() ? wash(fill.selected) : {}),
+        ...(primary() ? sendGlass(!!props.disabled) : props.selected ? wash(fill.selected) : {}),
       }}
     >
       <If when={primary()} else={<Glyph name={props.icon} size={glyph()} tint={tint()} pop={props.pop !== false} />}>
-        <View style={{ width: touch ? 32 : 28, height: touch ? 32 : 28, borderRadius: touch ? 16 : 14, alignItems: "center", justifyContent: "center", backgroundColor: colors.accentFill }}>
-          <Icon name={props.icon} size={touch ? 18 : 16} tint={colors.onAccent} />
-        </View>
+        <Icon name={props.icon} size={touch ? 18 : 16} tint={colors.onAccent} />
       </If>
     </View>
   );

@@ -422,7 +422,8 @@ describe("Pull Requests workspace in the app", () => {
       await app.type("id:pr-composer-input", "One\nTwo\nThree");
       expect(app.layout("id:pr-composer")!.height).toBeGreaterThan(rest);
       const end = (id: string) => { const b = app.layout(id)!; return b.y + b.height; };
-      expect(end("id:pr-composer-input")).toBe(end("id:pr-composer-send"));
+      // the button is the circle alone: the room around it (6 on touch, 4 with a pointer) lines up with the field
+      expect(end("id:pr-composer-input")).toBe(end("id:pr-composer-send") + (phone ? 6 : 4));
     });
   }
 

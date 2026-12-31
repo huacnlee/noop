@@ -1,6 +1,6 @@
 /** The entry `glass.test.tsx` opens: the styles of the surfaces that float over a conversation, of the Merge button and of a menu, for each material. */
 import { mount, Text, View } from "nsh";
-import { clearComposerGlass, clearGlassPill, liquidGlassButton, type FloatingMaterial } from "../../src/ui/glass";
+import { clearComposerGlass, clearGlassPill, liquidGlassButton, sendGlass, type FloatingMaterial } from "../../src/ui/glass";
 import { menuPopup } from "../../src/ui/menu";
 
 const styles = (m: FloatingMaterial) => ({
@@ -15,7 +15,7 @@ const styles = (m: FloatingMaterial) => ({
 
 mount(() => (
   <View>
-    <Text testID="liquid">{JSON.stringify(styles("liquid"))}</Text>
+    <Text testID="liquid">{JSON.stringify({ ...styles("liquid"), "send": sendGlass(false, "liquid"), "send, empty": sendGlass(true, "liquid") })}</Text>
     <Text testID="blur">{JSON.stringify(styles("blur"))}</Text>
     <Text testID="menu">{JSON.stringify({ liquid: menuPopup(true), fallback: menuPopup(false) })}</Text>
   </View>

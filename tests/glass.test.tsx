@@ -21,7 +21,7 @@ for (const colorScheme of ["dark", "light"] as const) describe(`the composer, pi
   test("Liquid Glass shows through a tint, with no fill over it", async () => {
     const app = await open("./fixtures/glass.tsx", { platform: "ios", colorScheme });
     const styles: Styles = JSON.parse(app.texts("id:liquid")[0]);
-    expect(Object.keys(styles)).toHaveLength(7);
+    expect(Object.keys(styles)).toHaveLength(9);
     for (const [name, style] of Object.entries(styles)) {
       expect([name, style.backgroundColor]).toEqual([name, "transparent"]);
       expect([name, /^(regular|clear)( interactive)?$/.test(style.glassEffect ?? "")]).toEqual([name, true]);
