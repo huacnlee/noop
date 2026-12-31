@@ -1179,6 +1179,10 @@ test("runsCheckHere: the host that parked a wait runs its check; the primary run
   expect(runsCheckHere(mac, "lb", true, "linux")).toBe(false); // macOS path: the primary can't answer it
   expect(runsCheckHere({ host_caps: "host:mbp", wait_check: "gh pr checks 1 -R o/r" }, "lb", true, "linux")).toBe(true);
   expect(runsCheckHere({ host_caps: "host:mbp", wait_check: "gh pr checks 1 -R o/r" }, "win", false, "linux")).toBe(false);
+  for (const wait_check of ["python ~/.noop/work/T-1-logs/idle.py", "python $TMPDIR/idle.py", 'test -f "${TMPDIR}/done"', "grep -q DONE /tmp/T-1.log"]) {
+    expect([wait_check, runsCheckHere({ host_caps: "host:mbp", wait_check }, "mbp", false, "linux")]).toEqual([wait_check, true]);
+    expect([wait_check, runsCheckHere({ host_caps: "host:mbp", wait_check }, "lb", true, "linux")]).toEqual([wait_check, false]);
+  }
   const drive = { host_caps: "os:windows,host:win", wait_check: "python C:/Users/me/idlecheck.py" };
   expect(runsCheckHere(drive, "win", false, "windows")).toBe(true);
   expect(runsCheckHere(drive, "lb", true, "linux")).toBe(false);
