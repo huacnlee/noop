@@ -33,6 +33,10 @@ const W = mkdtempSync(join(tmpdir(), "hub-test-"));
 process.env.NOOP_HOME = join(W, "home");
 process.env.HUB_DATA = join(W, "data");
 process.env.HUB_SYNC = "local";
+// Test repos follow their own .gitignore only: an owner whose global one lists `build` had d6a7b00 refused, because
+// archiveWork rightly left out the ignored file its test expects back.
+const n = Number(process.env.GIT_CONFIG_COUNT) || 0;
+Object.assign(process.env, { GIT_CONFIG_COUNT: `${n + 1}`, [`GIT_CONFIG_KEY_${n}`]: "core.excludesFile", [`GIT_CONFIG_VALUE_${n}`]: "/dev/null" });
 
 // Core and sync refuse test imports unless this isolation setup ran first.
 (globalThis as any)[Symbol.for("noop.test.isolated")] = true;
