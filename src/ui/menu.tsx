@@ -17,13 +17,13 @@ const ios = platform.os === "ios";
 /**
  * The popup of a menu:
  * - iOS 26+: bare native Liquid Glass (`menuGlass`).
- * - macOS 26+: Nex-style frosted Liquid Glass (`glassEffect: "regular"` + calibrated wash + crisp specular rim).
+ * - macOS 26+: Nex-style frosted Liquid Glass (`glassEffect: "regular"` + tint) with a hairline edge and a drop shadow of its own.
  * - Windows / Linux / earlier OSes: crisp opaque/frosted fallback with refined contact shadow.
  */
-export const menuPopup = (): ViewStyle => {
+export const menuPopup = (liquidMac = isLiquidMac): ViewStyle => {
   if (ios) return { minWidth: 196, padding: space.sm, ...menuGlass(colors.surface, corner.sheet) };
   const dark = isDark();
-  if (isLiquidMac) {
+  if (liquidMac) {
     return {
       minWidth: 148,
       padding: 5,
@@ -31,7 +31,12 @@ export const menuPopup = (): ViewStyle => {
       borderCurve: "continuous",
       borderWidth: 0,
       backgroundColor: "transparent",
-      boxShadow: "none",
+      // The glass draws no shadow in a popup's window, so without this the menu lies flat on the page. One hairline and one
+      // faint lift, as Nex puts under glass: a heavier shadow, or a light line outside the edge, shows through it as dirt.
+      // The dark appearance's light edge is therefore an inset, drawn over the glass.
+      boxShadow: dark
+        ? "0 0 0 0.5px rgba(0,0,0,0.48), 0 6px 20px rgba(0,0,0,0.42), inset 0 0 0 0.5px rgba(255,255,255,0.14)"
+        : "0 0 0 0.5px rgba(0,0,0,0.16), 0 6px 20px rgba(0,0,0,0.1)",
       glassEffect: "regular",
       glassTintColor: dark ? "rgba(24, 28, 36, 0.42)" : "rgba(255, 255, 255, 0.34)",
       backdropFilter: "blur(24px) saturate(1.6)",

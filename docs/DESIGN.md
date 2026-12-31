@@ -112,6 +112,8 @@ legible. When a change here and the code disagree, fix one of them in the same c
   12 pt `detail` under it, `right` for a shortcut or a value, and a choice's check on the trailing side (`checked`).
 - A group inside a menu takes a `MenuLabel` title and is parted from the next by a `MenuSep`.
 - A custom menu that cannot use `MenuRow` (the account menu's segments) takes its measures from `menuRow`.
+- On macOS 26+ the menu is glass with no fill, and it draws its own hairline and a faint shadow (`menuPopup`): a popup's
+  window has no shadow, so without them the menu lies flat on a white page. `tests/glass.test.tsx` holds it.
 - A menu never lays out the choices of a submenu in itself: the row shows the current value and a chevron, and the choices
   open from it (the account menu's language). Appearance is the exception, as it is one short control: segments.
 - On iOS the account menu is the system's glass sheet. What lies on it is a wash of the text color (`Section` and

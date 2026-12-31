@@ -15,7 +15,7 @@ const alphaOf = (color?: string | null): number => {
   return /^#[0-9a-f]{8}$/i.test(color) ? Number.parseInt(color.slice(7), 16) / 255 : 1;
 };
 
-type Styles = Record<string, { backgroundColor?: string; backdropFilter?: string; glassEffect?: string; glassTintColor?: string }>;
+type Styles = Record<string, { backgroundColor?: string; backdropFilter?: string; boxShadow?: string; glassEffect?: string; glassTintColor?: string }>;
 
 for (const colorScheme of ["dark", "light"] as const) describe(`the composer, pills and Merge are glass (${colorScheme})`, () => {
   test("Liquid Glass shows through a tint, with no fill over it", async () => {
@@ -36,6 +36,18 @@ for (const colorScheme of ["dark", "light"] as const) describe(`the composer, pi
     for (const [name, style] of Object.entries(styles)) {
       expect([name, /blur\(/.test(style.backdropFilter ?? "")]).toEqual([name, true]);
       expect([name, alphaOf(style.backgroundColor) <= MAX_BLUR_FILL]).toEqual([name, true]);
+    }
+  });
+
+  test("a desktop menu has an edge and a lift, on glass too", async () => {
+    const app = await open("./fixtures/glass.tsx", { platform: "macos", colorScheme, height: 4000 }); // its text is below the long ones
+    const styles: Styles = JSON.parse(app.texts("id:menu")[0]);
+    expect(styles.liquid.glassEffect).toBe("regular");
+    expect(styles.liquid.backgroundColor).toBe("transparent");
+    for (const [name, style] of Object.entries(styles)) {
+      // One layer draws the edge, another, blurred, lifts the menu off the page.
+      expect([name, /^0 0 (0 0\.5|1)px /.test(style.boxShadow ?? "")]).toEqual([name, true]);
+      expect([name, /, 0 \d+px [1-9]\d+px /.test(style.boxShadow ?? "")]).toEqual([name, true]);
     }
   });
 
