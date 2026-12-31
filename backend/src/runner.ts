@@ -14,7 +14,7 @@ import {
   type Cfg, type PlanItem, HOME_DIR, L, P, ROOT, agentActivity, agentName, atFollowupLimit, precedents, readPolicies, readMemory, readIf, unshim, readTail, recentJournal, signature,
   promptStdin, DEFAULT_CLAUDE_MODEL,
 } from "./core";
-import { claudeDisallowed } from "./gates";
+import { approvalPrompt, claudeDisallowed } from "./gates";
 import { mergePrompt } from "./merge";
 import { channelPrompt } from "./channels";
 import { claudeMcpConfig, codexMcpLaunch, mcpServers, usableMcp, withOAuth } from "../../src/state/mcp-servers";
@@ -31,6 +31,8 @@ export type Result = {
   wait_kind?: "human" | "ci" | "event";
   wait_reason?: WaitReason;
   wait_until?: string;
+  /** An approved task that needs another machine continues there (backend/src/waits.ts `moveTarget`). */
+  move_to?: string;
   summary: string;
   question?: string;
   options?: string[];
@@ -159,6 +161,8 @@ Working directory: ${workspaceNote(meta, ROOT)}   Host capabilities: ${meta.host
 Priority: ${meta.priority}   Source: ${meta.source}
 
 ${body}
+
+${approvalPrompt(meta.gate_override)}
 
 ${RESULT_SPEC()}${atFollowupLimit(meta, cfg) ? FOLLOWUP_LIMIT_NOTE : ""}`;
 }
