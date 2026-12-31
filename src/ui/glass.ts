@@ -302,8 +302,8 @@ type GlassButton = "primary" | "success" | "secondary" | "outline" | "ghost" | "
 export const glassSuccessInk = (): string => (isDark() ? "#5fe3a1" : "#0b7a45");
 
 /**
- * The composer's round send button: black glass, white in the dark appearance. The color is the glass's tint alone. At 0.8
- * the arrow, in the page's color, keeps a contrast of about 9:1 or more over any message, and the material still shows.
+ * The composer's round send button: black glass, white in the dark appearance. The color is the glass's tint alone. It is
+ * pure black (white) at 0.88: at 0.8 the white composer behind turns it dark gray. The material's rim still shows.
  * Where there is no Liquid Glass it is the solid circle it always was.
  */
 export function sendGlass(disabled = false, material = floatingMaterial): ViewStyle {
@@ -312,7 +312,7 @@ export function sendGlass(disabled = false, material = floatingMaterial): ViewSt
     backgroundColor: "transparent",
     boxShadow: "none",
     glassEffect: disabled ? "regular" : "regular interactive",
-    glassTintColor: isDark() ? "rgba(230, 237, 243, 0.80)" : "rgba(24, 26, 31, 0.80)",
+    glassTintColor: isDark() ? "rgba(255, 255, 255, 0.88)" : "rgba(0, 0, 0, 0.88)",
   };
 }
 
