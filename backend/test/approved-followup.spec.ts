@@ -49,7 +49,7 @@ const cases: Record<string, string> = {
     const child = readDoc(list(P("tasks", "inbox"))[0]);
     assert.equal(child.meta.parent, "T-9701");
     assert.equal(child.meta.gate_override, undefined);
-    writeDoc(file("inbox", child.meta.id), { ...child.meta, planned: "yes" }, child.body);
+    writeDoc(file("inbox", child.meta.id), { ...child.meta, planned: "yes", cli: "bun" }, child.body); // CI has no claude to default to
     await run({ status: "done", summary: "stopped" });
     assert.equal(prompts.length, 2, "the followup did not run");
     assert.match(prompts[1], /holds no owner approval, so these commands are refused before they run, on every machine: .*cargo publish/);
