@@ -97,6 +97,7 @@ test("any other end of a turn still waits for the background command", async () 
 test("only a limit counts as a used-up account", () => {
   expect(accountSpent(spentResult)).toBe(true);
   expect(accountSpent({ ...spentResult, api_error_status: 500 })).toBe(false);
+  expect(accountSpent({ ...spentResult, result: "Server is temporarily limiting requests (not your usage limit)" })).toBe(false);
   expect(accountSpent({ type: "result", is_error: false })).toBe(false);
   expect(accountSpent({ type: "assistant" })).toBe(false);
 });
