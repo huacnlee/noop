@@ -1130,16 +1130,16 @@ export function PrsPage(props: {
     >
       {/* Compact filter + repo/search toolbar — zero redundant summary noise */}
       <View style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: 8, gap: 8 }}>
-        {/* Nex-style Liquid Glass capsule Segmented TabBar (Mergeable first, remembers last tab) */}
+        {/* Nex-style Liquid Glass capsule Segmented TabBar (Ready first, remembers last tab) */}
         <Segmented<PrFilter>
           fill
           accessibilityLabel={L("Filter pull requests", "筛选 PR")}
           value={filter()}
           onChange={pickFilter}
           options={[
-            { value: "ready", label: L("Mergeable", "可合并"), count: counts().ready, testID: "prs-filter-ready" },
+            { value: "ready", label: L("Ready", "可合并"), count: counts().ready, testID: "prs-filter-ready" },
             { value: "conflicts", label: L("Conflicts", "冲突"), count: counts().conflicts, testID: "prs-filter-conflicts" },
-            { value: "changes", label: L("Changes", "待修改"), count: counts().changes, testID: "prs-filter-changes" },
+            { value: "changes", label: L("To fix", "待修改"), count: counts().changes, testID: "prs-filter-changes" },
             { value: "pending", label: L("Review", "待审"), count: counts().pending, testID: "prs-filter-pending" },
           ]}
         />
