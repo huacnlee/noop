@@ -1,3 +1,4 @@
-- Liquid Glass is back: the message box and the new-messages button show the system's glass again instead of a flat color, on iPhone, iPad and Mac.
-- A lighter Merge button: Merge is now green glass, in a conversation, on the pull request page and in its confirmation.
-- Easier to read in the dark: the message box is tinted a little more, so messages passing behind it do not compete with what you type.
+- A cleaner Settings: every section has a line icon in its own color, and on Mac a new General page opens first, with the app's version and its update button.
+- Clearer glass: the new-messages button is light glass with a blue label, the send button is black glass, and a crisp line of light runs around the message box while a message is on its way.
+- On Mac, menus have their edge and shadow back, so they stand out from the page behind them.
+- Shorter tab names over the pull request list: Ready and To fix.
