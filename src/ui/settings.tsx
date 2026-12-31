@@ -198,7 +198,6 @@ const sectionColors = {
   teal: "agent-6",
   pink: "agent-7",
   indigo: "agent-8",
-  neutral: "foreground",
 } as const;
 export type SectionColor = keyof typeof sectionColors;
 

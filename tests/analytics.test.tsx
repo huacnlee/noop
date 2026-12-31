@@ -29,7 +29,7 @@ test("screens are batched until the app goes to the background, with no hub data
   });
   await app.press("id:user-menu");
   await app.press("id:settings");
-  await app.waitFor("id:settings-tab-account");
+  await app.waitFor("id:settings-tab-general");
   // Nothing is sent while the app is in use: one request per batch, not per screen.
   expect(bodies).toHaveLength(0);
 

@@ -197,10 +197,10 @@ describe("login", () => {
     await app.waitFor("id:show-private");
     expect(app.shows("example")).toBe(false);
     expect(app.shows("203.0")).toBe(false);
-    expect(app.count("text:****")).toBeGreaterThanOrEqual(3); // sidebar tile, account row, allow-list row
+    expect(app.count("text:****")).toBeGreaterThanOrEqual(2); // account row, allow-list row
     await app.press("id:show-private");
     await app.waitFor("text:noop.example.io");
-    expect(app.count("text:noop.example.io")).toBe(2);
+    expect(app.count("text:noop.example.io")).toBe(1);
     expect(app.shows("text:203.0.113.7")).toBe(true);
     expect(app.storage()["hub.showPrivate"]).toBe("1");
     await app.press("id:show-private");
@@ -218,11 +218,14 @@ describe("login", () => {
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.waitFor("id:settings-tab-members");
-    expect(app.shows("id:settings-conn")).toBe(true);
-    await app.type("id:settings-search", "language");
-    await app.waitUntil(() => !app.shows("id:settings-tab-members"));
-    expect(app.shows("id:settings-tab-account")).toBe(true);
-    await app.clear("id:settings-search");
+    expect(app.accessibility("id:settings-tab-general")?.selected).toBe(true); // the first section, open at once
+    for (const word of ["language", "version", "sponsor"]) {
+      await app.type("id:settings-search", word);
+      await app.waitUntil(() => !app.shows("id:settings-tab-members"));
+      expect(app.shows("id:settings-tab-general")).toBe(true);
+      await app.clear("id:settings-search");
+      await app.waitFor("id:settings-tab-members");
+    }
     await app.type("id:settings-search", "routines");
     await app.waitFor("id:settings-tab-routines");
     expect(app.shows("id:settings-tab-account")).toBe(false);
@@ -1292,7 +1295,6 @@ describe("channel", () => {
     });
     await app.press("id:user-menu");
     await app.press("id:settings");
-    await app.press("id:settings-tab-version");
     await app.waitFor("Update shell to 0.3.19", { timeout: 15000 });
     expect(calls).toEqual(["package-check", "package-download", "shell-check"]);
     expect(downloads).toBe(0);
@@ -1322,7 +1324,6 @@ describe("channel", () => {
     expect(app.count("id:primary-linux-box")).toBe(1); // marked on its page, not in the sidebar
     await app.press("id:user-menu");
     await app.press("id:settings");
-    await app.press("id:settings-tab-version");
     await app.waitFor("id:version-linux-box");
     await app.waitFor("id:primary-linux-box");
     app.onDialog((d) => (d.title === "Update all machines?" ? "Cancel" : null));
@@ -1391,7 +1392,6 @@ describe("channel", () => {
     });
     await app.press("id:user-menu");
     await app.press("id:settings");
-    await app.press("id:settings-tab-version");
     app.onDialog((d) => (d.title === "Update all machines?" ? "Update" : null));
     await app.press("id:update-fleet");
     await app.waitFor("id:update-fleet-error");
@@ -1415,7 +1415,6 @@ describe("channel", () => {
     });
     await app.press("id:user-menu");
     await app.press("id:settings");
-    await app.press("id:settings-tab-version");
     await app.waitFor("等 1 个任务跑完后重启…");
     expect(app.shows("Updated to abc1234")).toBe(true);
     expect(app.shows("Waiting for a reply…")).toBe(true);
@@ -3844,10 +3843,12 @@ describe("commands", () => {
     await app.waitUntil(() => puts.length === 2);
     expect(puts[1]).toEqual({ discord: { daily_limit: 0 } });
     await app.waitFor("text:@noop-bot · 1 server");
+    await app.waitUntil(() => !app.shows("id:settings-toast")); // the saved toast covers the corner this row is in
     await app.press(`id:discord-add-${G}`);
     await app.press(`id:discord-add-${HELP}`);
     await app.waitUntil(() => puts.length === 3);
     expect(puts[2]).toEqual({ discord: { guilds: [{ id: G, name: "NSH Community", channels: [HELP] }] } });
+    await app.waitUntil(() => !app.shows("id:settings-toast"));
     await app.press(`id:discord-add-${G}`);
     await app.press(`id:discord-add-${FORUM}`);
     await app.waitUntil(() => puts.length === 4);

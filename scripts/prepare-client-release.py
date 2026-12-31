@@ -32,3 +32,7 @@ if args.channel == 'store':
     }
 path.write_text(json.dumps(config, indent=2) + '\n')
 (args.app / 'version.ts').write_text(f'export const CLIENT_VERSION = "{args.version}";\n')
+# What the app may show depends on the store it ships in (src/settings/sponsor.tsx).
+(args.app / 'release-channel.ts').write_text(
+    '/** The channel this app was built for; `scripts/prepare-client-release.py` writes it. "store": the App Store builds. */\n'
+    f'export const RELEASE_CHANNEL: "direct" | "store" = "{args.channel}";\n')

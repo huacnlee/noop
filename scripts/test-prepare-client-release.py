@@ -24,6 +24,7 @@ class ReleaseMetadataTest(unittest.TestCase):
                 endpoint = 'store-latest.json' if channel == 'store' else '/direct/latest.json'
                 self.assertTrue(config['updater']['url'].endswith(endpoint))
                 self.assertIn('"1.0.1"', (app / 'version.ts').read_text())
+                self.assertIn(f'= "{channel}";', (app / 'release-channel.ts').read_text())
                 sandboxed = config.get('macos', {}).get('entitlements', {}).get('com.apple.security.app-sandbox', False)
                 self.assertEqual(sandboxed, channel == 'store')
                 (app / 'nsh.json').write_text(json.dumps(original))

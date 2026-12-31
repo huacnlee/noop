@@ -29,6 +29,7 @@ import {
   GitPullRequestDraft,
   Globe,
   Hash,
+  Heart,
   Image,
   TableOfContents,
   Images,
@@ -151,6 +152,7 @@ const ICONS = {
   "routine": CalendarClock,
   "key": KeyRound,
   "hash": Hash,
+  "heart": Heart,
   "square-terminal": SquareTerminal,
   "package": Package,
 } satisfies Record<string, string>;
@@ -160,7 +162,7 @@ export type IconName = keyof typeof ICONS;
 /** The closed shapes of a section's icon that take the wash, by their place in the glyph. An icon not named here has none. */
 const WASHED: Partial<Record<IconName, number[]>> = {
   "bell": [1], "users": [3], "routine": [5], "layers": [0], "square-terminal": [2], "components": [0, 1, 2, 3], "key": [0],
-  "chat": [0], "photos": [3], "package": [0], "scroll": [3], "user": [0], "globe": [0],
+  "chat": [0], "photos": [3], "package": [0], "scroll": [3], "user": [0], "globe": [0], "heart": [0], "settings": [0],
 };
 
 /** The glyph with a light wash of its own color inside those shapes. */

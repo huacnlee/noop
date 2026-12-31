@@ -61,11 +61,13 @@ type MenuButtonItem = { id: string; label: string; icon?: string; disabled?: boo
 type MenuButtonProps = { testID?: string; accessibilityLabel?: string; title?: string; items: MenuButtonItem[]; onSelect: (event: { id: string }) => void; style?: ViewStyle; children?: JSX.Element };
 const MenuButton = (nshBase as { MenuButton?: (props: MenuButtonProps) => JSX.Element }).MenuButton;
 import { createSettingsToast, SettingsToast } from "./src/settings/settings-toast";
+import { canSponsor, SponsorCard, SponsorPage } from "./src/settings/sponsor";
 import { agentDisplayName, avatarOf } from "./src/state/avatars";
 import { badgeCount } from "./src/state/badge";
 import { attachmentName, docTitle, isDoc, isImage, recentDocs } from "./src/state/files";
 import logoDark from "./assets/logo/logo-dark.png";
 import logoLight from "./assets/logo/logo-light.png";
+import appIcon from "./assets/icon/icon-80.png";
 import { parseHubMarkdown, wideTables } from "./src/state/markdown";
 import { dialogLayer, layers, showAlert } from "./src/state/layers";
 import { VIDEO } from "./src/state/markdown-media";
@@ -3224,6 +3226,7 @@ function Sidebar(props: {
   machine: () => string | null;
   onMachine: (host: string) => void;
   onSettings: () => void;
+  onSponsor: () => void;
   onRules: () => void;
   prs: () => boolean;
   onPrs: () => void;
@@ -3418,7 +3421,7 @@ function Sidebar(props: {
         }}
       >
         <View style={{ flex: 1, minWidth: 0 }}>
-          <UserMenu hub={props.hub} onSettings={props.onSettings} onRules={props.onRules} reads={props.channels.reads} />
+          <UserMenu hub={props.hub} onSettings={props.onSettings} onSponsor={props.onSponsor} onRules={props.onRules} reads={props.channels.reads} />
         </View>
       </View>
     </View>
@@ -3426,7 +3429,7 @@ function Sidebar(props: {
 }
 
 /** The sidebar account, opening the user menu (memory, settings, appearance, language). */
-function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void; reads: MessageReads }) {
+function UserMenu(props: { hub: Hub; onSettings: () => void; onSponsor: () => void; onRules: () => void; reads: MessageReads }) {
   /** The signed-in account: its email, shown as the local part; the server address stays out of the UI. */
   const email = signal("");
   void Storage.getItem(KEYS.email).then((e) => email.set(isDemo(props.hub.cfg.url) ? DEMO_EMAIL : e ?? ""));
@@ -3611,6 +3614,12 @@ function UserMenu(props: { hub: Hub; onSettings: () => void; onRules: () => void
           {label(L("Settings…", "设置…"))}
           <If when={touch} else={<Text style={{ fontSize: 12, color: colors.faint }}>{keymap.label("mod+,")}</Text>}><Icon name="chevron" size={14} tint={colors.faint} /></If>
         </MenuItem>
+        <If when={canSponsor()}>
+          <MenuItem testID="menu-sponsor" onSelect={props.onSponsor} hoverStyle={menuRowHover()} activeStyle={menuRowHover()} style={row()}>
+            <Icon name="heart" size={m.icon} tint={token("agent-7")} washed />
+            {label(L("Sponsor", "赞助"))}
+          </MenuItem>
+        </If>
         <Submenu offset={4}
           trigger={<View testID="menu-language" hoverStyle={menuRowHover()} activeStyle={menuRowHover()} style={row()}>
             {lead("globe")}
@@ -4243,7 +4252,7 @@ function createSettings(hub: Hub) {
   /** The command editor: `editing` is undefined when closed, "" for a new command, else the name being edited. */
   const commandDraft = { name: signal(""), text: signal(""), editing: signal<string | undefined>(undefined), note: signal("") };
   /** The section the wide settings page shows (its sidebar picks it). */
-  const tab = signal<SettingsTab>("notify");
+  const tab = signal<SettingsTab>("general");
   /** The MCP server editor: `editing` as for commands. */
   const mcpDraft = { editing: signal<string | undefined>(undefined), name: signal(""), type: signal<"stdio" | "http">("stdio"), command: signal(""), env: signal(""), url: signal(""), headers: signal(""), note: signal("") };
   /** The team's shared keys (names only: values never come back to the app) and the key editor. */
@@ -4322,7 +4331,9 @@ function DraftActions(props: { testID: string; saveID?: string; busy?: boolean; 
 }
 
 /** The sections of the wide settings page, in its sidebar's order. */
-const SETTINGS_TABS = () => [
+const SETTINGS_TABS = () => ([
+  ["general", L("General", "通用"), "settings"],
+  ["account", L("Account", "账号与连接"), "user"],
   ["notify", L("Notifications", "通知"), "bell"],
   ["members", L("Members", "成员"), "users"],
   ["routines", L("Routines", "例行任务"), "routine"],
@@ -4334,23 +4345,26 @@ const SETTINGS_TABS = () => [
   ["discord", "Discord", "chat"],
   ["github", "GitHub", "github"],
   ["storage", L("Storage", "存储"), "photos"],
-  ["version", L("Version", "版本"), "package"],
   ["rules", L("Rules & memory", "规则与记忆"), "scroll"],
-  ["account", L("Account", "账号与连接"), "user"],
-] as const;
+  ["sponsor", "Sponsor", "heart"],
+] as const).filter(([k]) => k !== "sponsor" || canSponsor());
 type SettingsTab = ReturnType<typeof SETTINGS_TABS>[number][0];
 
-/** Each section's icon color: neighbours in the list never share one. */
-const SECTION_COLOR: Record<SettingsTab | "general", SectionColor> = {
-  notify: "amber", members: "violet", routines: "orange", parallel: "sky", commands: "lime", mcp: "teal",
-  claude: "orange", slack: "pink", discord: "indigo", github: "neutral", storage: "sky", version: "lime", rules: "amber", account: "sky", general: "teal",
+/** Each section's icon color, in the sidebar's order: neighbours contrast, and a color comes back only 5 or more rows later. */
+const SECTION_COLOR: Record<PhoneSection, SectionColor> = {
+  general: "teal", account: "indigo", notify: "orange",
+  members: "lime", routines: "pink", parallel: "violet",
+  commands: "amber", mcp: "teal", claude: "orange", slack: "pink", discord: "indigo", github: "lime",
+  storage: "sky", rules: "amber",
+  version: "violet", sponsor: "pink",
 };
 
-/** The sidebar's groups of sections (the account sits above them, as the connection card). */
-const SETTINGS_GROUPS: SettingsTab[][] = [["notify"], ["members", "routines", "parallel"], ["commands", "mcp", "claude", "slack", "discord", "github"], ["storage", "version", "rules"]];
+/** The sidebar's groups of sections. Sponsor is not one: its card on the General page opens it. */
+const SETTINGS_GROUPS: SettingsTab[][] = [["general", "account", "notify"], ["members", "routines", "parallel"], ["commands", "mcp", "claude", "slack", "discord", "github"], ["storage", "rules"]];
 
 /** Words that find a section in the settings search besides its name (what is on its page), in both languages. */
-const TAB_WORDS: Record<SettingsTab, string> = {
+const TAB_WORDS: Record<Exclude<SettingsTab, "sponsor">, string> = {
+  general: "sponsor donate tip support stripe github 赞助 打赏 捐赠 支持 language version app machines update upgrade machines code 更新 升级 代码 语言 版本 机器",
   notify: "push quiet hours alerts 推送 免打扰 提醒",
   members: "agents model autonomy roles cli 角色 模型 自主",
   routines: "schedule cron timer 定时 计划",
@@ -4362,7 +4376,6 @@ const TAB_WORDS: Record<SettingsTab, string> = {
   discord: "community server bot channels forum digest questions 社区 服务器 机器人 频道 论坛 汇总 问题",
   github: "pull requests pr repos repositories merge squash 仓库 合并 评审 项目",
   storage: "images media retention 图片 保留 媒体",
-  version: "update upgrade machines code 更新 升级 代码",
   rules: "memory preferences decisions 记忆 偏好 决策",
   account: "sign out logout server connection language ip allow privacy hide show email 退出 登录 服务器 连接 语言 白名单 隐私 隐藏 显示 邮箱",
 };
@@ -4371,6 +4384,7 @@ const TAB_WORDS: Record<SettingsTab, string> = {
 const matchTabs = (q: string): Set<SettingsTab> => {
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return new Set(SETTINGS_TABS().filter(([k, label]) => {
+    if (k === "sponsor") return false; // found as General, which has its card
     const hay = `${label} ${k} ${TAB_WORDS[k]}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   }).map((t) => t[0]));
@@ -4399,12 +4413,14 @@ const connLabel = (c: string) => c === "live" ? L("Connected", "已连接") : c 
 const connStatus = (c: string): IndicatorStatus => c === "live" ? "online" : c === "unauthorized" || c === "blocked" ? "error" : "waiting";
 
 /** The wide (desktop, tablet, wide browser) settings page. */
-function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: boolean; inWindow?: boolean; windowFocused?: () => boolean; onClose?: () => void; onRules: () => void; onConnection: () => void; onDisconnect: () => void; onMachine: (host: string) => void }) {
+function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: boolean; inWindow?: boolean; windowFocused?: () => boolean; onClose?: () => void; onRestart: () => void; onRules: () => void; onConnection: () => void; onDisconnect: () => void; onMachine: (host: string) => void }) {
   const { view, error, save } = props.settings;
   props.settings.load();
   const eff = () => view()?.effective;
   const tab = props.settings.tab;
   const on = (k: SettingsTab) => tab() === k;
+  /** Highlighted in the sidebar: Sponsor belongs to General. */
+  const lit = (k: SettingsTab) => on(k) || (k === "general" && on("sponsor"));
   const query = signal("");
   const hist = signal<SettingsTab[]>([]);
   const fwd = signal<SettingsTab[]>([]);
@@ -4494,26 +4510,6 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
         </View>
         <Scroll fadingEdgeLength={LIST_FADE} style={{ flex: 1 }}>
           <View style={{ gap: 12, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 8 }}>
-            <If when={found().has("account")}>
-              <View
-                role="tab"
-                testID="settings-tab-account"
-                accessibilityLabel={`${SETTINGS_TABS().find((t) => t[0] === "account")![1]}，${connLabel(props.hub.conn())}`}
-                accessibilityState={{ selected: on("account") }}
-                onPress={() => goTab("account")}
-                hoverStyle={on("account") ? undefined : { backgroundColor: colors.glassHover }}
-                style={{ flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 6, paddingVertical: 7, borderRadius: 10, borderCurve: "continuous", cursor: "default", ...(on("account") ? selectedGlass() : {}) }}
-              >
-                <Mark size={30} />
-                <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                  <Text testID="settings-host" style={{ fontSize: 13, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{hostText(props.hub.cfg.url)}</Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                    <Indicator status={connStatus(props.hub.conn())} />
-                    <Text testID="settings-conn" style={{ fontSize: 11.5, color: colors.muted, numberOfLines: 1 }}>{connLabel(props.hub.conn())}</Text>
-                  </View>
-                </View>
-              </View>
-            </If>
             <Each of={SETTINGS_GROUPS.map((g) => g.filter((k) => found().has(k))).filter((g) => g.length > 0)}>
               {(group) => (
                 <View style={{ gap: 1 }}>
@@ -4523,13 +4519,13 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
                         role="tab"
                         testID={`settings-tab-${k()}`}
                         accessibilityLabel={SETTINGS_TABS().find((t) => t[0] === k())![1]}
-                        accessibilityState={{ selected: on(k()) }}
+                        accessibilityState={{ selected: lit(k()) }}
                         onPress={() => goTab(k())}
-                        hoverStyle={on(k()) ? undefined : { backgroundColor: colors.glassHover }}
-                        style={{ flexDirection: "row", alignItems: "center", gap: 9, height: 32, paddingHorizontal: 6, borderRadius: 8, borderCurve: "continuous", cursor: "default", ...(on(k()) ? selectedGlass() : {}) }}
+                        hoverStyle={lit(k()) ? undefined : { backgroundColor: colors.glassHover }}
+                        style={{ flexDirection: "row", alignItems: "center", gap: 9, height: 32, paddingHorizontal: 6, borderRadius: 8, borderCurve: "continuous", cursor: "default", ...(lit(k()) ? selectedGlass() : {}) }}
                       >
                         <SectionIcon icon={SETTINGS_TABS().find((t) => t[0] === k())![2]} color={SECTION_COLOR[k()]} />
-                        <Text style={{ fontSize: 13, fontWeight: on(k()) ? "500" : "400", color: colors.text, numberOfLines: 1 }}>{SETTINGS_TABS().find((t) => t[0] === k())![1]}</Text>
+                        <Text style={{ fontSize: 13, fontWeight: lit(k()) ? "500" : "400", color: colors.text, numberOfLines: 1 }}>{SETTINGS_TABS().find((t) => t[0] === k())![1]}</Text>
                       </View>
                     )}
                   </Each>
@@ -4589,7 +4585,7 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
         </View>
 
         <Scroll ref={(r) => { detailScroll = r; }} fadingEdgeLength={LIST_FADE} style={{ flex: 1 }}>
-          <View style={{ width: "100%", maxWidth: 620, alignSelf: "center", gap: 22, paddingHorizontal: props.wide ? 28 : 16, paddingTop: 20, paddingBottom: 76 /* clears a toast */ }}>
+          <View style={{ width: "100%", maxWidth: 620, alignSelf: "center", gap: 22, paddingHorizontal: props.wide ? 28 : 16, paddingTop: 20, paddingBottom: on("general") || on("sponsor") ? 20 /* fits the window without scrolling */ : 76 /* clears a toast */ }}>
             <If when={error()}>
               <Text testID="settings-note" style={{ alignSelf: "flex-end", fontSize: 12.5, color: error() ? colors.danger : colors.up }}>{error()}</Text>
             </If>
@@ -4760,11 +4756,6 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
               />
             </Group>
             </If>
-            <If when={on("version")}>
-            <Group title={L("Version", "版本")} hint={L("The code each machine runs. Updating makes every machine pull the latest code, and the primary also redeploys the server.", "每台机器运行的代码。更新会让所有机器拉取最新代码，主控机同时重新发布线上。")}>
-              <VersionRows hub={props.hub} onMachine={props.onMachine} />
-            </Group>
-            </If>
             <If when={on("rules")}>
             <Group title={L("Memory", "规则与记忆")} hint={L("The rules the team works by, your preferences, member profiles and past decisions. Read-only.", "团队做事依据的规则、你的偏好、成员档案和决策先例。只读。")}>
               <SettingsRow
@@ -4776,7 +4767,14 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
               />
             </Group>
             </If>
-            <If when={on("account")}>
+            <If when={on("sponsor")}>
+            <SponsorPage />
+            </If>
+            <If when={on("general")}>
+            <AppVersionCard onRestart={props.onRestart} />
+            <If when={canSponsor()}>
+              <SponsorCard onPress={() => goTab("sponsor")} />
+            </If>
             <Group title={L("Language", "界面语言")}>
               <SettingsRow
                 first
@@ -4791,6 +4789,11 @@ function TeamSettings(props: { hub: Hub; push: Push; settings: Settings; wide: b
                 }
               />
             </Group>
+            <Group title={L("Machines", "机器")} hint={MACHINES_HINT()}>
+              <MachineVersionRows hub={props.hub} onMachine={props.onMachine} />
+            </Group>
+            </If>
+            <If when={on("account")}>
             <Group title={L("Account", "账号与连接")} hint={L("You stay signed in on this device and reconnect automatically next time.", "登录状态保存在这台设备上，下次打开自动连接。")}>
               <SettingsItem first style={{ flexDirection: props.wide ? "row" : "column", alignItems: props.wide ? "center" : "stretch", gap: 10 }}>
                 <View style={{ flex: props.wide ? 1 : undefined, flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -5844,15 +5847,10 @@ function SecretEditor(props: { settings: Settings }) {
   );
 }
 
-function VersionRows(props: { hub: Hub; onMachine?: (host: string) => void }) {
-  const hosts = () => props.hub.status()?.hosts ?? [];
-  // the lines age (waiting → not responding, finished → hidden): re-read the clock every few seconds
-  const clock = signal(Date.now());
-  const timer = setInterval(() => clock.set(Date.now()), 5000);
-  cleanup(() => clearInterval(timer));
-  const request = () => props.hub.status()?.update?.at;
-  const summary = () => fleetLine(props.hub, clock());
-  const toneColor = (t: UpdateLine["tone"]) => (t === "ok" ? colors.up : t === "bad" ? colors.danger : colors.muted);
+const MACHINES_HINT = () => L("The code each machine runs. Updating makes every machine pull the latest code, and the primary also redeploys the server.", "每台机器运行的代码。更新会让所有机器拉取最新代码，主控机同时重新发布线上。");
+
+/** This app's version and the manual update check, for the desktop's card and the phone's rows. */
+function appVersion() {
   // This app's own code: the release it was built for, or the OTA package it runs (nsh/updater).
   const ota = runningPackage();
   const client = ota ? L(`${ota.version} · OTA build ${ota.build}`, `${ota.version} · OTA 构建 ${ota.build}`) : CLIENT_VERSION;
@@ -5883,6 +5881,12 @@ function VersionRows(props: { hub: Hub; onMachine?: (host: string) => void }) {
   };
   const shellText = shell?.text === "no-packages" ? L(`${info!.version ?? "?"} (${info!.build ?? "?"}) takes no over-the-air updates: install the app again`, `${info!.version ?? "?"}（${info!.build ?? "?"}）收不到自动更新：请重新安装 App`)
     : shell?.text;
+  return { client, shell, shellText, checking, checked, checkNow, checkedText };
+}
+
+/** The app's version on a phone: the code, then the installed shell around it. */
+function AppVersionRows() {
+  const { client, shell, shellText, checking, checked, checkNow, checkedText } = appVersion();
   return (
     <>
       <SetRow first label={L("This app", "本机客户端")} value={client} testID="version-client"
@@ -5891,11 +5895,71 @@ function VersionRows(props: { hub: Hub; onMachine?: (host: string) => void }) {
       <If when={shell}>
         <SetRow label={L("App shell", "外壳")} value={shell?.tone === "ok" ? shellText : undefined} detail={shell?.tone === "bad" ? shellText : undefined} tone={shell?.tone === "bad" ? "danger" : undefined} testID="version-shell" below={<ShellUpdate state={shellUpdate()} onUpdate={() => void (promptForUpdate ? askForUpdate(false) : updates.installShell())} />} />
       </If>
+    </>
+  );
+}
+
+/** The app's version at the top of the desktop's General page, with the one button its update needs now. */
+function AppVersionCard(props: { onRestart: () => void }) {
+  const { client, shell, shellText, checking, checked, checkNow, checkedText } = appVersion();
+  const says = () => {
+    const u = appUpdate();
+    switch (u.kind) {
+      case "ready": return L(`${u.version} is downloaded. Restart to use it.`, `${u.version} 已下载，重启即可使用。`);
+      case "link": return L(`${u.version} is available.`, `有新版本 ${u.version}。`);
+      case "installing": return L(`Updating to ${u.version}…`, `正在更新到 ${u.version}…`);
+      case "failed": return u.message;
+      default: return checkedText();
+    }
+  };
+  const bad = () => appUpdate().kind === "failed" || (appUpdate().kind === "none" && checked() === "failed");
+  const action = () => {
+    const u = appUpdate();
+    if (u.kind === "ready") return { label: L("Restart to update", "重启更新"), press: props.onRestart, primary: true };
+    if (u.kind === "link") return { label: L("Download", "下载"), press: () => void openUrl(u.url).catch(() => {}), primary: true };
+    if (u.kind === "failed") return { label: L("Retry", "重试"), press: props.onRestart, primary: true };
+    return { label: checking() ? L("Checking…", "检查中…") : L("Check for updates", "检查更新"), press: () => void checkNow(), primary: false };
+  };
+  const busy = () => checking() || appUpdate().kind === "installing";
+  return (
+    <Group title="" testID="app-version">
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 12 }}>
+        <Image src={appIcon} accessibilityLabel="" style={{ width: 52, height: 52 }} />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: colors.text }}>Noop</Text>
+          <Text testID="version-client" style={{ fontSize: 13, lineHeight: 18, color: colors.muted, userSelect: "text" }}>{L(`Version ${client}`, `版本 ${client}`)}</Text>
+          <If when={shell}>
+            <Text testID="version-shell" style={{ fontSize: 11.5, lineHeight: 16, color: shell?.tone === "bad" ? colors.danger : colors.faint }}>{L(`Shell ${shellText}`, `外壳 ${shellText}`)}</Text>
+          </If>
+          <If when={says()}>
+            <Text testID="check-update-result" accessibilityLiveRegion="polite" style={{ fontSize: 11.5, lineHeight: 16, color: bad() ? colors.danger : colors.muted }}>{says()}</Text>
+          </If>
+          <ShellUpdate state={shellUpdate()} onUpdate={() => void (promptForUpdate ? askForUpdate(false) : updates.installShell())} />
+        </View>
+        <Button testID="check-update" pill size="sm" label={action().label} variant={action().primary ? "primary" : "secondary"} loading={busy()} disabled={busy()} onPress={() => action().press()} />
+      </View>
+    </Group>
+  );
+}
+
+/** The code each machine of the team runs, and the button that updates them all. */
+function MachineVersionRows(props: { hub: Hub; onMachine?: (host: string) => void }) {
+  const hosts = () => props.hub.status()?.hosts ?? [];
+  // the lines age (waiting → not responding, finished → hidden): re-read the clock every few seconds
+  const clock = signal(Date.now());
+  const timer = setInterval(() => clock.set(Date.now()), 5000);
+  cleanup(() => clearInterval(timer));
+  const request = () => props.hub.status()?.update?.at;
+  const summary = () => fleetLine(props.hub, clock());
+  const toneColor = (t: UpdateLine["tone"]) => (t === "ok" ? colors.up : t === "bad" ? colors.danger : colors.muted);
+  return (
+    <>
       <Each of={hosts()} key={(h) => h.host}>
-        {(h) => {
+        {(h, i) => {
           const line = () => updateLine(h(), request(), clock());
           return (
             <SetRow
+              first={i() === 0}
               label={h().host}
               badge={h().primary ? <PrimaryBadge host={h().host} /> : undefined}
               value={h().rev?.slice(0, 7) ?? L("Unknown", "未知")}
@@ -6672,9 +6736,9 @@ function SaveNote(props: { settings: Settings }) {
 const routineValue = (r: { enabled: boolean; every: string }) => (r.enabled ? everyLabel(r.every) : L("Off", "已关闭"));
 
 /** The pages the phone's settings index pushes: the wide page's tabs, plus 通用 (appearance and language). */
-type PhoneSection = SettingsTab | "general";
-const phoneSectionTitle = (s: PhoneSection) => s === "general" ? (platform.os === "ios" ? L("Appearance & language", "外观与语言") : L("Language", "语言")) : SETTINGS_TABS().find((t) => t[0] === s)?.[1] ?? s;
-const phoneSectionIcon = (s: PhoneSection): IconName => s === "general" ? "globe" : SETTINGS_TABS().find((t) => t[0] === s)?.[2] ?? "settings";
+type PhoneSection = SettingsTab | "version";
+const phoneSectionTitle = (s: PhoneSection) => s === "general" ? (platform.os === "ios" ? L("Appearance & language", "外观与语言") : L("Language", "语言")) : s === "version" ? L("Version", "版本") : SETTINGS_TABS().find((t) => t[0] === s)?.[1] ?? s;
+const phoneSectionIcon = (s: PhoneSection): IconName => s === "general" ? "globe" : s === "version" ? "package" : SETTINGS_TABS().find((t) => t[0] === s)?.[2] ?? "settings";
 
 /**
  * 设置 on a phone: an index in the style of the system's Settings, one row per section. Each row pushes the section's
@@ -6746,6 +6810,9 @@ function PhoneSettings(props: { hub: Hub; push: Push; settings: Settings; onOpen
         {row("version", false)}
         {row("rules", false)}
       </Section>
+      <If when={canSponsor()}>
+        <Section>{row("sponsor", true)}</Section>
+      </If>
     </Grouped>
   );
 }
@@ -6873,9 +6940,15 @@ function PhoneSettingsSection(props: { section: PhoneSection; hub: Hub; push: Pu
         </Section>
       </If>
       <If when={is("version")}>
-        <Section hint={L("The code each machine runs. Updating makes every machine pull the latest code, and the primary also redeploys the server.", "每台机器运行的代码。更新会让所有机器拉取最新代码，主控机同时重新发布线上。")}>
-          <VersionRows hub={props.hub} onMachine={(host) => props.onOpen({ name: "host", host })} />
+        <Section title={L("App", "App")}>
+          <AppVersionRows />
         </Section>
+        <Section title={L("Machines", "机器")} hint={MACHINES_HINT()}>
+          <MachineVersionRows hub={props.hub} onMachine={(host) => props.onOpen({ name: "host", host })} />
+        </Section>
+      </If>
+      <If when={is("sponsor")}>
+        <SponsorPage />
       </If>
       <If when={is("account")}>
         <Section hint={L("You stay signed in on this device and reconnect automatically next time.", "登录状态保存在这台设备上，下次打开自动连接。")}>
@@ -8147,7 +8220,17 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     if (fromSettings) { drawer.set(false); nav.push({ name: "rules" }); }
     else show({ name: "rules" });
   };
+  /** Settings on one of its sections. */
+  const openSettings = (section: SettingsTab) => {
+    drawer.set(false);
+    if (!wide()) return nav.push({ name: "settings", section });
+    settings.tab.set(section);
+    if (hasWindow && untracked(settingsOpen)) Window.get("settings")?.focus();
+    else settingsOpen.set(true);
+  };
   const openTeam = () => {
+    // Sponsor opens on request only: the next time, settings are back on General.
+    if (!untracked(settingsOpen) && untracked(settings.tab) === "sponsor") settings.tab.set("general");
     if (wide()) {
       drawer.set(false);
       if (hasWindow) {
@@ -8254,6 +8337,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       machine={() => { const t = top(); return t.name === "host" ? t.host : null; }}
       onMachine={openHost}
       onSettings={openTeam}
+      onSponsor={() => openSettings("sponsor")}
       onRules={() => openRules()}
       prs={() => top().name === "prs" || top().name === "pr"}
       onPrs={openPrs}
@@ -8519,13 +8603,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                   onClose={() => draft.set("")}
                   onManage={() => {
                     draft.set("");
-                    if (wide()) {
-                      settings.tab.set("commands");
-                      if (hasWindow && untracked(settingsOpen)) Window.get("settings")?.focus();
-                      else settingsOpen.set(true);
-                    } else {
-                      nav.push({ name: "settings", section: "commands" });
-                    }
+                    openSettings("commands");
                   }}
                 />
               </If>
@@ -8850,13 +8928,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     onOpenDocFile: (path) => nav.push({ name: "doc", path }),
     onOpenMediaDoc: (path, name) => reading.set({ src: mediaUrl(hub.cfg.url, hub.cfg.token, path), name, at: readerAt() }),
     onOpenDecision: (id) => { nav.popToRoot(); pick(id); },
-    onOpenGithubSettings: () => {
-      if (wide()) {
-        settings.tab.set("github");
-        if (hasWindow && untracked(settingsOpen)) Window.get("settings")?.focus();
-        else settingsOpen.set(true);
-      } else nav.push({ name: "settings", section: "github" });
-    },
+    onOpenGithubSettings: () => openSettings("github"),
     onToast: settings.toast.show,
   };
   // Merging from a message: the same confirmation as on the PR's page, over the conversation.
@@ -8897,7 +8969,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             when={wide()}
             else={<PhoneSettings hub={hub} push={push} settings={settings} onOpen={(x) => nav.push(x)} onDisconnect={props.onDisconnect} />}
           >
-            <TeamSettings hub={hub} push={push} settings={settings} wide={wide()} onClose={() => nav.pop()} onRules={() => openRules(true)} onConnection={props.onConnection} onDisconnect={props.onDisconnect} onMachine={(host) => nav.push({ name: "host", host })} />
+            <TeamSettings hub={hub} onRestart={() => void restartToUpdate()} push={push} settings={settings} wide={wide()} onClose={() => nav.pop()} onRules={() => openRules(true)} onConnection={props.onConnection} onDisconnect={props.onDisconnect} onMachine={(host) => nav.push({ name: "host", host })} />
           </If>
         );
       case "settings": return <PhoneSettingsSection section={r.section} hub={hub} push={push} settings={settings} onOpen={(x) => nav.push(x)} onDisconnect={props.onDisconnect} />;
@@ -9094,6 +9166,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
               <If when={settingsOpen() && wide()}>
                 <TeamSettings
                   hub={hub}
+                  onRestart={() => void restartToUpdate()}
                   push={push}
                   settings={settings}
                   wide={true}
@@ -9117,7 +9190,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
           titleBar={{ style: "hidden", height: 52, ...(platform.os === "macos" ? { controlsOffset: { x: 18, y: 23 } } : {}) }}
           parent="main"
           defaultPosition="parentCenter"
-          defaultSize={{ width: 780, height: 600 }}
+          defaultSize={{ width: 780, height: 660 }}
           minSize={{ width: 660, height: 460 }}
           transparent={platform.os === "macos"}
           backdrop={platform.os === "windows" ? "sidebar" : "none"}
@@ -9135,6 +9208,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             <If when={settingsOpen()}>
               <TeamSettings
                 hub={hub}
+                onRestart={() => void restartToUpdate()}
                 push={push}
                 settings={settings}
                 wide={true}
