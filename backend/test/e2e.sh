@@ -12,6 +12,7 @@ hub init --primary >/dev/null
 cd "$W/data"
 cat > "$W/fake-agent" <<'F'
 #!/usr/bin/env bash
+echo "${NOOP_TASK:-none}" >> "$NOOP_HOME/marks"
 p=$(cat)
 if grep -q "You are the owner.s JUDGE" <<<"$p"; then echo '```json
 {"verdict":"hold","reason":"new taste call"}
@@ -122,6 +123,8 @@ printf '\n## late note\nfor %s\n' "$PK" > tasks/active/$PK.md
 tick_until "grep -q '## late note' tasks/done/$PK.md"
 tick_until "! ls tasks/notes/$PK-*.md 2>/dev/null"
 test ! -e tasks/active/$PK.md && test ! -e tasks/inbox/undefined.md && grep -q "tasks/notes/$PK-" journal/*.md
+# every run marks its processes with its task, for the clean-up once the task is closed (src/leftovers.ts)
+grep -qE "^$PK@[0-9a-f]{8}$" "$W/marks"
 # a second host joins and mirrors the same data
 NOOP_HOME="$W/w2" HUB_DATA="$W/w2/data" HUB_HOST=w2 bun "$SRC/src/cli.ts" init --worker http://unused --token x >/dev/null
 cmp tasks/done/T-0001.md "$W/w2/data/tasks/done/T-0001.md"
