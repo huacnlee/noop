@@ -237,10 +237,13 @@ function macSteps(staleDays: number, rm: (p: string) => Promise<number>): Step[]
   ];
 }
 
+/** Whether a repo in use is this dir or inside it. Task files name repos with either slash on Windows. */
+const holdsBusy = (dir: string, busy: Set<string>) => [...busy].some((b) => resolve(b) === resolve(dir) || resolve(b).startsWith(resolve(dir) + sep));
+
 function cleanupSteps(cfg: Cfg, busyRepos: Set<string>): Step[] {
   const staleDays = cfg.resources?.stale_repo_days ?? 7;
   const rm = async (p: string) => { const s = await sizeOf(p); rmSync(p, { recursive: true, force: true }); return s; };
-  const repos = () => workRepos(cfg).filter((r) => ![...busyRepos].some((b) => b === r || b.startsWith(r + "/")));
+  const repos = () => workRepos(cfg).filter((r) => !holdsBusy(r, busyRepos));
   return [
     { name: "scratch checkouts of closed tasks", run: async () => (await reapScratch(cfg, busyRepos, true)).bytes },
     { name: "hub run logs > 14d", run: async () => {
@@ -683,7 +686,7 @@ export type ScratchVerdict = "keep-open-task" | "keep-busy" | "keep-recent" | "k
 export async function judgeScratch(dir: string, o: { open: Set<string>; busy: Set<string>; idleDays: number; minIdleDays: number;
   closedIdleDays: number; closed?: (id: string) => boolean; treeIdleDays?: (d: string) => number; hasWork?: (d: string) => Promise<ScratchWork | boolean> }): Promise<ScratchVerdict> {
   const name = basename(dir);
-  if ([...o.busy].some((b) => b === dir || b.startsWith(dir + sep))) return "keep-busy";
+  if (holdsBusy(dir, o.busy)) return "keep-busy";
   const ids = taskIdsInName(name);
   if (ids.some((id) => o.open.has(id))) return "keep-open-task";
   const finished = ids.some(o.closed ?? closedTask);
