@@ -2738,6 +2738,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   /** Its pull requests: what it reported, and the open ones that name it (its branch, before the first result). */
   const prIds = computed(() => [...new Set([...(older()?.prs ?? []), ...(t()?.prs ?? []),
     ...props.hub.prs().items.filter((p) => p.linkedTasks?.some((x) => x.id === props.id)).map((p) => p.id.toLowerCase())])]);
+  const conversation = computed(() => taskConversation({ ...older(), ...t(), id: props.id, title: t()?.title ?? "", agent: t()?.agent ?? "", request: older()?.request ?? t()?.request, runs: older()?.runs ?? t()?.runs }, talk()));
   /** The questions this task put to the owner, oldest first, each with its answer (or that it still waits), and the last run's
    *  result: the head sums up what was decided and where it ended, so the owner need not read the whole conversation. */
   const decisions = computed(() => {
@@ -2754,7 +2755,6 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
     return out;
   });
   const lastRun = computed(() => { const r = older()?.runs ?? t()?.runs ?? []; const x = r[r.length - 1]; return x && t()?.state !== "active" && x.summary ? x : null; });
-  const conversation = computed(() => taskConversation({ ...older(), ...t(), id: props.id, title: t()?.title ?? "", agent: t()?.agent ?? "", request: older()?.request ?? t()?.request, runs: older()?.runs ?? t()?.runs }, talk()));
   const timeline = computed(() => rows(conversation()));
   /** Cards answered here whose answer is on its way: they take no second press. */
   const answering = signal<ReadonlySet<string>>(new Set());
@@ -2777,6 +2777,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
     cleanup(() => clearTimeout(t));
   });
   const proposal = computed(() => openProposal(conversation(), props.id)?.id);
+  let taskComposer: InputRef | undefined;
   /** The box holds an agreed step: sent, it is done rather than discussed. */
   const acting = signal(false);
   let wantsCaret = false;
@@ -2798,7 +2799,6 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
       else taskComposer?.focus();
     });
   });
-  let taskComposer: InputRef | undefined;
   let taskCaret: { start: number; end: number } | null = null;
   const note = signal("");
   const hint = signal("");

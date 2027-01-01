@@ -2802,7 +2802,7 @@ export function PrsPage(props: {
               placeholder={
                 pr().activeTask
                   ? L(`Follow up in ${pr().activeTask!.id}…`, `在 ${pr().activeTask!.id} 中继续说…`)
-                  : L(`Ask about #${pr().number}, or say what to do…`, `问问 #${pr().number}，或者说要怎么改…`)
+                  : L(`Ask about #${pr().number}…`, `针对 #${pr().number} 提问或指示…`)
               }
               class="placeholder:text-faint"
               style={{ ...composerField(), maxHeight: 128 }}
