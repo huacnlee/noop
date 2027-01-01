@@ -10,7 +10,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ClaudeModel, FallbackModel, type Model, isAck, localStamp } from "./brain";
-import { type Cfg, DEFAULT_CLAUDE_MODEL, L, P, _commitPush, _pull, journal, list, loadConfig, locked, nextId, now, readDoc, writeDoc } from "./core";
+import { type Cfg, DEFAULT_CLAUDE_MODEL, L, MEMORY_KEEP, P, _commitPush, _pull, journal, list, loadConfig, locked, nextId, now, readAll, readDoc, writeDoc } from "./core";
 import { type PrTalk, prForDiscussion } from "./prs";
 import { ATTACH_DIR, type Event, MEDIA, appendEvent, feed } from "./server";
 import { discussionNote, GENERAL, splitDiscussions } from "../cloud/src/tools";
@@ -55,10 +55,9 @@ const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, Ma
 const FOLDERS = ["inbox", "active", "waiting", "blocked", "done", "failed", "proposed", "rejected"];
 export const taskFile = (id: string) => FOLDERS.map((d) => P("tasks", d, `${id}.md`)).find(existsSync);
 
-/** The team's shared memory, short: the owner's standing preferences count in a discussion too. */
-function memory(max = 8000): string {
-  return clip(list(P("memory"), /\.md$/).map((f) => readFileSync(f, "utf8").trim()).filter(Boolean).join("\n\n"), max);
-}
+/** The team's shared memory, short: the owner's standing preferences count in a discussion too. Focus, profile and
+ *  principles are the last to be cut, and logs and archives are only named, as in every task's prompt (readMemory). */
+const memory = (max = 8000) => readAll(P("memory"), max, MEMORY_KEEP);
 
 /** The newest reports the team attached to the task, as far as they are on this machine. */
 function reports(events: Event[]): string {

@@ -1,9 +1,9 @@
 // Discussion on a task (backend/src/discuss.ts): what the model's answer means, what is kept in the task's file, and where it lives.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type Model, reopenTask } from "../src/brain";
 import { type Talk, createDiscussions, discuss, discussContext, discussedPr, generalDiscussion, isGeneral, openDiscussion, parseTalk, recordDiscussion, taskFile } from "../src/discuss";
-import { P, list, readDoc, writeDoc } from "../src/core";
+import { MEMORY_KEEP, P, list, readDoc, writeDoc } from "../src/core";
 import { feed, taskView } from "../src/server";
 import { localStore } from "../src/brain";
 import { discussionNote, discussionsOf, parseTaskBody, splitDiscussions, taskHistory, taskInfo, writeOp } from "../cloud/src/tools";
@@ -90,6 +90,22 @@ test("the model sees the task, what was said, the PR and the message once; a que
   expect((await discuss("T-9702", "why?", { cfg: {}, model: says("MODE: work\nIt is fine", seen), answerOnly: true })).mode).toBe("reply");
   expect(await discuss("T-9702", "merge it", { cfg: {}, model: says("MODE: work") })).toEqual({ mode: "work", text: "" });
   expect(discuss("T-9702", "why?", { cfg: {}, model: says("MODE: reply\n") })).rejects.toThrow("empty");
+});
+
+test("the owner's principles reach a discussion however large the archive and the other notes are", () => {
+  task("T-9703", "done");
+  mkdirSync(P("memory"), { recursive: true });
+  const files = { ...Object.fromEntries(MEMORY_KEEP.map((f) => [f, `standing ${f}`])), "archive.md": "superseded ".repeat(2000), "taste.md": "likes ".repeat(2000) };
+  const before = Object.keys(files).map((f) => [P("memory", f), existsSync(P("memory", f)) ? readFileSync(P("memory", f), "utf8") : undefined] as const);
+  try {
+    for (const [f, text] of Object.entries(files)) writeFileSync(P("memory", f), text);
+    const c = discussContext("T-9703", "which one?", { events: [] });
+    for (const f of MEMORY_KEEP) expect(c).toContain(`standing ${f}`);
+    expect(c).not.toContain("superseded superseded");
+    expect(c.length).toBeLessThan(10_000); // the same room as before
+  } finally {
+    for (const [f, text] of before) text === undefined ? rmSync(f) : writeFileSync(f, text);
+  }
 });
 
 describe("the daemon's turns", () => {
