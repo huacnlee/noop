@@ -38,7 +38,7 @@ import { sharedSecrets } from "./secrets";
 import { doctor, visual } from "./visual";
 import { ackInbound, answerFromChat, appendEvent, cancelTask, feed, forwardEvent, handleOwnerMessage, localAttachments, mediaDays, wordsToAnsweredCard, pendingInbound, pruneMedia, recentChat, setApplyOp, setCancelTask, setUpdateFleet, onAnswer, onSettingsSaved, startServer, status as hubStatus } from "./server";
 import { addFollowUp, isAck, reopenTask, routeWithoutModel, type BrainOut, ClaudeModel, FallbackModel, systemPrompt, dataActs, localStore, githubItem, logBrain, think } from "./brain";
-import { isWrite, runTool } from "../cloud/src/tools";
+import { addTaskPrs, isWrite, runTool } from "../cloud/src/tools";
 import { cloudDeploy, cloudMedia, startCloudBridge } from "./cloud";
 import { setPrTaskTalk, startMergeQueue } from "./prs";
 import { adoptCloudUrl, clockSkewMs, readHubToml } from "./sync";
@@ -412,6 +412,7 @@ async function processTask(path: string, cfg: Cfg, host: string) {
     children.push(id);
     journal(host, `  ↳ ${id} → ${f.agent ?? agent}: ${f.title}`);
   }
+  meta.prs = addTaskPrs(meta.prs, res.prs, res.summary) as string; // every way out below writes `meta` back
   const done = { ...meta, channels: chans, cli_used: cli, finished: now(), status: res.status, gate_override: undefined, requeue_note: undefined, stalls: undefined, killed_runs: undefined };
   // followups asked for but not created are recorded, never dropped silently; a rerun re-emitting them is not news
   const left = asked.slice(spawn.length);

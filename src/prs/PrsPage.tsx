@@ -23,7 +23,9 @@ import { layers } from "../state/layers";
 import { parseHubMarkdown } from "../state/markdown";
 import { VIDEO } from "../state/markdown-media";
 import { MarkdownImage, MarkdownVideo } from "../ui/markdown-media";
-import type { HubEvent } from "../state/hub";
+import { MediaMenu, openMedia } from "../ui/media-viewer";
+import { taskConversation, type HubEvent, type TaskInfo } from "../state/hub";
+import { attachmentName, isDoc, isImage } from "../state/files";
 import { glassSuccessInk, liquidGlassButton } from "../ui/glass";
 import type { IconName } from "../ui/icons";
 import { menuBox, menuEnter, MenuPanel, menuRow, menuRowCorner, menuRowHover, MenuRow, MenuSep } from "../ui/menu";
@@ -42,6 +44,7 @@ import {
   type PrMergeMethod,
   type PrPrivateReport,
   type PrSnapshot,
+  prStarTasks,
   shortRepoName,
 } from "../state/prs";
 import {
@@ -70,6 +73,7 @@ import {
   touch,
   usesFormSheet,
 } from "../ui";
+import { starColor, starLabel } from "../ui/star";
 import { cleanTitle, createPrMerge, fieldBox, fieldHint, markPrAction, mergeLabel, prActionOn, prActionOnLabel, prHeld, PrMergeDialog, prPending, sendPrAction, tellPrOp } from "./merge";
 
 export type PrsHubBridge = {
@@ -90,6 +94,10 @@ export type PrsHubBridge = {
   onOpenTask: (id: string) => void;
   onOpenDocFile: (path: string) => void;
   onOpenMediaDoc: (path: string, name: string) => void;
+  /** The owner's starred tasks: a PR's star is its task's. Absent or not ready (an older hub): no star is offered. */
+  stars?: { ready: () => boolean; has: (id: string) => boolean; toggle: (t: { id: string; title: string; agent: string; state: string }) => Promise<void> };
+  /** A hub media path as a URL the app can load. */
+  mediaSrc?: (path: string) => string;
   onOpenDecision: (id: string) => void;
   onOpenGithubSettings?: () => void;
   onToast?: (msg: string, tone?: "success" | "danger") => void;
@@ -284,6 +292,38 @@ function PrMarkdown(props: { text: string; compact?: boolean; testID?: string })
 }
 
 /** One refined row in the inset-grouped Evidence card (Noob-style calm hierarchy). */
+/** What a message of the task brought along: pictures as thumbnails, reports as files that open in the reader. */
+function ChatFiles(props: { files: string[]; bridge: PrsHubBridge }) {
+  const images = () => (props.bridge.mediaSrc ? props.files.filter(isImage) : []);
+  const docs = () => props.files.filter((f) => !isImage(f) && isDoc(f));
+  const zoom = (file: string) => void openMedia(images().map((f) => ({ src: props.bridge.mediaSrc!(f), name: attachmentName(f) })), images().indexOf(file));
+  return (
+    <If when={images().length + docs().length}>
+      <View testID="pr-chat-files" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+        <Each of={images()} key={(f) => f}>
+          {(f) => (
+            <MediaMenu src={props.bridge.mediaSrc!(f())} name={attachmentName(f())} onZoom={() => zoom(f())}>
+              <View role="button" accessibilityLabel={L(`View ${attachmentName(f())}`, `查看 ${attachmentName(f())}`)} onPress={() => zoom(f())} focusVisibleStyle={focusRing()} style={{ borderRadius: corner.item, cursor: "zoom-in" }}>
+                <Image src={props.bridge.mediaSrc!(f())} accessibilityLabel="" style={{ width: 168, height: 112, borderRadius: corner.item, backgroundColor: colors.inset, objectFit: "cover" }} />
+              </View>
+            </MediaMenu>
+          )}
+        </Each>
+        <Each of={docs()} key={(f) => f}>
+          {(f) => (
+            <View role="button" testID={`pr-chat-doc-${attachmentName(f())}`} onPress={() => props.bridge.onOpenMediaDoc(f(), attachmentName(f()))}
+              hoverStyle={{ backgroundColor: alpha(colors.text, 0.08) }} focusVisibleStyle={focusRing()}
+              style={{ height: touch ? 40 : 30, maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 10, borderRadius: corner.item, borderCurve: "continuous", backgroundColor: alpha(colors.text, isDark() ? 0.05 : 0.035), cursor: "default" }}>
+              <Icon name="document" size={14} tint={colors.muted} />
+              <Text style={{ flexShrink: 1, fontSize: 12.5, color: colors.text, numberOfLines: 1 }}>{attachmentName(f())}</Text>
+            </View>
+          )}
+        </Each>
+      </View>
+    </If>
+  );
+}
+
 function EvidenceRow(props: {
   icon: Parameters<typeof Icon>[0]["name"];
   iconTint?: string;
@@ -429,7 +469,7 @@ export function PrsPage(props: {
     if (untracked(detailTab) === "chat" && (Date.now() < endingUntil || detailAt.content - detailAt.offset - detailAt.viewport <= 24)) chatToEnd();
   });
   const activeChatTaskId = signal<string | null>(null);
-  const taskHistory = signal<{ id: string; events: HubEvent[]; decisions: string[]; loading: boolean }>({
+  const taskHistory = signal<{ id: string; events: HubEvent[]; decisions: string[]; loading: boolean; task?: TaskInfo }>({
     id: "",
     events: [],
     decisions: [],
@@ -629,7 +669,7 @@ export function PrsPage(props: {
       if (r.ok) {
         const events = Array.isArray(r.data.events) ? (r.data.events as HubEvent[]) : [];
         const decisions = Array.isArray(r.data.decisions) ? (r.data.decisions as string[]) : [];
-        taskHistory.set({ id: tid, events, decisions, loading: false });
+        taskHistory.set({ id: tid, events, decisions, loading: false, ...(r.data.id === tid ? { task: r.data as unknown as TaskInfo } : {}) });
       } else {
         taskHistory.set({ id: tid, events: [], decisions: [], loading: false });
       }
@@ -875,6 +915,7 @@ export function PrsPage(props: {
     const conflict = () => pr().mergeable === "CONFLICTING";
     /** The author answered a Request Changes: the next step is the review's. */
     const pushedSince = () => pr().reviewStatus === "changes_requested" && pr().reviewStale;
+    const starred = () => prStarTasks(pr(), (id) => !!b.stars?.has(id)).on;
     const pendingOp = () => pendingKindOf(pr().id);
     const merging = () => pendingOp() === "merge";
     const overriding = () => pendingOp() === "override";
@@ -954,7 +995,7 @@ export function PrsPage(props: {
             >
               {`#${pr().number} · ${pr().author} · ${agoShort(pr().updatedAt)}`}
             </Text>
-            <If when={!!pendingOp() || !!pr().merge || pr().activeTask?.state === "active" || conflict() || pr().risks.perfRegression || pr().risks.apiChange || isStaleRc(pr()) || pushedSince()}>
+            <If when={!!pendingOp() || !!pr().merge || pr().activeTask?.state === "active" || conflict() || pr().risks.perfRegression || pr().risks.apiChange || isStaleRc(pr()) || pushedSince() || starred()}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 15, flexShrink: 0 }}>
                 <If when={merging()}>
                   <Text testID={`pr-row-merging-${pr().number}`} style={{ fontSize: 11, fontWeight: "600", color: colors.up }}>
@@ -990,6 +1031,9 @@ export function PrsPage(props: {
                 </If>
                 <If when={isStaleRc(pr())}>
                   <Icon name="clock" size={12} weight={2} tint={colors.danger} />
+                </If>
+                <If when={starred()}>
+                  <View testID={`pr-row-star-${pr().number}`}><Icon name="star-filled" size={12} tint={starColor()} /></View>
                 </If>
               </View>
             </If>
@@ -1395,8 +1439,11 @@ export function PrsPage(props: {
         if (loc.ref !== (tid || pr().id)) continue;
         if (!serverTexts.has(loc.text.trim())) byId.set(loc.id, loc);
       }
-      return [...byId.values()].sort((a, c) => (a.ts || "").localeCompare(c.ts || ""));
+      const said = [...byId.values()].sort((a, c) => (a.ts || "").localeCompare(c.ts || ""));
+      // as on the task's own page: with what was asked, and the results no message repeats
+      return hist.id === tid && hist.task ? taskConversation(hist.task, said) : said;
     };
+    const focusedTask = () => prTaskList().find((t) => t.id === focusedTaskId());
     const discussionBadge = (d: PrDiscussionItem): { label: string; fg: string; bg: string } | null => {
       if (d.state === "APPROVED") return { label: "Approved", fg: colors.up, bg: tints.up };
       if (d.state === "CHANGES_REQUESTED") return { label: "Request Changes", fg: colors.danger, bg: tints.danger };
@@ -1447,6 +1494,18 @@ export function PrsPage(props: {
         : []),
     ];
     const openOnGithub = () => void openUrl(pr().url).catch(() => {});
+    const star = () => prStarTasks(pr(), (id) => !!b.stars?.has(id));
+    const canStar = () => star().tasks.length > 0;
+    // it names the task: that is what the list of stars will show
+    const starText = () => (canStar() ? `${starLabel(star().on)} · ${star().tasks.map((t) => t.id).join(", ")}` : L("No linked task to star yet", "还没有关联任务，不能加星标"));
+    const pressStar = () => { for (const t of star().tasks) void b.stars?.toggle(t); };
+    /** The buttons at the wide page's top right: the line under them ends before they start. */
+    const toolbarButtons = () => 2 + (b.stars?.ready() ? 1 : 0) + (zoomed() && filtered().length > 1 ? 2 : 0);
+    const StarButton = (p: { sm?: boolean }) => (
+      <If when={!!b.stars?.ready()}>
+        <IconButton testID="pr-star" icon={star().on ? "star-filled" : "star"} size={p.sm ? "sm" : undefined} tone={star().on ? starColor() : undefined} disabled={!canStar()} label={starText()} onPress={pressStar} />
+      </If>
+    );
     const ActionRow = (p: { a: MoreAction }) => (
       <MenuRow testID={p.a.id} icon={p.a.icon} label={p.a.label} disabled={p.a.disabled} onSelect={() => p.a.run()} />
     );
@@ -1551,12 +1610,13 @@ export function PrsPage(props: {
     };
     // The next step stays on the page, in its color: a bar button of the system's takes none.
     useBar({
-      items: () => [{ key: "pr-more-btn", symbol: "ellipsis", label: L("More actions", "更多操作"), menu: moreItems() }],
-      right: () => moreMenu(() => (
+      items: () => [{ key: "pr-more-btn", symbol: "ellipsis", label: L("More actions", "更多操作"), menu: moreItems() },
+        ...(b.stars?.ready() ? [{ key: "pr-star", symbol: star().on ? "star.fill" : "star", label: starText(), disabled: !canStar(), onPress: pressStar }] : [])],
+      right: () => <View style={{ flexDirection: "row", alignItems: "center" }}><StarButton />{moreMenu(() => (
         <View role="button" testID="pr-more-btn" accessibilityLabel={L("More actions", "更多操作")} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
           <Icon name="ellipsis" size={20} tint={colors.text} />
         </View>
-      )),
+      ))}</View>,
     });
 
     const prActionButtons = () => (
@@ -1954,6 +2014,7 @@ export function PrsPage(props: {
                   onPress={() => stepPr(1)}
                 />
               </If>
+              <StarButton sm />
               <IconButton
                 testID="pr-open-github"
                 icon="external-link"
@@ -1980,7 +2041,7 @@ export function PrsPage(props: {
               gap: 10,
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, minHeight: props.wide ? controlMetrics(true).height : undefined, paddingRight: props.wide ? (zoomed() && filtered().length > 1 ? 124 : 64) : 0 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, minHeight: props.wide ? controlMetrics(true).height : undefined, paddingRight: props.wide ? toolbarButtons() * (controlMetrics(true).height + 2) + 10 : 0 }}>
               <GithubAvatar login={pr().author} avatarUrl={pr().authorAvatar} size={18} />
               <Text style={{ fontSize: 13, fontWeight: "500", color: colors.muted, flexShrink: 0 }}>{pr().author}</Text>
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>·</Text>
@@ -1988,7 +2049,8 @@ export function PrsPage(props: {
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>·</Text>
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>{agoPhrase(pr().updatedAt)}</Text>
               <If when={!props.wide && !inBar()}>
-                <View style={{ marginLeft: "auto", flexShrink: 0 }}>
+                <View style={{ marginLeft: "auto", flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 2 }}>
+                  <StarButton sm />
                   <IconButton testID="pr-open-github" icon="external-link" size="sm" label={L("Open on GitHub", "在 GitHub 中打开")} onPress={openOnGithub} />
                 </View>
               </If>
@@ -2432,6 +2494,10 @@ export function PrsPage(props: {
                 </View>
               </If>
 
+              <If when={focusedTask()}>
+                {(t) => <Text testID="pr-chat-task-title" style={{ fontSize: 13.5, lineHeight: 20, fontWeight: "600", color: colors.text, userSelect: "text" }}>{t().title}</Text>}
+              </If>
+
               <If when={taskHistory().loading && chatMessages().length === 0}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 12 }}>
                   <Spinner size={13} tint={colors.faint} />
@@ -2464,6 +2530,7 @@ export function PrsPage(props: {
                                 <Text style={{ fontSize: 11.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{agoPhrase(m().ts)}</Text>
                               </View>
                               <PrMarkdown text={m().text.trim()} compact />
+                              <ChatFiles files={m().attachments ?? []} bridge={b} />
                             </View>
                           }
                         >
@@ -2482,6 +2549,7 @@ export function PrsPage(props: {
                                 {m().text.trim()}
                               </Text>
                             </View>
+                            <ChatFiles files={m().attachments ?? []} bridge={b} />
                             <Text style={{ fontSize: 11, color: colors.faint, paddingRight: 4, fontVariant: ["tabular-nums"] }}>
                               {agoPhrase(m().ts)}
                             </Text>

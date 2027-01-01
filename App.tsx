@@ -82,7 +82,9 @@ import { createTimelineWindow } from "./src/state/timeline";
 import { ShellUpdate } from "./src/overlays/shell-update";
 import { CHECK_EVERY_MS, createUpdates, shellLine, type ShellInfo, type ShellUpdateState, type UpdateState } from "./src/state/update";
 import { PrsPage, type PrsBar, type PrsHubBridge } from "./src/prs/PrsPage";
-import { forgetPrRows, PrRows, type PrRowsHost } from "./src/prs/PrRows";
+import { createStars, type Stars } from "./src/state/stars";
+import { starColor, starLabel } from "./src/ui/star";
+import { forgetPrRows, PrRows, TaskPrs, type PrRowsHost } from "./src/prs/PrRows";
 import { createPrMerge, PrMergeDialog, tellPrOp } from "./src/prs/merge";
 import { prCounts, type PrSnapshot } from "./src/state/prs";
 import {
@@ -762,7 +764,7 @@ function createHub(cfg: Config) {
     if (prsRefreshTimer) clearTimeout(prsRefreshTimer);
     socket?.close();
   };
-  return { events, status, prs, pendingPrOps, prOpSettled, loadPrs, refreshPrs, loadPrDetail, setPrRepos, markPrOpPending, clearPrOpPending, patchPrOptimistic, conn, blockedIp, loaded, send, settings, api, logout, dispose, cfg };
+  return { events, status, stars: createStars(status, api), prs, pendingPrOps, prOpSettled, loadPrs, refreshPrs, loadPrDetail, setPrRepos, markPrOpPending, clearPrOpPending, patchPrOptimistic, conn, blockedIp, loaded, send, settings, api, logout, dispose, cfg };
 }
 type Hub = ReturnType<typeof createHub>;
 
@@ -2560,6 +2562,7 @@ function TaskHistory(props: { hub: Hub; wide: boolean; onTask: (id: string) => v
                 <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                   <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
                     <Text style={{ flex: 1, minWidth: 0, fontSize: 15, lineHeight: 21, fontWeight: "500", color: colors.text, numberOfLines: 1 }}>{t().title}</Text>
+                    <If when={props.hub.stars.has(t().id)}><View testID={`task-row-star-${t().id}`} style={{ alignSelf: "center" }}><Icon name="star-filled" size={12} tint={starColor()} /></View></If>
                     <Text style={{ flexShrink: 0, fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{clock(t().updated ?? "")}</Text>
                   </View>
                   <View style={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
@@ -2684,6 +2687,9 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
     }
     return out;
   });
+  /** Its pull requests: what it reported, and the open ones that name it (its branch, before the first result). */
+  const prIds = computed(() => [...new Set([...(older()?.prs ?? []), ...(t()?.prs ?? []),
+    ...props.hub.prs().items.filter((p) => p.linkedTasks?.some((x) => x.id === props.id)).map((p) => p.id.toLowerCase())])]);
   /** The questions this task put to the owner, oldest first, each with its answer (or that it still waits), and the last run's
    *  result: the head sums up what was decided and where it ended, so the owner need not read the whole conversation. */
   const decisions = computed(() => {
@@ -2827,6 +2833,9 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
         </If>
         <If when={decisions().length ? decisions() : null}>
           {(items) => <TaskDecisions items={items()} result={lastRun()} pending={(ref) => !settled().has(ref)} />}
+        </If>
+        <If when={prHost && prIds().length ? prHost : null}>
+          {(host) => <TaskPrs host={host()} ids={prIds()} />}
         </If>
         <If when={outputs().length ? outputs() : null}>
           {(paths) => <TaskOutputs hub={props.hub} paths={paths()} />}
@@ -3161,6 +3170,9 @@ function SideEmpty(props: { text: string }) {
   return <Text style={{ fontSize: 13.5, color: colors.faint, paddingHorizontal: 20, paddingVertical: 6 }}>{props.text}</Text>;
 }
 
+/** Starred tasks the sidebar lists before "Show N more". */
+const STARS_SHOWN = 8;
+
 /** Ask before ending a task: cancel it, or mark it done when the owner finished it himself. */
 async function confirmEndTask(id: string, done: boolean, running: boolean): Promise<boolean> {
   const r = done
@@ -3202,6 +3214,12 @@ async function endTask(hub: Hub, id: string, done: boolean, running: boolean): P
     description: r.status ? L(`The server returned ${r.status}. Try again.`, `服务器返回 ${r.status}，请重试。`) : L("Couldn’t reach the server. Try again.", "连不上服务器，请重试。"),
     actions: [{ id: "ok", label: L("OK", "好") }],
   });
+}
+
+/** Stars a task, or takes its star back; says so when the hub did not take it. */
+async function toggleStar(stars: Stars, t: Pick<TaskInfo, "id" | "title" | "agent" | "state">): Promise<void> {
+  if (await stars.toggle(t)) return;
+  await showAlert({ title: L(`Could not change the star of ${t.id}`, `没能更改 ${t.id} 的星标`), description: L("Check the connection and try again.", "请检查连接后重试。"), actions: [{ id: "ok", label: L("OK", "好") }] });
 }
 
 /** How far the wide layout's floating sidebar sits from the window's edges. */
@@ -3257,6 +3275,11 @@ function Sidebar(props: {
   const waits = computed(() => { const done = props.answered?.() ?? answeredIds(props.hub.events()); return waiting(s()).filter((d) => !done.has(d.id)); });
   // the sidebar's right-click menu: end a task that can't go on without opening it
   const end = (id: string, done: boolean) => void endTask(props.hub, id, done, (s()?.active ?? []).some((a) => a.id === id));
+  const starItem = (t: Pick<TaskInfo, "id" | "title" | "agent" | "state">) => (props.hub.stars.ready()
+    ? <MenuRow testID={`side-star-${t.id}`} icon={props.hub.stars.has(t.id) ? "star-filled" : "star"} label={starLabel(props.hub.stars.has(t.id))} onSelect={() => void toggleStar(props.hub.stars, t)} /> : null);
+  // a long list stays out of the way of the sections below it
+  const starsOpen = signal(true), allStars = signal(false);
+  const shownStars = () => (!starsOpen() ? [] : allStars() ? props.hub.stars.list() : props.hub.stars.list().slice(0, STARS_SHOWN));
   const taskItems = (id: string) => [
     <MenuRow testID={`side-done-${id}`} icon="check" label={L("Mark as done", "标记完成")} disabled={endingTasks().has(id)} onSelect={() => end(id, true)} />,
     <MenuRow testID={`side-cancel-${id}`} icon="close" danger label={L("Cancel task", "取消任务")} disabled={endingTasks().has(id)} onSelect={() => end(id, false)} />,
@@ -3336,10 +3359,29 @@ function Sidebar(props: {
             <SideEmpty text={L("Nothing to do. The team is on it.", "没有待办，团队在自己推进")} />
           </If>
 
+          <If when={props.hub.stars.list().length}>
+            <SideHeading testID="side-stars" open={starsOpen} title={L("Starred", "星标")} count={props.hub.stars.list().length} />
+            <Each of={shownStars()} key={(t) => t.id}>
+              {(t) => (
+                <SidebarRow onPress={() => props.onTask(t().id)} selected={props.task() === t().id} title={`${t().id} · ${STATE_OF()[t().state ?? ""]?.[0] ?? ""}`}
+                  menu={<MenuRow testID={`side-unstar-${t().id}`} icon="star-filled" label={starLabel(true)} onSelect={() => void toggleStar(props.hub.stars, { ...t(), agent: t().agent ?? "" })} />}>
+                  <TaskMark state={t().state} />
+                  <Text testID={`star-${t().id}`} style={rowText()}>{t().title}</Text>
+                  <Icon name="star-filled" size={12} tint={starColor()} />
+                </SidebarRow>
+              )}
+            </Each>
+            <If when={starsOpen() && !allStars() && props.hub.stars.list().length > STARS_SHOWN}>
+              <SidebarRow onPress={() => allStars.set(true)} title={L("Show all starred tasks", "显示全部星标任务")}>
+                <Text testID="stars-more" style={{ ...rowText(), fontSize: 13.5, color: colors.muted }}>{L(`Show ${props.hub.stars.list().length - STARS_SHOWN} more`, `还有 ${props.hub.stars.list().length - STARS_SHOWN} 个`)}</Text>
+              </SidebarRow>
+            </If>
+          </If>
+
           <SideHeading title={L("In progress", "进行中")} count={s()?.active.length || undefined} />
           <Each of={s()?.active ?? []} key={(a) => a.id}>
             {(a) => (
-                              <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${a().agent}${a().host ? ` @ ${a().host}` : ""}`} menu={taskItems(a().id)}>
+                              <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${a().agent}${a().host ? ` @ ${a().host}` : ""}`} menu={<>{starItem(a())}{taskItems(a().id)}</>}>
                   <Indicator status="running" />
                   <Text style={rowText()}>{a().title}</Text>
                   <Text style={{ fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{since(a().started)}</Text>
@@ -3354,7 +3396,7 @@ function Sidebar(props: {
             <SideHeading testID="side-queued" open={queuedOpen} title={L("Queued", "排队")} count={(s()?.recent ?? []).filter((t) => !(s()?.active ?? []).some((a) => a.id === t.id) && isQueued(t.state)).length} />
             <Each of={queuedOpen() ? (s()?.recent ?? []).filter((t) => !(s()?.active ?? []).some((a) => a.id === t.id) && isQueued(t.state)) : []} key={(a) => a.id}>
               {(a) => (
-                                <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${STATE_OF()[a().state ?? ""]?.[0] ?? ""}`} menu={taskItems(a().id)}>
+                                <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${STATE_OF()[a().state ?? ""]?.[0] ?? ""}`} menu={<>{starItem(a())}{taskItems(a().id)}</>}>
                   <TaskMark state={a().state} />
                   <Text style={{ ...rowText(), color: colors.muted }}>{a().title}</Text>
                   <Text style={{ maxWidth: "50%", minWidth: 0, flexShrink: 1, numberOfLines: 1, fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{a().state === "waiting" ? L("Waiting on subtasks", "等子任务") : a().state === "parked" ? L("Waiting", "等待") : a().state === "nohost" ? L(`Waiting for ${needsLabel((a() as { needs?: string }).needs)}`, `等 ${needsLabel((a() as { needs?: string }).needs)}`) : L("Queued", "排队中")}</Text>
@@ -3366,7 +3408,7 @@ function Sidebar(props: {
             <SideHeading testID="side-recent" open={recentOpen} title={L("Recent", "最近")} />
             <Each of={!recentOpen() ? [] : (s()?.recent ?? []).filter((t) => !(s()?.active ?? []).some((a) => a.id === t.id) && !isQueued(t.state)).slice(0, 6)} key={(a) => a.id}>
               {(a) => (
-                <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${STATE_OF()[a().state ?? ""]?.[0] ?? ""}`}>
+                <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${STATE_OF()[a().state ?? ""]?.[0] ?? ""}`} menu={props.hub.stars.ready() ? starItem(a())! : undefined}>
                   <TaskMark state={a().state} />
                   <Text style={{ ...rowText(), color: colors.muted }}>{a().title}</Text>
                   <Text style={{ fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{since(a().updated)}</Text>
@@ -7814,6 +7856,15 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       </View>
     </If>
   );
+  /** The star of a task's page: every task has it, finished ones too. */
+  const starOf = (r: Route): { on: boolean; press: () => void } | null => {
+    if (r.name !== "task" || !hub.stars.ready()) return null;
+    const s = hub.status(), t = [...(s?.active ?? []), ...(s?.recent ?? [])].find((x) => x.id === r.id);
+    return { on: hub.stars.has(r.id), press: () => void toggleStar(hub.stars, t ?? { id: r.id, title: untracked(taskFolds)[r.id]?.title ?? r.id, agent: "" }) };
+  };
+  const StarButton = (p: { star: { on: boolean; press: () => void } }) => (
+    <IconButton testID="star-task" size={macHead() ? "sm" : undefined} label={starLabel(p.star.on)} icon={p.star.on ? "star-filled" : "star"} tone={p.star.on ? starColor() : undefined} onPress={() => p.star.press()} />
+  );
   const folded = (r: Route): Folded | null => {
     if (r.name === "task") return taskFolds()[r.id] ?? null;
     if (r !== CHANNEL || !headPassed() || !scope()) return null;
@@ -8896,6 +8947,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
           {(f) => <FoldedTitle folded={f()} />}
         </If>
       </View>
+      <If when={starOf(p.route)}>{(s) => <StarButton star={s()} />}</If>
       <If when={actsOf(p.route)}>{(a) => <TaskActButtons acts={a()} />}</If>
       <If when={p.route === CHANNEL && !shownDoc() && latestDoc()}>
         <IconButton icon="document" size={macHead() ? "sm" : undefined} label={L("Reports", "报告")} onPress={() => show({ name: "reports" })} testID="doc-reopen" />
@@ -8924,9 +8976,11 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     onMarkPrOpPending: hub.markPrOpPending,
     onClearPrOpPending: hub.clearPrOpPending,
     onPatchPrOptimistic: hub.patchPrOptimistic,
+    stars: { ready: hub.stars.ready, has: hub.stars.has, toggle: (t) => toggleStar(hub.stars, t) },
     onOpenTask: openTask,
     onOpenDocFile: (path) => nav.push({ name: "doc", path }),
     onOpenMediaDoc: (path, name) => reading.set({ src: mediaUrl(hub.cfg.url, hub.cfg.token, path), name, at: readerAt() }),
+    mediaSrc: (path) => mediaUrl(hub.cfg.url, hub.cfg.token, path),
     onOpenDecision: (id) => { nav.popToRoot(); pick(id); },
     onOpenGithubSettings: () => openSettings("github"),
     onToast: settings.toast.show,
@@ -9018,9 +9072,13 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             // iOS draws the bar's trailing buttons itself: the channel's gear, a task's Done and Cancel (a lone symbol would press only
             // the first view of headerRight, so a task page must not inherit the channel's gear)
             ios={route === CHANNEL ? { headerLeftSymbol: "sidebar.left", headerRightSymbol: "gearshape" }
-              : actsOf(route) && !actsOf(route)!.busy ? { headerRightItems: [
-                { key: "finish-task", symbol: "checkmark", label: L("Done", "完成"), onPress: () => actsOf(route)?.finish() },
-                { key: "cancel-task", symbol: "xmark", label: L("Cancel task", "取消任务"), onPress: () => actsOf(route)?.cancel() },
+              // while it ends, headerRight says so
+              : (starOf(route) || actsOf(route)) && !actsOf(route)?.busy ? { headerRightItems: [
+                ...(starOf(route) ? [{ key: "star-task", symbol: starOf(route)!.on ? "star.fill" : "star", label: starLabel(starOf(route)!.on), onPress: () => starOf(route)?.press() }] : []),
+                ...(actsOf(route) ? [
+                  { key: "finish-task", symbol: "checkmark", label: L("Done", "完成"), onPress: () => actsOf(route)?.finish() },
+                  { key: "cancel-task", symbol: "xmark", label: L("Cancel task", "取消任务"), onPress: () => actsOf(route)?.cancel() },
+                ] : []),
               ] }
               : prBarOf(route) ? { headerRightItems: prBarOf(route)!.items() } : undefined}
             headerTitle={
@@ -9028,7 +9086,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
               systemHeader && folded(route) ? <FoldedTitle folded={folded(route)!} stacked /> : prBarOf(route)?.title?.()
             }
             headerRight={systemHeader && route === CHANNEL ? <View style={{ flexDirection: "row", alignItems: "center" }}><IconButton icon="sliders" label={L("Settings", "设置")} onPress={openTeam} testID="settings-top" /></View>
-              : systemHeader && actsOf(route) ? <TaskActButtons acts={actsOf(route)!} /> : prBarOf(route)?.right()}
+              : systemHeader && (starOf(route) || actsOf(route)) ? <View style={{ flexDirection: "row", alignItems: "center" }}><If when={starOf(route)}>{(s) => <StarButton star={s()} />}</If><If when={actsOf(route)}>{(a) => <TaskActButtons acts={a()} />}</If></View> : prBarOf(route)?.right()}
             // the page's own opaque fill is the system window's color (macOS's neutral #1e1e1e when dark), not the theme's: it
             // would hide the pane's fill and sit lighter than the cards on it
             contentBackground={!seeThrough(route)}
