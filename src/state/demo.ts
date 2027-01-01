@@ -5,6 +5,7 @@
 import { L } from "./i18n";
 import type { HubEvent, Status, TaskInfo, SettingsView } from "./hub";
 import type { Channel } from "./channels";
+import type { Hardware } from "./machines";
 import { sortPrs, type PrActionKind, type PrItem, type PrSnapshot } from "./prs";
 
 /** normalizeUrl("demo"): the address that selects the demo. */
@@ -77,6 +78,9 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}):
         request: L("Write a launch post for the new website, friendly and short.", "给新网站写一篇发布博客，亲切简短。"),
         activity: { at: iso(0), step: "Write · posts/launch.md", steps: 6 }, channel: "website",
       }),
+      t("T-0110", L("Watch the production alerts", "盯线上告警"), "ops-watcher", "active", 46, { host: "linux-box", activity: { at: iso(2), step: "Bash · uptime check", steps: 9 } }),
+      t("T-0111", L("Package the iOS beta", "打包 iOS 测试版"), "release-manager", "active", 18, { host: "macbook", activity: { at: iso(1), step: "Bash · nsh package --target ios", steps: 12 } }),
+      t("T-0112", L("Review the open pull requests", "审查开放的 PR"), "reviewer", "active", 9, { host: "mac-mini", activity: { at: iso(0), step: "Bash · gh pr diff 42", steps: 21 } }),
       t("T-0116", L("Fix the flaky login test", "修复不稳定的登录测试"), "dev", "done", 40, {
         request: L("The login test fails one run in ten on CI. Find out why and fix it.", "登录测试在 CI 上十次挂一次，查清原因并修好。"),
         runs: [{ ts: iso(40), host: "linux-box", cli: "claude", status: "done", summary: L("Fixed: the test raced the session cookie. PR #42 waits for it; 50 CI runs passed.", "修好了：测试和 session cookie 有竞争。PR #42 改为等待 cookie，CI 连跑 50 次全过。") }],
@@ -691,10 +695,11 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}):
   const count = (s: string) => tasks.filter((t) => t.state === s).length;
   function status(): Status & { hub: { online: boolean; seen: string } } {
     const active = tasks.filter((t) => t.state === "active");
-    const host = (name: string, os: string, arch: string, clis: string[], primary: boolean) => ({
+    type DemoHost = { hw: Hardware; cores: number; gb: number; cpu: number; free: number; lan: string; primary?: boolean };
+    const host = (name: string, os: string, arch: string, clis: string[], { hw, cores, gb, cpu, free, lan, primary = false }: DemoHost) => ({
       host: name, caps: [`os:${os}`, `arch:${arch}`, ...clis.map((c) => `cli:${c}`)], primary, seen: iso(0),
-      busy: active.filter((t) => t.host === name).length, os, arch, clis, lan: primary ? "192.168.1.10" : "192.168.1.23",
-      stats: { loadRatio: primary ? 0.31 : 0.58, cores: primary ? 12 : 16, memFreePct: 46, diskFreeGB: primary ? 412 : 180, diskFreePct: 58 },
+      busy: active.filter((t) => t.host === name).length, os, arch, clis, hw, lan,
+      stats: { loadRatio: cpu / 100, cpuBusyPct: cpu, cores, memTotalGB: Math.round(gb * 1.0737), memFreePct: free, diskFreeGB: cores * 34, diskFreePct: 58 },
       accounts: clis.map((cli) => ({ cli, name: "default", state: "ok" as const })),
       running: active.filter((t) => t.host === name).map((t) => ({ id: t.id, title: t.title, agent: t.agent, started: t.started, activity: t.activity })),
       recent: tasks.filter((t) => t.host === name && t.state === "done").slice(0, 3).map((t) => ({ id: t.id, title: t.title, state: "done", finished: t.finished })),
@@ -706,7 +711,13 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}):
       stars: [...stars].reverse().flatMap(([id, at]) => tasks.filter((t) => t.id === id).map((t) => ({ id, title: t.title, agent: t.agent, state: t.state, updated: t.updated, starred_at: at }))),
       recent: tasks.filter((t) => t.state === "done").sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
       decisions: cards.filter((c) => c.open).map(({ id, kind, question, held, task }) => ({ id, kind, question, held, ...(task ? { task } : {}) })),
-      hosts: [host("studio", "macos", "arm64", ["claude", "codex"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
+      hosts: [
+        host("studio", "macos", "arm64", ["claude", "codex"], { hw: { model: "Mac Studio", chip: "Apple M4 Max" }, cores: 16, gb: 64, cpu: 31, free: 46, lan: "192.168.1.10", primary: true }),
+        host("linux-box", "linux", "x64", ["claude", "codex"], { hw: { chip: "AMD Ryzen 9 9950X 16-Core Processor", chassis: 3 }, cores: 32, gb: 96, cpu: 58, free: 62, lan: "192.168.1.23" }),
+        host("mac-mini", "macos", "arm64", ["claude"], { hw: { model: "Mac mini", chip: "Apple M4 Pro" }, cores: 14, gb: 48, cpu: 44, free: 51, lan: "192.168.1.31" }),
+        host("macbook", "macos", "arm64", ["claude"], { hw: { model: "MacBook Air", chip: "Apple M4" }, cores: 10, gb: 24, cpu: 8, free: 70, lan: "192.168.1.42" }),
+      ],
+      away: [{ host: "rack-01", caps: ["os:linux", "arch:x64"], seen: iso(60 * 7), os: "linux", arch: "x64", hw: { chip: "AMD EPYC 4464P 12-Core Processor", chassis: 23 } }],
       hub: { online: true, seen: iso(0) },
     };
   }

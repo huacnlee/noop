@@ -1,6 +1,7 @@
 import "./test-isolation";
 // noop core — shared files as the world (stigmergy; synced via the owner's Worker, backend/src/sync.ts), task queue, agent runner, journal, memory.
 import { OFFLINE_AFTER_MINUTES } from "../cloud/src/budget";
+import { hardware, type Hardware } from "./hardware";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
 import { homedir, networkInterfaces } from "node:os";
 import { machineName } from "./machine";
@@ -484,6 +485,7 @@ export type HostBeat = { host: string; caps: string[]; seen: string; busy: numbe
   /** True when this host has disabled task execution; older heartbeats omit it. */ worker_disabled?: boolean;
   /** The noop code this host runs: its commit and that commit's page. */ rev?: string; rev_url?: string;
   /** Its private IPv4 address on the local network; absent when none can be found. */ lan?: string;
+  /** Its model, processor and kind of case (hardware.ts); older heartbeats omit it. */ hw?: Hardware;
   /** How this host is doing with the owner's latest "update every machine". */ update?: UpdateState;
   /** Per running task: when its agent last showed a sign of life and what it was doing. */ activity?: Record<string, Activity>;
   /** Its AI accounts: how each signs in, as whom, its state, and which one runs next (backend/src/accounts.ts accountsInfo). */ accounts?: unknown[] };
@@ -573,7 +575,7 @@ export function heartbeat(cfg: Cfg, busy: number, stats?: unknown) {
   const host = hostName(cfg);
   const f = P("fleet", "hosts", `${host}.json`);
   mkdirSync(dirname(f), { recursive: true });
-  writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), paused: pausedTags(), paused_since: pausedSince(), seen: new Date(Date.now() + sync.clockSkewMs()).toISOString().replace(/\.\d+Z$/, "Z"), busy, version: "1", worker_disabled: workerDisabled(cfg) || undefined, stats, ...runningRev(), lan: lanAddress(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined, accounts } satisfies HostBeat, null, 2));
+  writeFileSync(f, JSON.stringify({ host, caps: hostCaps(cfg), paused: pausedTags(), paused_since: pausedSince(), seen: new Date(Date.now() + sync.clockSkewMs()).toISOString().replace(/\.\d+Z$/, "Z"), busy, version: "1", worker_disabled: workerDisabled(cfg) || undefined, stats, ...runningRev(), lan: lanAddress(), hw: hardware(), update: updateState(), activity: agentActivity.size ? Object.fromEntries(agentActivity) : undefined, accounts } satisfies HostBeat, null, 2));
 }
 
 /** Caps of every machine that has ever written a heartbeat, paused ones included. Offline hosts stay listed, so a routine
@@ -589,6 +591,12 @@ export function onlineHosts(cfg: Cfg): HostBeat[] {
   return list(P("fleet", "hosts"), /\.json$/).map((p) => JSON.parse(readFileSync(p, "utf8")) as HostBeat)
     .filter((h) => Date.now() - Date.parse(h.seen) < staleMs);
 }
+
+const AWAY_DAYS = 14;
+/** Worker machines that are offline now but were seen in the last two weeks: a laptop asleep, a PC switched off. Later
+ *  than that a machine counts as given up. */
+export const awayHosts = (online: Set<string>, hosts = knownHosts(), now = Date.now()): HostBeat[] =>
+  hosts.filter((h) => !h.worker_disabled && !online.has(h.host) && now - Date.parse(h.seen) < AWAY_DAYS * 86_400_000);
 
 /** When each host last sent a heartbeat, online or not (ms). */
 export const lastSeen = (): Map<string, number> =>

@@ -27,6 +27,13 @@ const events = [
   { id: "e5", ts: ts(5), from: "hub", kind: "system", text: "⚙️ 设置已更新：{\"routines\":{}}" },
   { id: "e6", ts: ts(6), from: "dev@linux-box", kind: "notice", text: "T-0005 修好了，见 https://github.com/acme/app/pull/42" },
 ];
+/** The sidebar lists no machines: one is a press on its card on the Machines page. */
+const openMachine = async (app: Awaited<ReturnType<typeof open>>) => {
+  await app.press("id:sidebar-machines");
+  await app.waitFor("id:machine-linux-box");
+  await app.press("id:machine-linux-box");
+};
+
 const status = {
   tasks: { proposed: 1, inbox: 2, active: 1, blocked: 0, failed: 0, done: 9 },
   active: [{ id: "T-0007", title: "截图检查 gallery", agent: "dev", host: "linux-box" }],
@@ -537,7 +544,8 @@ describe("channel", () => {
     expect(app.shows("text:/设置已更新/")).toBe(false);
     await app.waitFor("截图检查 gallery");
     expect(app.shows("Needs your decision")).toBe(true);
-    expect(app.shows("text:/linux-box/")).toBe(true);
+    expect(app.shows("text:/linux-box/")).toBe(false); // machines are on their own page, behind one entry
+    expect(app.shows("1 at work")).toBe(true);
     expect(app.shows("text:/Queued 2/")).toBe(true);
   });
 
@@ -1090,10 +1098,10 @@ describe("channel", () => {
     expect(posts[0]).toMatchObject({ text: "再加个截图", reply_to: "T-0009" });
   });
 
-  test("a machine in the sidebar opens its page, and its tasks open theirs", async () => {
+  test("the sidebar's Machines entry leads to a machine's page, and its tasks open theirs", async () => {
     const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 1200, height: 800, platform: "macos" });
     await app.waitFor("Channel");
-    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await openMachine(app);
     await app.waitFor("Machine linux-box");
     await app.waitFor("Running");
     await app.waitFor("60% used");
@@ -1110,7 +1118,7 @@ describe("channel", () => {
       network: { ...hub([]), [`GET ${URL}/api/status`]: { body: { ...status, hosts: [host] } } },
     });
     await app.press("label:Menu");
-    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await openMachine(app);
     await app.waitFor("Running");
     expect(app.shows("截图检查 gallery")).toBe(true);
   });
@@ -1347,7 +1355,7 @@ describe("channel", () => {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
       network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 }, [`POST ${URL}/api/fleet/update`]: () => { updates++; return { body: { ok: true } }; } },
     });
-    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await openMachine(app);
     await app.waitFor("id:rev-linux-box");
     expect(app.shows("c1cc085")).toBe(true);
     await app.waitFor("id:lan-linux-box");
@@ -1384,7 +1392,7 @@ describe("channel", () => {
       network: { ...hub([]), [`GET ${URL}/api/status`]: { body: withAccounts("auto") },
         [`POST ${URL}/api/fleet/auth`]: (r: { body?: string | null }) => { pins.push(JSON.parse(r.body!)); return { body: { ok: true } }; } },
     });
-    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await openMachine(app);
     await app.waitFor("id:auth-use-claude-default");
     expect(app.shows("id:auth-stuck-claude")).toBe(false);
     await app.press("id:auth-use-claude-default");
@@ -1409,7 +1417,7 @@ describe("channel", () => {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
       network: { ...hub([]), [`GET ${URL}/api/status`]: { body: withAccounts("oauth") } },
     });
-    await taken.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await openMachine(taken);
     await taken.waitFor("id:auth-stuck-claude");
     expect(taken.shows("id:auth-badge-claude-default")).toBe(true);
     expect(taken.shows("id:auth-use-claude-api")).toBe(true);
@@ -3167,17 +3175,20 @@ describe("phones", () => {
     await app.waitUntil(() => !app.shows("id:drawer"));
   });
 
-  test("the sidebar opens from the left; a machine opens its page and back returns to the channel", async () => {
+  test("the sidebar opens from the left; a machine opens from the Machines page, and back retraces the way", async () => {
     const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.notifyAsked": "1" }, width: 390, height: 844, network: hub([]) });
     await app.waitFor("id:composer");
     expect(app.shows("Needs your decision")).toBe(false);
     await app.press("label:Menu");
     await app.waitFor("Needs your decision");
-    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await openMachine(app);
     await app.waitFor("60% used");
     await app.waitUntil(() => !app.shows("Needs your decision"));
     await app.back();
-    await app.waitUntil(() => !app.shows("60% used"));
+    await app.waitFor("id:fleet-map");
+    expect(app.shows("60% used")).toBe(false);
+    await app.back();
+    await app.waitUntil(() => !app.shows("id:fleet-map"));
     expect(app.shows("id:composer")).toBe(true);
   });
 
@@ -3618,7 +3629,7 @@ describe("commands", () => {
       [`GET ${URL}/api/status`]: { body: st },
       [`GET ${URL}/api/secrets`]: () => ({ body: { secrets: keys } }),
     } });
-    await app.press("label:Load 42% · Disk 120 GB free · 1 running");
+    await openMachine(app);
     await app.waitFor("id:auth-row-claude-gw");
     // the name from Settings, then how it signs in; no "Available" badge on every idle row
     expect(app.shows("text:Gateway")).toBe(true);
@@ -4074,7 +4085,7 @@ test("Menu can mark all unread main chat messages as read", async () => {
     [`GET ${URL}/api/feed?*`]: () => ({ body: { events: later.splice(0) } }),
   } });
   await app.waitFor("Channel");
-  await app.press("label:Load 42% · Disk 120 GB free · 1 running");
+  await openMachine(app);
   await app.waitFor("Machine linux-box");
   later.push({ id: "main-new", ts: ts(59.5), from: "agent", kind: "notice", text: "Main chat result" });
   await app.press("id:user-menu");

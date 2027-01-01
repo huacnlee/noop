@@ -76,6 +76,9 @@ import { CHECK_EVERY_MS, createUpdates, shellLine, type ShellUpdateState, type U
 import { PrsPage, type PrsBar, type PrsHubBridge } from "./src/prs/PrsPage";
 import { createStars, type Stars } from "./src/state/stars";
 import { starColor, starLabel } from "./src/ui/star";
+import { MachinesPage } from "./src/machines/MachinesPage";
+import { fleetTotals, hardwareLine, machineKind, workingOn } from "./src/state/machines";
+import { MachinePortrait } from "./src/ui/machine-art";
 import { forgetPrRows, PrRows, TaskPrs, type PrRowsHost } from "./src/prs/PrRows";
 import { createPrMerge, PrMergeDialog, tellPrOp } from "./src/prs/merge";
 import { prCounts, type PrSnapshot } from "./src/state/prs";
@@ -3033,15 +3036,20 @@ function MachineDetail(props: { hub: Hub; host: string; wide: boolean; onTask: (
     <Scroll style={{ flex: 1 }}>
       <View style={{ width: "100%", maxWidth: size.column, alignSelf: "center", paddingHorizontal: props.wide ? 32 : 16, paddingVertical: 24 }}>
         <If when={h()} else={<Text style={{ fontSize: 15, color: colors.muted }}>{L(`${props.host} is offline.`, `${props.host} 现在不在线。`)}</Text>}>
-          <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: props.wide ? 28 : 16 }}>
+          <MachinePortrait kind={machineKind(h()!)} mood={workingOn(h()!) ? "working" : "idle"} wide={props.wide} />
+          <View style={{ flex: 1, minWidth: 0, gap: 8 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Indicator status="online" />
-              <Text style={{ userSelect: "text", fontSize: 20, fontWeight: "600", color: colors.text }}>{h()!.host}</Text>
+              <Text style={{ flexShrink: 1, minWidth: 0, userSelect: "text", fontSize: 20, fontWeight: "600", color: colors.text }}>{h()!.host}</Text>
               <If when={h()!.primary}><PrimaryBadge host={h()!.host} /></If>
             </View>
             <Text style={{ fontSize: 14, color: colors.muted }}>
               {[L("Online", "在线"), [h()!.os ?? osOf(h()!), h()!.arch].filter(Boolean).join(" "), h()!.seen ? L(`Seen ${ago(h()!.seen)}`, `心跳 ${ago(h()!.seen)}`) : "", L(`${h()!.busy ?? 0} running`, `${h()!.busy ?? 0} 个运行中`)].filter(Boolean).join(" · ")}
             </Text>
+            <If when={h()!.hw?.model || h()!.hw?.chip}>
+              <Text testID={`hw-${h()!.host}`} style={{ fontSize: 14, color: colors.muted }}>{[h()!.hw?.model, hardwareLine(h()!)].filter(Boolean).join(" · ")}</Text>
+            </If>
             <If when={h()!.rev}>
               <RevLink host={h()!} />
             </If>
@@ -3051,6 +3059,7 @@ function MachineDetail(props: { hub: Hub; host: string; wide: boolean; onTask: (
                 <Text testID={`lan-${h()!.host}`} style={{ userSelect: "text", fontFamily: MONO, fontSize: 13, color: colors.text }}>{priv(h()!.lan!)}</Text>
               </View>
             </If>
+          </View>
           </View>
           {section(L("Resources", "资源"))}
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -3234,8 +3243,9 @@ function Sidebar(props: {
   onIgnore: (ref: string) => void;
   task: () => string | null;
   onTask: (id: string) => void;
-  machine: () => string | null;
-  onMachine: (host: string) => void;
+  /** The Machines page, or one machine's, is shown. */
+  machines: () => boolean;
+  onMachines: () => void;
   onSettings: () => void;
   onSponsor: () => void;
   onRules: () => void;
@@ -3261,6 +3271,7 @@ function Sidebar(props: {
 }) {
   /** Archived channels stay folded under one row; the open one stays in place so the selection doesn't vanish. */
   const s = () => props.hub.status();
+  const fleet = computed(() => fleetTotals(s()));
   const prStats = computed(() => prCounts(props.hub.prs().items));
   // 排队 starts collapsed to keep the sidebar focused on PRs and Decisions; the heading toggles each.
   const queuedOpen = signal(false);
@@ -3332,6 +3343,15 @@ function Sidebar(props: {
                 </If>
               }>
                 <Count testID="sidebar-prs-ready" value={prStats().ready} variant="success" />
+              </If>
+            </SidebarRow>
+            <SidebarRow onPress={props.onMachines} selected={props.machines()} title={L(`Machines, ${fleet().online} online, ${fleet().working} at work`, `机器，${fleet().online} 台在线，${fleet().working} 个在工作`)}>
+              <Icon name="machines" size={15} weight={1.75} tint={props.machines() ? colors.text : colors.muted} />
+              <Text testID="sidebar-machines" style={{ ...rowText(), fontWeight: "500" }}>{L("Machines", "机器")}</Text>
+              <If when={s()}>
+                <Text testID="sidebar-machines-note" style={{ fontSize: 12, color: fleet().online ? colors.faint : colors.warn, fontVariant: ["tabular-nums"] }}>
+                  {fleet().working ? L(`${fleet().working} at work`, `${fleet().working} 个在工作`) : L(`${fleet().online} online`, `${fleet().online} 台在线`)}
+                </Text>
               </If>
             </SidebarRow>
           </View>
@@ -3408,22 +3428,6 @@ function Sidebar(props: {
                 </SidebarRow>
               )}
             </Each>
-          </If>
-
-          <SideHeading title={L("Machines", "机器")} count={s()?.hosts.length || undefined} />
-          <Each of={s()?.hosts ?? []} key={(h) => h.host}>
-            {(h) => (
-              <SidebarRow onPress={() => props.onMachine(h().host)} selected={props.machine() === h().host} title={L(`Load ${loadOf(h())}% · Disk ${h().stats?.diskFreeGB ?? "?"} GB free · ${h().busy ?? 0} running`, `负载 ${loadOf(h())}% · 磁盘 ${h().stats?.diskFreeGB ?? "?"}GB · ${h().busy ?? 0} 个运行中`)}>
-                <Indicator status="online" />
-                <Text style={rowText()}>{h().host}</Text>
-                <If when={(h().busy ?? 0) > 0}>
-                  <Text style={{ fontSize: 13, color: colors.muted, fontVariant: ["tabular-nums"] }}>{L(`${h().busy} running`, `${h().busy} 运行中`)}</Text>
-                </If>
-              </SidebarRow>
-            )}
-          </Each>
-          <If when={!s()?.hosts.length}>
-            <SideEmpty text={L("No machines online", "没有在线机器")} />
           </If>
 
           <SideHeading title={L("More", "其他")} />
@@ -7392,6 +7396,7 @@ type Route =
   | { name: "channel" }
   | { name: "team" }
   | { name: "task"; id: string }
+  | { name: "machines" }
   | { name: "host"; host: string }
   | { name: "notify" }
   | { name: "settings"; section: PhoneSection }
@@ -7534,11 +7539,10 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   });
   /** Shows a page over the channel, in place of the one shown (the sidebar's pages are siblings). */
   const show = (...routes: Route[]) => { drawer.set(false); nav.setRoutes([CHANNEL, ...routes]); };
-  const openHost = (h: string) => show({ name: "host", host: h });
   /** A task: from a machine's page it goes on top (back returns to the machine), else in place. */
   const openTask = (id: string) => {
     const t = untracked(top);
-    if (t.name === "host" || t.name === "tasks" || t.name === "prs" || t.name === "pr" || t.name === "reports" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
+    if (t.name === "machines" || t.name === "host" || t.name === "tasks" || t.name === "prs" || t.name === "pr" || t.name === "reports" || (t.name === "channel" && untracked(scope))) { drawer.set(false); nav.push({ name: "task", id }); }
     else show({ name: "task", id });
   };
   taskLink = openTask;
@@ -8387,8 +8391,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       onIgnore={(ref) => void answer(ref, IGNORE)}
       task={() => { const t = top(); return t.name === "task" ? t.id : null; }}
       onTask={openTask}
-      machine={() => { const t = top(); return t.name === "host" ? t.host : null; }}
-      onMachine={openHost}
+      machines={() => top().name === "machines" || top().name === "host"}
+      onMachines={() => show({ name: "machines" })}
       onSettings={openTeam}
       onSponsor={() => openSettings("sponsor")}
       onRules={() => openRules()}
@@ -8444,7 +8448,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
               onLayout={({ bounds }) => { timelineHeight = Math.max(1, bounds.size.height); }}
               onTouchStartCapture={() => {
                 cancelJump();
-                if ((platform.os === "ios" || platform.os === "macos") && focused()) composer?.blur();
+                // Ends typing, so J / K / R and the digits act on the decision pressed. The web does this by itself.
+                if (platform.os !== "android" && platform.os !== "web" && focused()) composer?.blur();
               }}
               style={{ flex: 1 }}
               scrollEventThrottle={100}
@@ -8861,6 +8866,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       case "prs": return "Pull Requests";
       case "pr": return r.id.slice(r.id.lastIndexOf("/") + 1).replace("#", " #");
       case "reports": return L("Reports", "报告");
+      case "machines": return L("Machines", "机器");
       case "host": return L(`Machine ${r.host}`, `机器 ${r.host}`);
       case "notify": return L("Notifications", "通知");
       case "settings": return phoneSectionTitle(r.section);
@@ -9015,6 +9021,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       );
       case "pr": return <PrsPage alone onBar={setPrBar?.(r)} wide={false} bridge={prBridge} selectedId={r.id} onSelect={selectPr} onGone={() => nav.remove(r)} />;
       case "reports": return <ReportsPage docs={allReports()} wide={wide()} width={chatRoom()} onOpen={(d) => reading.set({ src: d.src, name: d.name, at: readerAt() })} />;
+      case "machines": return <MachinesPage status={hub.status()} connected={hub.conn() === "live"} shown={top() === r && lifecycle() !== "background"} wide={wide()} logo={{ dark: logoDark, light: logoLight }} since={(iso) => since(iso)} accountTitle={accountTitle} onMachine={(host) => nav.push({ name: "host", host })} onTask={openTask} />;
       case "host": return <MachineDetail hub={hub} host={r.host} wide={wide()} onTask={openTask} />;
       case "team":
         return (
