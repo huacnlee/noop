@@ -48,8 +48,6 @@ jobs:
         include:
           - { target: linux, os: ubuntu-24.04, asset: noop-linux-x86_64.tar.gz, installer: install-client.sh }
           - { target: windows, os: windows-latest, asset: noop-windows-x86_64.zip, installer: install-client.ps1 }
-          # The Microsoft Store build (Store channel): an unsigned MSIX, signed by the Store; uploaded with `nsh publish windows`.
-          - { target: windows, os: windows-latest, asset: noop-windows-store-x86_64.msix, channel: store }
           - { target: macos, os: macos-15, asset: noop-macos-arm64.zip, installer: install-client.sh }
           - { target: ios, os: xcode-27, asset: noop-ios-unsigned.ipa }
           - { target: ios, os: xcode-27, asset: noop-ios-store-unsigned.ipa, channel: store }
@@ -101,15 +99,12 @@ jobs:
             ls -l release
             exit 0
           fi
-          [ "$TARGET.$CHANNEL" != windows.store ] || args+=(--format msix)
           # NSH 0.10 signs a macOS app only with --sign; ad hoc keeps the signature and the update archive.
           [ "$TARGET" != macos ] || args+=(--sign -)
           nsh package --target "$TARGET" -o "$out" "${args[@]}"
           case "$TARGET" in
             linux) mv "$out/Noop.tar.gz" "release/$ASSET"; mv "$out"/Noop-*.tar.gz release/ ;;
-            windows)
-              if [ "$CHANNEL" = store ]; then mv "$out/Noop.msix" "release/$ASSET"
-              else mv "$out/Noop.zip" "release/$ASSET"; mv "$out"/Noop-*.zip release/; fi ;;
+            windows) mv "$out/Noop.zip" "release/$ASSET"; mv "$out"/Noop-*.zip release/ ;;
             macos) ditto -c -k --keepParent "$out/Noop.app" "release/$ASSET"; mv "$out"/Noop-*.tar.gz release/ ;;
             ios)
               executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$out/Noop.app/Info.plist")
@@ -160,6 +155,16 @@ jobs:
               grep -q "^Exec=$HOME/.local/share/noop-client/Noop" "$HOME/.local/share/applications/dev.noop.app.desktop" ;;
           esac
           rm release/sha256sums
+
+      # The installer for Windows, which people download: made with the latest NSH Setup, and tried here. The zip stays for
+      # install-client.ps1 and for updates of the app.
+      - name: Build the installer
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw nsh.json | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $version = $env:GITHUB_REF_NAME -replace '^v' }
+          installer/build.ps1 -Version $version -Folder "$env:RUNNER_TEMP/out/Noop" -Output release/noop-windows-x86_64-setup.exe
 
       # Reuse this ARM runner and its nsh for Intel after packaging and testing the native app: the app's Rust
       # (nsh-extra) builds the Intel runner from source. The installer currently supports only Apple silicon; Intel

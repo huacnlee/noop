@@ -123,12 +123,7 @@ Python `xattr` does not take the `-r` that packaging uses. Write the release's n
   `NSH_REF` includes it. CLIs without
   longbridge/nsh#3114 write `only-arches` for the machine running them, not the archive: on an Apple silicon Mac
   fix it to `x86_64` by hand.
-- Windows (Microsoft Store): the app is `9P8G3V5WV3T9` (`store.windows.productId`), package identity
-  `huacnlee.NoopAgent` / `CN=43482E1E-9E96-4A95-82A1-D43F087CD981` / `huacnlee` (`nsh.json` `windows`, copied from
-  Partner Center's Product identity; the Store rejects any other). Release CI builds the Store channel's unsigned
-  `noop-windows-store-x86_64.msix` (the Store signs it). The first submission (pricing, age rating, listing,
-  package) is made in Partner Center by hand; later releases go through `nsh publish windows <msix>` with an Azure AD
-  app associated with Partner Center (`NSH_MS_TENANT_ID`, `NSH_MS_CLIENT_ID`, `NSH_MS_CLIENT_SECRET`, kept outside
-  the repository).
+- Windows: the app is no longer packaged for the Microsoft Store. Release CI makes `noop-windows-x86_64-setup.exe` from
+  `installer/` with the latest [NSH Setup](https://github.com/huacnlee/nsh-setup), and that is what the website offers.
 - macOS: the Mac App Store build is `scripts/release-mac-app-store.sh` (above), in the same App Store Connect app
   as iOS; the signed, notarized direct download ships from the Release run.

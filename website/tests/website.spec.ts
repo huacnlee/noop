@@ -15,8 +15,8 @@ test('English and Chinese routes keep correct links, language and metadata', asy
   await expect(page.getByRole('link', { name: 'Download on the App Store for iPhone' })).toHaveAttribute('href', 'https://apps.apple.com/app/id6835723652');
   await expect(page.getByRole('link', { name: 'Download the APK for Android' })).toHaveAttribute('href', 'https://github.com/huacnlee/noop/releases/latest/download/noop-android.apk');
   await expect(page.getByRole('link', { name: /Mac App Store/ })).toHaveAttribute('href', 'https://apps.apple.com/app/id6835723652?platform=mac');
-  await expect(page.locator('#desktop-download')).toHaveAttribute('href', /noop-(macos-arm64\.zip|windows-x86_64\.zip|linux-x86_64\.tar\.gz)$/);
-  for (const [name, file] of [['Windows', 'noop-windows-x86_64.zip'], ['Linux', 'noop-linux-x86_64.tar.gz']]) {
+  await expect(page.locator('#desktop-download')).toHaveAttribute('href', /noop-(macos-arm64\.zip|windows-x86_64-setup\.exe|linux-x86_64\.tar\.gz)$/);
+  for (const [name, file] of [['Windows', 'noop-windows-x86_64-setup.exe'], ['Linux', 'noop-linux-x86_64.tar.gz']]) {
     await expect(page.locator('.get-app-note').getByRole('link', { name, exact: true })).toHaveAttribute('href', `https://github.com/huacnlee/noop/releases/latest/download/${file}`);
   }
   await expect(page.getByRole('link', { name: 'Native Shell' })).toHaveAttribute('href', 'https://nsh.dev');

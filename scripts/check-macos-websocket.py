@@ -33,7 +33,15 @@ ws.onclose = () => console.log("NOOP_TLS_CLOSE_OK");
             "id": "dev.noop.websocket-check",
             "capabilities": {"network": {"hosts": ["127.0.0.1"]}},
         }))
-        subprocess.run(["nsh", "build", str(entry), "-o", str(contents / "Resources/nsh")], cwd=work, check=True)
+        # A release runner has nshs alone, and `nsh build` writes QuickJS's bytecode: package the check for the shipped
+        # runner, and take the app nshs compiled from that.
+        runtime = work / "runtime/macos"
+        runtime.mkdir(parents=True)
+        shutil.copy2(executable, runtime / "nsh-macos-app")
+        subprocess.run(["nsh", "package", "--nshs", "--target", "macos", "-o", str(work / "out"), str(entry)],
+                       cwd=work, check=True, env={**os.environ, "NSH_RUNTIME": str(work / "runtime")})
+        built = next((work / "out").glob("**/Contents/Resources/nsh"))
+        shutil.copytree(built, contents / "Resources/nsh")
         # A packaged runner reads its own bundle's Resources/nsh, and no longer NSH_APP_DIR (NSH 0.11).
         runner_path = shutil.copy2(executable, contents / "MacOS" / executable.name)
         log = work / "runner.log"

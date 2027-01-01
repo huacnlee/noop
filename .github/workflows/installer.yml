@@ -1,0 +1,72 @@
+# Makes the installer for Windows from a package that is published already: nothing is built again. It tries a change of
+# installer/ on the latest release. Run by hand, it can also put the installer into the release that it was made from.
+name: Installer
+on:
+  pull_request:
+    paths: ["installer/**", ".github/workflows/installer.yml"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release, such as v1.2.3 (the latest if empty)
+      upload:
+        description: Put the installer into that release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      ASSET: noop-windows-x86_64.zip
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      # Brings the latest NSH Setup, as in the release.
+      - uses: native-shell/setup-nsh@v1
+      - shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = if ($env:TAG) { $env:TAG } else { gh release view --json tagName --jq .tagName }
+          gh release download $tag --pattern $env:ASSET --dir package
+          if ($LASTEXITCODE -ne 0) { throw "$tag has no $env:ASSET." }
+          7z x "package/$env:ASSET" -opackage/app | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "$env:ASSET does not unpack." }
+          installer/build.ps1 -Version ($tag -replace '^v') -Folder package/app/Noop -Output "dist/$($env:ASSET -replace '\.zip$', '-setup.exe')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ASSET }}-setup
+          path: dist
+          if-no-files-found: error
+
+  upload:
+    if: inputs.upload
+    needs: installer
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: |
+          tag="${TAG:-$(gh release view --json tagName --jq .tagName)}"
+          cd dist
+          # The checksums of the release get those of the installers.
+          gh release download "$tag" --pattern sha256sums --output sums
+          grep -v -- '-setup\.exe$' sums > sha256sums || true
+          rm sums
+          sha256sum ./*-setup.exe | sed 's# \./# #' >> sha256sums
+          cat sha256sums
+          gh release upload "$tag" ./* --clobber

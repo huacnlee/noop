@@ -585,6 +585,7 @@ describe("channel", () => {
       ...hub([]),
       [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "done", created: ts(1), request: "请修复登录页", runs: [] } },
     }, width: 390, height: 844, platform: "ios" });
+    await app.waitFor("text:T-0005 >> nth=0");
     await app.press("text:T-0005 >> nth=0");
     await app.waitFor("id:task-composer");
     const middle = (id: string) => { const b = app.layout(id)!; return b.y + b.height / 2; };
@@ -597,6 +598,7 @@ describe("channel", () => {
       ...hub([]),
       [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "done", created: ts(1), request: "请修复登录页", runs: [] } },
     }, width: 390, height: 844, platform: "ios" });
+    await app.waitFor("text:T-0005 >> nth=0");
     await app.press("text:T-0005 >> nth=0");
     await app.waitFor("id:task-composer");
     const head = app.layout("id:task-head")!.y;
@@ -621,6 +623,7 @@ describe("channel", () => {
         { ts: ts(5), host: "linux-box", cli: "codex", status: "done", summary: "已修复登录页布局，桌面验证通过" },
       ] } },
     }, width: 1200, height: 800, platform: "macos" });
+    await app.waitFor("text:T-0005 >> nth=0");
     await app.press("text:T-0005 >> nth=0");
     await app.waitFor("id:task-head");
     await app.waitFor("text:已修复登录页布局，桌面验证通过");
@@ -645,6 +648,7 @@ describe("channel", () => {
       ...hub([], []),
       [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0007", title: "截图检查 gallery", agent: "dev", state: "active", created: ts(1), request: "只有一句话的任务", runs: [] } },
     }, width: 1200, height: 800, platform: "macos" });
+    await app.waitFor("text:截图检查 gallery");
     await app.press("text:截图检查 gallery");
     await app.waitFor("text:只有一句话的任务");
     expect(app.layout("id:task-head")!.y).toBeLessThan(180);
@@ -665,6 +669,7 @@ describe("channel", () => {
         activity: { at: new Date().toISOString(), step: "Bash · bun test", steps: 12, plan } }] } },
       [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0007", title: "截图检查 gallery", agent: "dev", state: "active", created: ts(1), started: ts(1), request: "做计划清单", runs: [] } },
     }, width: 1200, height: 800, platform: "macos" });
+    await app.waitFor("text:截图检查 gallery");
     await app.press("text:截图检查 gallery");
     await app.waitFor("id:task-plan");
     expect(app.shows("text:Plan")).toBe(true);
@@ -681,6 +686,7 @@ describe("channel", () => {
       [`GET ${URL}/api/status`]: { body: { ...status, active: [{ ...status.active[0], state: "active", started: ts(1),
         steps: [{ day: "12-12", time: "15:01", text: "Read the screenshots" }, { day: "12-12", time: "15:04", text: "Opened the PR" }] }] } },
     }, width: 1200, height: 800, platform: "macos" });
+    await app.waitFor("text:截图检查 gallery >> nth=0");
     await app.press("text:截图检查 gallery >> nth=0");
     await app.waitFor("id:task-activity-toggle");
     expect(app.shows("id:task-talk-head")).toBe(true);
@@ -770,6 +776,7 @@ describe("channel", () => {
       [`POST ${URL}/api/uploads`]: { body: { url: "/media/shot-1.png" } },
       [`GET ${URL}/api/tasks/get?*`]: { body: { id: "T-0005", title: "修复登录页", agent: "dev", state: "active", created: ts(1), request: "请修复登录页", runs: [] } },
     }, width: 1200, height: 800, platform: "macos" });
+    await app.waitFor("text:截图检查 gallery");
     await app.press("text:截图检查 gallery");
     await app.waitFor("id:task-composer");
     await app.paste("id:task-composer", { files: [here("assets/icon/icon.png")] });
