@@ -429,8 +429,11 @@ export const intervalsWith = (every: string) => (INTERVALS.includes(every) ? INT
 /** The rules the primary reported, with the saved ones over them. A primary from before the app had the agent order
  *  reports `cli` as one name ("codex", "auto") and would save a list as "auto". `cli` is left out then, so the page
  *  hides the row until that primary updates. */
-const withSaved = <T extends { cli?: string[] }>(reported: T, saved: object | undefined): T =>
-  ({ ...reported, ...saved, ...(Array.isArray(reported.cli) ? {} : { cli: undefined }) });
+const withSaved = <T extends { cli?: string[] }>(reported: T, saved: object | undefined): T => {
+  // read through a record: nshs throws when one name is read as the list its type says
+  const raw = reported as unknown as Record<string, unknown>;
+  return { ...raw, ...saved, ...(Array.isArray(raw.cli) ? {} : { cli: undefined }) } as unknown as T;
+};
 
 /** The settings as the page shows them: what was saved (`current`) laid over what the primary last reported
  *  (`effective`). Through the cloud a save only updates `current` until the primary reports back, so every control
@@ -443,12 +446,13 @@ export function settingsShown(v: SettingsView): SettingsView {
     host?: { max_parallel?: number };
     media_days?: number;
     fleet?: { host_priority?: Record<string, number>; host_tags?: Record<string, string[]> };
-    slack?: Partial<SlackRules>;
-    discord?: Partial<DiscordRules>;
+    // untyped: an older app saved `cli` as one name, and nshs checks a value against its type as it is read
+    slack?: Record<string, unknown>;
+    discord?: Record<string, unknown>;
   };
   const e = v.effective;
   // a rule the primary knows; `cli` saved as one name (before the app had the setting) shows as the primary reads it
-  const savedRules = (saved: object, rules: object) => Object.fromEntries(Object.entries(saved as Record<string, unknown>)
+  const savedRules = (saved: Record<string, unknown>, rules: object) => Object.fromEntries(Object.entries(saved)
     .filter(([k, x]) => k in rules && x !== undefined && x !== null && (k !== "cli" || Array.isArray(x))));
   const dsaved = current.discord ?? {};
   const drules = e.discord && savedRules(dsaved, e.discord.rules);

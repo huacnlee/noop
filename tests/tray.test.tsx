@@ -1,8 +1,10 @@
 import { describe, expect, test } from "nsh/test";
+import type { MenuItem } from "nsh/desktop";
 import { lang } from "../src/state/i18n";
 import { trayMenu } from "../src/state/tray";
 
 const labels = (m: ReturnType<typeof trayMenu>["menu"]) => m.map((i) => ("type" in i ? "---" : i.label ?? i.role));
+const select = (i: MenuItem) => { if ("onSelect" in i) i.onSelect?.(); };
 
 describe("tray menu", () => {
   test("signed out: open and quit", () => {
@@ -19,8 +21,8 @@ describe("tray menu", () => {
     const t = trayMenu(chat, () => calls.push("show"));
     expect(t.tooltip).toBe("Noop · 2 件事等你拍板");
     expect(labels(t.menu)).toEqual(["打开 Noop", "2 件事等你拍板", "---", "团队设置…", "---", "退出 Noop"]);
-    (t.menu[1] as { onSelect: () => void }).onSelect();
-    (t.menu[3] as { onSelect: () => void }).onSelect();
+    select(t.menu[1]!);
+    select(t.menu[3]!);
     expect(calls).toEqual(["show", "review", "show", "settings"]);
     lang.set("en");
   });
