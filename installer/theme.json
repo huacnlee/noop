@@ -1,0 +1,46 @@
+{
+  "name": "noop",
+  "cssVars": {
+    "theme": {
+      "radius": "7px"
+    },
+    "light": {
+      "background": "#ffffff",
+      "foreground": "#1f2328",
+      "card": "#f4f6f8",
+      "popover": "#fafbfc",
+      "primary": "#181a1f",
+      "primary-foreground": "#ffffff",
+      "secondary": "#eaeef2",
+      "muted": "#f2f4f7",
+      "muted-foreground": "#656d76",
+      "accent": "#eaeef2",
+      "accent-foreground": "#1f2328",
+      "border": "#d8dee4",
+      "input": "#cfd6de",
+      "ring": "#0969da",
+      "field": "#ffffff",
+      "link": "#0969da",
+      "fg-secondary": "#656d76"
+    },
+    "dark": {
+      "background": "#0a0c10",
+      "foreground": "#e6edf3",
+      "card": "#14181f",
+      "popover": "#1b1f27",
+      "primary": "#e6edf3",
+      "primary-foreground": "#0a0c10",
+      "secondary": "#1f242d",
+      "muted": "#191e26",
+      "muted-foreground": "#8b949e",
+      "accent": "#232933",
+      "accent-foreground": "#e6edf3",
+      "border": "#282e37",
+      "input": "#333a45",
+      "ring": "#58a6ff",
+      "field": "#161b22",
+      "link": "#58a6ff",
+      "fg-secondary": "#8b949e"
+    }
+  }
+}

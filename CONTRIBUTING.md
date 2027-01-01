@@ -51,6 +51,8 @@ Push a tag `vX.Y.Z`. [release.yml](.github/workflows/release.yml) packages Linux
 
 The release also carries `latest.json` and versioned archives (`Noop-<version>-<os>-<arch>`): installed desktop apps update from them through `nsh/updater`, and the Android app gets a link to the APK. Keep the unversioned assets too, the installers use them.
 
+`installer/` makes the installer for Windows, `noop-windows-x86_64-setup.exe`, with the latest [NSH Setup](https://github.com/huacnlee/nsh-setup): `setup.iss` is its script, and `theme.json` and the icons its look. The workflow installs and removes it on Windows before it is published. It needs no administrator, and installs where `install-client.ps1` does, so either one updates the other. [installer.yml](.github/workflows/installer.yml) makes it from a package that is published already.
+
 The workflow resolves `NSH_REF: nightly` to a commit and caches the CLI and runtimes by that commit. It uses prebuilt nightly assets where supported. Android signing uses the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS` and `ANDROID_KEYSTORE_PASSWORD`. Keep that key: Android refuses an update signed with another one. The iOS package is unsigned.
 
 Do not run tests against a production Worker or a live `DATA` directory.
