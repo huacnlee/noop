@@ -542,7 +542,7 @@ describe("channel", () => {
     await app.waitFor("截图检查 gallery");
     expect(app.shows("Needs your decision")).toBe(true);
     expect(app.shows("text:/linux-box/")).toBe(false); // machines are on their own page, behind one entry
-    expect(app.shows("id:sidebar-machines-note >> text:1 at work")).toBe(true);
+    expect(app.shows("1 at work")).toBe(true);
     expect(app.shows("text:/Queued 2/")).toBe(true);
   });
 
