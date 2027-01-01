@@ -26,6 +26,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
+      # Brings the latest NSH Setup, as in the release.
+      - uses: native-shell/setup-nsh@v1
       - shell: pwsh
         env:
           TAG: ${{ inputs.tag }}

@@ -9,10 +9,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-# In a scope of its own, since it has a parameter $Version too.
-& ([scriptblock]::Create((Invoke-RestMethod https://huacnlee.github.io/nsh-setup/install.ps1)))
-# By its path: an Inno Setup in PATH comes first.
-$compiler = Join-Path $env:LOCALAPPDATA 'Programs\nsh-setup\ISCC.exe'
+# native-shell/setup-nsh puts it in PATH. Elsewhere its own script installs it: the ISCC in PATH may be Inno Setup's.
+$compiler = (Get-Command ISCC.exe -All -ErrorAction SilentlyContinue).Source |
+    Where-Object { $_ -like '*\nsh-setup\*' } | Select-Object -First 1
+if (-not $compiler) {
+    # In a scope of its own, since it has a parameter $Version too.
+    & ([scriptblock]::Create((Invoke-RestMethod https://huacnlee.github.io/nsh-setup/install.ps1)))
+    $compiler = Join-Path $env:LOCALAPPDATA 'Programs\nsh-setup\ISCC.exe'
+}
+Write-Host "Compiling with $compiler"
 
 $Folder = (Resolve-Path -LiteralPath $Folder).Path
 $Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
