@@ -55,7 +55,7 @@ function convert(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
   const n = value as Node;
   if (isCode(n)) return n;
-  if (n.type === "image") return isVideoImage(n as { src: string; alt?: string }) ? node(String(n.src)) : n;
+  if (n.type === "image") return isVideoImage({ src: String(n.src), alt: typeof n.alt === "string" ? n.alt : undefined }) ? node(String(n.src)) : n;
   // a cell of a table has no type
   if ((n.type === "paragraph" || !n.type) && Array.isArray(n.content)) {
     const src = loneVideo(n.content as TextViewInline[]);

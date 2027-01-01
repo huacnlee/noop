@@ -42,7 +42,7 @@ import {
   windowSize, token, openUrl, keyboardFrame, Keyboard, Picker, Clipboard, Notifications } from "nsh";
 import { Speech } from "nsh-extra";
 import fs from "fs/promises";
-import type { InputRef, InputStyle, JSX, ScrollRef, ViewRef, ViewStyle } from "nsh";
+import type { InputRef, InputStyle, JSX, PasteEvent, ScrollRef, ViewRef, ViewStyle } from "nsh";
 import type { SpeechSession } from "nsh-extra";
 import { Popover, Carousel, CarouselContent, CarouselItem, CarouselNext, CarouselPrevious, Toast, ToastStack, Button as BaseButton, ContextMenu, Dialog, Menu, MenuItem, Submenu, Input, NavPage, NavStack, NumberInput, Radio, RadioGroup, Scrollbar, Sheet, TextView, createNavStack, type MarkdownExtension, type TextViewBlock, type TextViewClasses, type TextViewCustomNode, type TextViewInline } from "nsh/base";
 // MenuButton through the namespace: runtimes before NSH's native iOS controls (longbridge/nsh#1736) lack the export, and
@@ -767,9 +767,10 @@ function createHub(cfg: Config) {
 type Hub = ReturnType<typeof createHub>;
 
 function pickLang(id: string) {
-  if (id !== "en" && id !== "zh") return;
-  lang.set(id);
-  Storage.setItem(LANG_KEY, id);
+  const next = id === "en" || id === "zh" ? id : null;
+  if (!next) return;
+  lang.set(next);
+  Storage.setItem(LANG_KEY, next);
 }
 
 /** English or Chinese; the app speaks English until the owner picks. */
@@ -949,7 +950,7 @@ function ghBlocks(blocks: TextViewBlock[]): TextViewBlock[] {
     if (Array.isArray(x.content)) x.content = ghInlines(onceInlines(pathInlines(x.content as TextViewInline[])));
     if (Array.isArray(x.children)) x.children = ghBlocks(x.children as TextViewBlock[]);
     if (Array.isArray(x.items)) x.items = (x.items as { children: TextViewBlock[] }[]).map((it) => ({ ...it, children: ghBlocks(it.children) }));
-    return x as TextViewBlock;
+    return x as unknown as TextViewBlock;
   });
 }
 
@@ -1874,7 +1875,7 @@ function ProposalList(props: { event: HubEvent; selection: Map<string, Signal<Se
 const IGNORE = "忽略";
 
 function answerText(t: string): string {
-  const [, ref, rest] = t.match(/^([DLP]-[A-Z]?\d{4}) (.+)$/) ?? [, "", t];
+  const [, ref = "", rest = ""] = t.match(/^([DLP]-[A-Z]?\d{4}) (.+)$/) ?? [, "", t];
   const a = rest.trim();
   if (ref.startsWith("P-") || /^\d+(\s*[,，]\s*\d+)+$/.test(a)) {
     if (/^(all|全部)$/i.test(a)) return L("Approve all", "全部批准");
@@ -2099,7 +2100,7 @@ function Message(props: {
   const done = () => !!e.ref && props.answered().has(e.ref);
   const picked = () => (e.ref && done() ? answerOf(props.events?.() ?? props.hub.events(), e.ref) : null);
   const withdrawn = () => (ask && done() ? withdrawalOf(props.events?.() ?? props.hub.events(), e.ref!) : undefined);
-  const targeted = () => ask && !done() && props.target() === e.ref;
+  const targeted = () => ask && !done() && !!e.ref && props.target() === e.ref;
   const rec = recommended(e);
   // a phone has no width to spare: the avatar sits in the name's row, and the message takes the whole column
   const wide = isWide;
@@ -2616,7 +2617,7 @@ function createAttachments() {
       if (!imageType(undefined, name) && !textDocName(undefined, name)) { note.set(L("Only images and text files can be sent", "只能发送图片和文本文件")); continue; }
       try {
         const bytes = await fs.readFile(path);
-        attach(new Blob([bytes as Uint8Array<ArrayBuffer>]), name);
+        attach(new Blob([bytes]), name);
       } catch {
         note.set(L(`Can’t read ${name}`, `读不到 ${name}`));
       }
@@ -2637,7 +2638,7 @@ function createAttachments() {
     list.update((a) => [...a, { id: `a${seq}`, name, type: "text/markdown", size: file.size, file, preview: `${URL.createObjectURL(file)}#${name}` }]);
   }
   /** What a composer does with a paste (it takes pastes as reports): files attach, long text becomes a file, the rest goes in at the caret. */
-  function paste(e: { text: string; files: File[]; uris: string[] }, value: string, sel: { start: number; end: number } | null, put: (value: string, at: number) => void) {
+  function paste(e: PasteEvent, value: string, sel: { start: number; end: number } | null, put: (value: string, at: number) => void) {
     for (const f of e.files) attach(f, f.name);
     if (e.uris.length) void attachUris(e.uris);
     if (!e.text || e.files.length || e.uris.length) return;
@@ -2658,7 +2659,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   };
   // always read: the page shows the task's whole conversation, and the app only holds the newest events
   void props.hub.api("GET", `/api/tasks/get?id=${encodeURIComponent(props.id)}`).then((r) => {
-    if (r.ok) older.set(r.data as TaskInfo); else missing.set(true);
+    if (r.ok) older.set(r.data as unknown as TaskInfo); else missing.set(true);
   });
   const cancellable = () => ["active", "inbox", "nohost", "waiting", "parked", "blocked", "proposed"].includes(t()?.state ?? "");
   // it ended: talked to again, it can be ended again
@@ -2717,6 +2718,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   const note = signal("");
   const hint = signal("");
   let said = 0;
+  let page: ListRef | undefined;
   // images pasted or dropped on the box go with the message, as in the main chat
   const files = createAttachments();
   async function say() {
@@ -2746,7 +2748,6 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   const showActivity = signal(false);
   const stateLabel = () => (t()!.state === "nohost" ? L(`Waiting for ${needsLabel(t()!.needs)}`, `等 ${needsLabel(t()!.needs)}`) : STATE_OF()[t()!.state ?? ""]?.[0] ?? t()!.state ?? "");
   // Once the title has scrolled under the page's bar, the bar carries it; back at the top, the head shows it again.
-  let page: ListRef | undefined;
   const headPassed = signal(false);
   // Following the end, as the main chat does: the whole conversation arrives after the page opens.
   const atEnd = signal(true);
@@ -6289,16 +6290,21 @@ const discordError = (code?: string) =>
 const DISCORD_LIMITS = [0, 10, 20, 50];
 const DISCORD_PORTAL = "https://discord.com/developers/applications";
 
+/** The repositories whose PRs the team follows: what was saved, else what the primary reports. */
+function configuredRepos(view: SettingsView | null): string[] {
+  const saved = (view?.current?.github as { repos?: unknown } | undefined)?.repos;
+  const reported = view?.effective?.github?.repos;
+  const list: unknown[] = Array.isArray(saved) ? saved : Array.isArray(reported) ? reported : [];
+  return [...new Set(list.map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
+}
+
 /** Settings → Discord: connect a bot of your own in four steps, pick the channels Noop watches, and the reply rules.
  *  Like Settings → Slack, but Noop speaks as its own bot to a community, not as the owner. */
 function GithubSettings(props: { hub: Hub; settings: Settings; Wrap: (p: { title: string; hint?: string; children: JSX.Element }) => JSX.Element }) {
   const { view, save } = props.settings;
   const draft = props.settings.drafts.repo;
   const currentRepos = () => {
-    const cur = (view()?.current as Record<string, unknown> | undefined)?.github as { repos?: string[] } | undefined;
-    const eff = view()?.effective?.github;
-    const list = Array.isArray(cur?.repos) ? cur!.repos : Array.isArray(eff?.repos) ? eff!.repos : [];
-    return [...new Set(list.map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
+    return configuredRepos(view());
   };
   const mergeMethod = (): "squash" | "merge" | "rebase" => {
     const cur = (view()?.current as Record<string, unknown> | undefined)?.github as { default_merge_method?: string } | undefined;
@@ -7513,6 +7519,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const focused = signal(false);
   const inputHeight = signal(28);
   const outbox = signal<Outgoing[]>([]);
+  // Images the owner attaches: pasted, dropped on the window, or picked.
+  const { list: attachments, note: attachNote, attach, unattach, attachUris, paste } = createAttachments();
   const delivered = signal<Outgoing[]>([]);
   const atEnd = signal(true);
   /** The channel's head (name, goal, actions) has scrolled under the bar. */
@@ -7572,7 +7580,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     if (t.name !== "prs" && t.name !== "pr") return;
     prId.set(id);
     if (t.name === "prs") nav.push({ name: "pr", id });
-    else if (t.id !== id) nav.replace({ name: "pr", id });
+    else if (t.name === "pr" && t.id !== id) nav.replace({ name: "pr", id });
   };
   // An iPad turned, a window widened: the open PR moves beside the list (`PrsPage` opens its page the other way).
   effect(() => {
@@ -7699,7 +7707,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const target = computed(() => {
     const p = pending();
     const c = chosen();
-    return p.find((e) => e.ref === c)?.ref ?? p[p.length - 1]?.ref ?? null;
+    return p.find((e) => !!c && e.ref === c)?.ref ?? p[p.length - 1]?.ref ?? null;
   });
   const proposalSelection = new Map<string, Signal<Set<string>>>();
   let scroller: ListRef | undefined;
@@ -7951,8 +7959,6 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     send(v, r, id, files);
   }
 
-  // Images the owner attaches: pasted, dropped on the window, or picked.
-  const { list: attachments, note: attachNote, attach, unattach, attachUris, paste } = createAttachments();
   /** The attached images (pasted text files are not paged through as images). */
   const imageAttachments = () => attachments().filter((a) => a.type !== "text/markdown");
   const viewAttachment = (id: string) => {
@@ -8204,13 +8210,14 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   function step(by: number) {
     const p = pending();
     if (!p.length) return;
-    const at = p.findIndex((e) => e.ref === target());
+    const ref = target();
+    const at = p.findIndex((e) => !!ref && e.ref === ref);
     const next = p[Math.max(0, Math.min(p.length - 1, (at < 0 ? p.length - 1 : at) + by))];
     pick(next.ref!);
   }
   function choose(n: number) {
     const ref = target();
-    const e = pending().find((x) => x.ref === ref);
+    const e = pending().find((x) => !!ref && x.ref === ref);
     if (!e || !onChannel()) return;
     const c = choicesOf(e)[n];
     if (c) answer(e.ref!, c);
@@ -8908,10 +8915,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const prBridge: PrsHubBridge = {
     prs: hub.prs,
     configuredRepos: () => {
-      const cur = (settings.view()?.current as Record<string, unknown> | undefined)?.github as { repos?: string[] } | undefined;
-      const eff = settings.view()?.effective?.github;
-      const list = Array.isArray(cur?.repos) ? cur!.repos : Array.isArray(eff?.repos) ? eff!.repos : [];
-      return [...new Set(list.map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
+      return configuredRepos(settings.view());
     },
     events: hub.events,
     api: hub.api,

@@ -26,6 +26,9 @@ export const canSponsor = (os: string = platform.os, channel: string = RELEASE_C
 
 const go = (url: string) => void openUrl(url).catch(() => {});
 
+/** The fixed amounts and the size of each tile's heart. */
+const TILES: [amount: "5" | "20" | "50", heart: number][] = [["5", 22], ["20", 31], ["50", 42]];
+
 /** One amount, a large tile whose heart grows with it. */
 function AmountTile(props: { amount: "5" | "20" | "50"; heart: number }) {
   return (
@@ -83,7 +86,7 @@ export function SponsorCard(props: { onPress: () => void }) {
 
 /** The page: the app's icon, the amounts across the page, then the other ways. */
 export function SponsorPage() {
-  const tiles = ([["5", 22], ["20", 31], ["50", 42]] as const).filter(([k]) => STRIPE_LINKS[k]);
+  const tiles = TILES.filter(([k]) => STRIPE_LINKS[k]);
   /** The words before and after the author's handle, which is a link. */
   const note = () => L(
     "Noop has no paid features. It is all free and open source.\nIf one day you’re happy, say your stocks went up\nor the app you wrote with Noop found a buyer,\nand you feel Noop has helped you, you can tip @huacnlee.\nAny amount is a huge encouragement.",

@@ -1,6 +1,6 @@
 import { createDemoHub } from "./src/state/demo";
 import type { PrSnapshot } from "./src/state/prs";
-import { describe, expect, open, test } from "nsh/test";
+import { describe, expect, open, test, type StubRequest, type StubResponse } from "nsh/test";
 import { URL as ParsedURL } from "url";
 
 const URL = "http://hub.test:8787";
@@ -9,6 +9,9 @@ const STORAGE = { "hub.url": URL, "hub.token": "tok", "hub.channelsOpen": "1" };
 /** A small picture, with its width written down: a headless run loads no images, so it has no other. */
 const dot = (alt: string) => `<img width="200" alt="${alt}" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEUlEQVR42mM4YWODFTFQTwIA4k0oAUZvm1sAAAAASUVORK5CYII=">`;
 const ts = (min: number) => new Date(Date.now() - (60 - min) * 60000).toISOString();
+
+/** What a test's server answers, by `METHOD url`. */
+type Routes = Record<string, StubResponse | ((request: StubRequest) => StubResponse | Promise<StubResponse>)>;
 
 const events = [
   { id: "e1", ts: ts(1), from: "lead@mac", kind: "notice", text: "开始处理 `T-0007`，*很快*完成" },
@@ -45,7 +48,7 @@ const prDecision = {
   options: ["A: squash 合并 https://github.com/acme/nsh/pull/747 — 进入发布", "B: 继续修改"],
 };
 
-function hub(posts: { text: string; reply_to?: string }[], extra: unknown[] = []) {
+function hub(posts: { text: string; reply_to?: string }[], extra: unknown[] = []): Routes {
   return {
     [`GET ${URL}/api/feed`]: { body: { events: [...events, ...extra] } },
     [`GET ${URL}/api/feed?*`]: { body: { events: [] } },
@@ -59,7 +62,7 @@ function hub(posts: { text: string; reply_to?: string }[], extra: unknown[] = []
 }
 
 type Auth = { starts: unknown[]; verifies: unknown[]; logouts: number };
-function auth(log: Auth, opts: { start?: number; code?: string } = {}) {
+function auth(log: Auth, opts: { start?: number; code?: string } = {}): Routes {
   return {
     [`POST ${URL}/api/auth/start`]: (r: { body?: string | null }) => {
       log.starts.push(JSON.parse(r.body!));
@@ -78,7 +81,7 @@ function auth(log: Auth, opts: { start?: number; code?: string } = {}) {
 }
 const newLog = (): Auth => ({ starts: [], verifies: [], logouts: 0 });
 
-const here = (f: string) => decodeURIComponent(new (globalThis as any).URL(`./${f}`, import.meta.url).pathname);
+const here = (f: string) => decodeURIComponent(new ParsedURL(`./${f}`, import.meta.url).pathname);
 
 describe("login", () => {
   test("email and authenticator codes log in and keep the session", async () => {
@@ -1441,7 +1444,7 @@ describe("channel", () => {
 describe("images", () => {
   const desk = { storage: STORAGE, width: 1200, height: 800, platform: "linux" as const };
   const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0, 1, 0, 0, 5, 0, 1, 0x0d, 0x0a, 0x2d, 0xb4, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
-  function withUploads(posts: { text: string; reply_to?: string; attachments?: string[] }[], uploads: string[]) {
+  function withUploads(posts: { text: string; reply_to?: string; attachments?: string[] }[], uploads: string[]): Routes {
     return {
       ...hub(posts),
       [`POST ${URL}/api/uploads`]: () => {
@@ -2101,7 +2104,7 @@ describe("images", () => {
   test("images sent without words do not move when the hub has them and the recall button goes away", async () => {
     const posts: { text: string; attachments?: string[] }[] = [];
     const above = { id: "above", ts: ts(1), from: "agent", kind: "notice", text: "上面的一句" };
-    const network = { ...withUploads(posts, []), [`GET ${URL}/api/feed`]: { body: { events: [above] } }, [`POST ${URL}/api/messages`]: (r: { body?: string | null }) => {
+    const network: Routes = { ...withUploads(posts, []), [`GET ${URL}/api/feed`]: { body: { events: [above] } }, [`POST ${URL}/api/messages`]: (r: { body?: string | null }) => {
       const m = JSON.parse(r.body!);
       posts.push(m);
       return { body: { id: "sent-1", ts: new Date().toISOString(), from: "owner", kind: "owner", text: m.text, client_id: m.client_id, attachments: m.attachments } };
@@ -2155,7 +2158,7 @@ describe("keyboard", () => {
     const attempts: string[] = [];
     const posts: { text: string }[] = [];
     const ok = hub(posts);
-    const network = { ...ok, [`POST ${URL}/api/messages`]: (r: { body?: string | null }) =>
+    const network: Routes = { ...ok, [`POST ${URL}/api/messages`]: (r: { body?: string | null }) =>
       { attempts.push(JSON.parse(r.body!).client_id); return fail ? { status: 500, body: {} } : (ok as any)[`POST ${URL}/api/messages`](r); } };
     const app = await open("./App.tsx", { ...desk, network });
     await app.waitFor("id:composer");
@@ -2424,7 +2427,7 @@ describe("team settings", () => {
   });
 
   /** A hub whose settings saves can be refused or held back, and whose view merges what was saved, as the Worker's does. */
-  function tagHub(gate: { fail?: boolean; hold?: Promise<void> }, puts: any[]) {
+  function tagHub(gate: { fail?: boolean; hold?: Promise<void> }, puts: any[]): Routes {
     const deep = (a: any, b: any): any => { const o = { ...a }; for (const [k, v] of Object.entries(b ?? {})) o[k] = v && typeof v === "object" && !Array.isArray(v) ? deep(o[k] ?? {}, v) : v; return o; };
     let view: any = { current: {}, effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2,
       slack: { state: "off", received: 0, replied: 0, rules: { enabled: false, channels: [], daily_limit: 10, signature: "" } },
@@ -2636,7 +2639,7 @@ describe("notifications", () => {
       vibrate: {},
     };
   }
-  function server(log: { subs: unknown[]; unsubs: unknown[]; tests: number; puts: unknown[] }) {
+  function server(log: { subs: unknown[]; unsubs: unknown[]; tests: number; puts: unknown[] }): Routes {
     return {
       ...hub([]),
       [`GET ${URL}/api/push/vapid`]: { body: { publicKey: "BPublicKey" } },
@@ -2923,7 +2926,7 @@ describe("phones", () => {
     },
     options: { clis: [["claude"], ["codex", "claude"], ["claude", "codex"], ["codex"]], autonomy: ["onboarding", "assisted", "autonomous"] },
   });
-  function settingsServer(puts: unknown[]) {
+  function settingsServer(puts: unknown[]): Routes {
     let v = view();
     return {
       ...hub([]),
@@ -3266,7 +3269,7 @@ describe("commands", () => {
     effective: { agents: [], autonomy: "onboarding", routines: [], max_parallel: 2 },
     options: { clis: [], autonomy: [] },
   });
-  function server(posts: { text: string; reply_to?: string }[], puts: unknown[], updates: { n: number }) {
+  function server(posts: { text: string; reply_to?: string }[], puts: unknown[], updates: { n: number }): Routes {
     let v = view([{ name: "日报", text: "把今天各项目的进展整理成日报发给我" }]);
     return {
       ...hub(posts),
@@ -3872,7 +3875,7 @@ describe("commands", () => {
         slack: { ...base, state: "connected", team: "Acme", user: "you", rules: { enabled: true, channels: [], daily_limit: 10, signature: "", ...known }, manifest: {} },
         discord: { ...base, state: "connected", bot: "acme-bot", app: "123", permissions: "1", guilds: [], rules: { enabled: true, guilds: [], daily_limit: 20, signature: "", keywords: [], ...known } },
       } });
-      const network = {
+      const network: Routes = {
         ...hub([]),
         [`GET ${URL}/api/settings`]: () => ({ body: view() }),
         [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => {

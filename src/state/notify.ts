@@ -17,7 +17,7 @@ const TITLES: Record<string, [string, string]> = {
 
 /** Is `now` inside the quiet hours (`{start, end}` from the app, "23:00-08:00" written by hand) in `tz`? */
 export function inQuiet(range: Quiet | undefined, tz: string | undefined, now = new Date()) {
-  const text = range && typeof range === "object" ? `${range.start}-${range.end}` : range;
+  const text = typeof range === "string" ? range : range && `${range.start}-${range.end}`;
   const m = text?.match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
   if (!m) return false;
   let hm: string;

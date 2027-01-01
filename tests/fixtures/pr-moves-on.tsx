@@ -11,7 +11,7 @@ const hub = createDemoHub({ pace: 0 });
 const prs = signal<PrSnapshot>({ items: [], repos: [], updatedAt: "" });
 const merged = signal("");
 
-async function api(method: string, path: string, body?: unknown) {
+async function api(method: string, path: string, body?: unknown): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
   if (path === "/api/prs/merge") {
     merged.set(`asked to merge #${(body as { number: number }).number}`);
     return { ok: true, status: 200, data: { queued: true } };
