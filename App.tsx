@@ -83,6 +83,7 @@ import { ShellUpdate } from "./src/overlays/shell-update";
 import { CHECK_EVERY_MS, createUpdates, shellLine, type ShellInfo, type ShellUpdateState, type UpdateState } from "./src/state/update";
 import { PrsPage, type PrsBar, type PrsHubBridge } from "./src/prs/PrsPage";
 import { createStars, type Stars } from "./src/state/stars";
+import { starColor, starLabel } from "./src/ui/star";
 import { forgetPrRows, PrRows, TaskPrs, type PrRowsHost } from "./src/prs/PrRows";
 import { createPrMerge, PrMergeDialog, tellPrOp } from "./src/prs/merge";
 import { prCounts, type PrSnapshot } from "./src/state/prs";
@@ -3220,9 +3221,6 @@ async function toggleStar(stars: Stars, t: Pick<TaskInfo, "id" | "title" | "agen
   if (await stars.toggle(t)) return;
   await showAlert({ title: L(`Could not change the star of ${t.id}`, `没能更改 ${t.id} 的星标`), description: L("Check the connection and try again.", "请检查连接后重试。"), actions: [{ id: "ok", label: L("OK", "好") }] });
 }
-/** A clear yellow: the warning color is a brown on light pages. */
-const starColor = () => (isDark() ? colors.warn : "#eab308");
-const starLabel = (on: boolean) => (on ? L("Remove star", "取消星标") : L("Star", "加星标"));
 
 /** How far the wide layout's floating sidebar sits from the window's edges. */
 const sidebarInset = 8;
@@ -8978,6 +8976,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     onMarkPrOpPending: hub.markPrOpPending,
     onClearPrOpPending: hub.clearPrOpPending,
     onPatchPrOptimistic: hub.patchPrOptimistic,
+    stars: { ready: hub.stars.ready, has: hub.stars.has, toggle: (t) => toggleStar(hub.stars, t) },
     onOpenTask: openTask,
     onOpenDocFile: (path) => nav.push({ name: "doc", path }),
     onOpenMediaDoc: (path, name) => reading.set({ src: mediaUrl(hub.cfg.url, hub.cfg.token, path), name, at: readerAt() }),

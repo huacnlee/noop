@@ -11,13 +11,13 @@ const pr = {
   unresolvedThreads: 0, ci: { state: "none", total: 0, passed: 0, failed: 0, pending: 0, checks: [] }, involvesMe: true, detailFetchedAt: at(1),
   linkedTasks: [{ id: "T-0005", title: done.title, state: "done", agent: "lead" }],
 };
-const start = (o: { status?: unknown; star?: (r: { body?: string | null }) => unknown }) => open("../App.tsx", {
+const start = (o: { pr?: unknown; status?: unknown; star?: (r: { body?: string | null }) => unknown }) => open("../App.tsx", {
   storage: { "hub.url": url, "hub.token": "tok" }, locale: "en-US", width: 1200, height: 860, platform: "macos",
   network: {
     [`GET ${url}/api/feed`]: { body: { events: [{ id: "e1", ts: at(5), from: "lead", kind: "notice", text: "See T-0005" }] } },
     [`GET ${url}/api/feed?*`]: { body: { events: [] } },
     [`GET ${url}/api/status`]: { body: o.status ?? empty },
-    [`GET ${url}/api/prs`]: { body: { items: [pr], repos: ["acme/web"], updatedAt: at(1), ops: [] } },
+    [`GET ${url}/api/prs`]: { body: { items: [o.pr ?? pr], repos: ["acme/web"], updatedAt: at(1), ops: [] } },
     [`GET ${url}/api/tasks/get?*`]: { body: { ...done, request: "Please fix the login page", runs: [{ ts: at(12), host: "mac", cli: "claude", status: "done", summary: "The login page works again." }], decisions: [], events: [
       { id: "x1", ts: at(40), from: "lead@mac", kind: "notice", ref: "T-0005", thread: true, text: "Found the cause.", attachments: ["/media/1731000000000-report.md"] },
     ] } },
@@ -79,4 +79,45 @@ test("a pull request shows the whole conversation of its task: the request, what
   await app.waitFor("text:Found the cause.");
   await app.waitFor("id:pr-chat-doc-report.md");
   await app.waitFor("text:The login page works again.");
+});
+
+test("a pull request's star is its task's: the press stars the task, and the list of stars shows that task", async () => {
+  const sent: unknown[] = [];
+  // a later review of the PR comes first, and still the task whose branch it is takes the star
+  const app = await start({ pr: { ...pr, linkedTasks: [{ id: "T-0009", title: "Review web#7", state: "active", agent: "reviewer" }, ...pr.linkedTasks] },
+    star: (r) => { sent.push(JSON.parse(r.body!)); return { body: { ok: true } }; } });
+  await app.press("id:sidebar-prs");
+  await app.press("text:Fix login");
+  await app.waitFor("id:pr-star");
+  expect(app.shows("id:pr-row-star-7")).toBe(false);
+  await app.press("id:pr-star");
+  await app.waitFor("id:star-T-0005");
+  await app.waitFor("id:pr-row-star-7");
+  expect(sent).toEqual([{ id: "T-0005", on: true }]);
+  await app.press("id:pr-star");
+  await app.waitFor("id:star-T-0005", { state: "gone" });
+  expect(sent).toEqual([{ id: "T-0005", on: true }, { id: "T-0005", on: false }]);
+});
+
+test("a pull request shows the star its task already has, and takes back that one", async () => {
+  const sent: unknown[] = [];
+  const review = { id: "T-0009", title: "Review web#7", state: "done", agent: "reviewer" };
+  const app = await start({ pr: { ...pr, linkedTasks: [...pr.linkedTasks, review] }, status: { ...empty, stars: [{ ...review, starred_at: at(3) }] },
+    star: (r) => { sent.push(JSON.parse(r.body!)); return { body: { ok: true } }; } });
+  await app.press("id:sidebar-prs");
+  await app.waitFor("id:pr-row-star-7");
+  await app.press("text:Fix login");
+  await app.press("id:pr-star");
+  await app.waitFor("id:pr-row-star-7", { state: "gone" });
+  expect(sent).toEqual([{ id: "T-0009", on: false }]);
+});
+
+test("a pull request without a task takes no star", async () => {
+  const sent: unknown[] = [];
+  const app = await start({ pr: { ...pr, linkedTasks: [] }, star: (r) => { sent.push(r); return { body: { ok: true } }; } });
+  await app.press("id:sidebar-prs");
+  await app.press("text:Fix login");
+  await app.waitFor("id:pr-star");
+  await app.press("id:pr-star").catch(() => {});
+  expect(sent).toEqual([]);
 });

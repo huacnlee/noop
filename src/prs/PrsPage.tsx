@@ -44,6 +44,7 @@ import {
   type PrMergeMethod,
   type PrPrivateReport,
   type PrSnapshot,
+  prStarTasks,
   shortRepoName,
 } from "../state/prs";
 import {
@@ -72,6 +73,7 @@ import {
   touch,
   usesFormSheet,
 } from "../ui";
+import { starColor, starLabel } from "../ui/star";
 import { cleanTitle, createPrMerge, fieldBox, fieldHint, markPrAction, mergeLabel, prActionOn, prActionOnLabel, prHeld, PrMergeDialog, prPending, sendPrAction, tellPrOp } from "./merge";
 
 export type PrsHubBridge = {
@@ -92,6 +94,8 @@ export type PrsHubBridge = {
   onOpenTask: (id: string) => void;
   onOpenDocFile: (path: string) => void;
   onOpenMediaDoc: (path: string, name: string) => void;
+  /** The owner's starred tasks: a PR's star is its task's. Absent or not ready (an older hub): no star is offered. */
+  stars?: { ready: () => boolean; has: (id: string) => boolean; toggle: (t: { id: string; title: string; agent: string; state: string }) => Promise<void> };
   /** A hub media path as a URL the app can load. */
   mediaSrc?: (path: string) => string;
   onOpenDecision: (id: string) => void;
@@ -911,6 +915,7 @@ export function PrsPage(props: {
     const conflict = () => pr().mergeable === "CONFLICTING";
     /** The author answered a Request Changes: the next step is the review's. */
     const pushedSince = () => pr().reviewStatus === "changes_requested" && pr().reviewStale;
+    const starred = () => prStarTasks(pr(), (id) => !!b.stars?.has(id)).on;
     const pendingOp = () => pendingKindOf(pr().id);
     const merging = () => pendingOp() === "merge";
     const overriding = () => pendingOp() === "override";
@@ -990,7 +995,7 @@ export function PrsPage(props: {
             >
               {`#${pr().number} · ${pr().author} · ${agoShort(pr().updatedAt)}`}
             </Text>
-            <If when={!!pendingOp() || !!pr().merge || pr().activeTask?.state === "active" || conflict() || pr().risks.perfRegression || pr().risks.apiChange || isStaleRc(pr()) || pushedSince()}>
+            <If when={!!pendingOp() || !!pr().merge || pr().activeTask?.state === "active" || conflict() || pr().risks.perfRegression || pr().risks.apiChange || isStaleRc(pr()) || pushedSince() || starred()}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 15, flexShrink: 0 }}>
                 <If when={merging()}>
                   <Text testID={`pr-row-merging-${pr().number}`} style={{ fontSize: 11, fontWeight: "600", color: colors.up }}>
@@ -1026,6 +1031,9 @@ export function PrsPage(props: {
                 </If>
                 <If when={isStaleRc(pr())}>
                   <Icon name="clock" size={12} weight={2} tint={colors.danger} />
+                </If>
+                <If when={starred()}>
+                  <View testID={`pr-row-star-${pr().number}`}><Icon name="star-filled" size={12} tint={starColor()} /></View>
                 </If>
               </View>
             </If>
@@ -1486,6 +1494,18 @@ export function PrsPage(props: {
         : []),
     ];
     const openOnGithub = () => void openUrl(pr().url).catch(() => {});
+    const star = () => prStarTasks(pr(), (id) => !!b.stars?.has(id));
+    const canStar = () => star().tasks.length > 0;
+    // it names the task: that is what the list of stars will show
+    const starText = () => (canStar() ? `${starLabel(star().on)} · ${star().tasks.map((t) => t.id).join(", ")}` : L("No linked task to star yet", "还没有关联任务，不能加星标"));
+    const pressStar = () => { for (const t of star().tasks) void b.stars?.toggle(t); };
+    /** The buttons at the wide page's top right: the line under them ends before they start. */
+    const toolbarButtons = () => 2 + (b.stars?.ready() ? 1 : 0) + (zoomed() && filtered().length > 1 ? 2 : 0);
+    const StarButton = (p: { sm?: boolean }) => (
+      <If when={!!b.stars?.ready()}>
+        <IconButton testID="pr-star" icon={star().on ? "star-filled" : "star"} size={p.sm ? "sm" : undefined} tone={star().on ? starColor() : undefined} disabled={!canStar()} label={starText()} onPress={pressStar} />
+      </If>
+    );
     const ActionRow = (p: { a: MoreAction }) => (
       <MenuRow testID={p.a.id} icon={p.a.icon} label={p.a.label} disabled={p.a.disabled} onSelect={() => p.a.run()} />
     );
@@ -1590,12 +1610,13 @@ export function PrsPage(props: {
     };
     // The next step stays on the page, in its color: a bar button of the system's takes none.
     useBar({
-      items: () => [{ key: "pr-more-btn", symbol: "ellipsis", label: L("More actions", "更多操作"), menu: moreItems() }],
-      right: () => moreMenu(() => (
+      items: () => [{ key: "pr-more-btn", symbol: "ellipsis", label: L("More actions", "更多操作"), menu: moreItems() },
+        ...(b.stars?.ready() ? [{ key: "pr-star", symbol: star().on ? "star.fill" : "star", label: starText(), disabled: !canStar(), onPress: pressStar }] : [])],
+      right: () => <View style={{ flexDirection: "row", alignItems: "center" }}><StarButton />{moreMenu(() => (
         <View role="button" testID="pr-more-btn" accessibilityLabel={L("More actions", "更多操作")} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
           <Icon name="ellipsis" size={20} tint={colors.text} />
         </View>
-      )),
+      ))}</View>,
     });
 
     const prActionButtons = () => (
@@ -1993,6 +2014,7 @@ export function PrsPage(props: {
                   onPress={() => stepPr(1)}
                 />
               </If>
+              <StarButton sm />
               <IconButton
                 testID="pr-open-github"
                 icon="external-link"
@@ -2019,7 +2041,7 @@ export function PrsPage(props: {
               gap: 10,
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, minHeight: props.wide ? controlMetrics(true).height : undefined, paddingRight: props.wide ? (zoomed() && filtered().length > 1 ? 124 : 64) : 0 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, minHeight: props.wide ? controlMetrics(true).height : undefined, paddingRight: props.wide ? toolbarButtons() * (controlMetrics(true).height + 2) + 10 : 0 }}>
               <GithubAvatar login={pr().author} avatarUrl={pr().authorAvatar} size={18} />
               <Text style={{ fontSize: 13, fontWeight: "500", color: colors.muted, flexShrink: 0 }}>{pr().author}</Text>
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>·</Text>
@@ -2027,7 +2049,8 @@ export function PrsPage(props: {
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>·</Text>
               <Text style={{ fontSize: 13, color: colors.faint, flexShrink: 0 }}>{agoPhrase(pr().updatedAt)}</Text>
               <If when={!props.wide && !inBar()}>
-                <View style={{ marginLeft: "auto", flexShrink: 0 }}>
+                <View style={{ marginLeft: "auto", flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 2 }}>
+                  <StarButton sm />
                   <IconButton testID="pr-open-github" icon="external-link" size="sm" label={L("Open on GitHub", "在 GitHub 中打开")} onPress={openOnGithub} />
                 </View>
               </If>
