@@ -32,8 +32,8 @@ concurrency:
 env:
   # Until nshs is released, the direct downloads are built with NSH's latest nightly and run on nshs (`--nshs`), not
   # QuickJS. Installed QuickJS clients cannot run nshs code over the air, and the nightly's runtime version does not
-  # tell the two apart, so direct releases carry no OTA package: clients update to the whole app, except on iOS, where the app offers
-  # none (App.tsx `offerShell`).
+  # tell the two apart, so direct releases carry no OTA package: clients update to the whole app. On phones they say that a
+  # new version is out and link to it.
   NSH_REF: nightly
   # The Store builds and their OTA packages stay on QuickJS and an NSH release: the repository variable NSH_VERSION
   # (`gh variable set NSH_VERSION -R huacnlee/noop -b v0.12.0`). They reach apps already installed from the stores.
@@ -268,17 +268,18 @@ jobs:
           mv "$RUNNER_TEMP/store-manifest/latest.json.sig" release/latest.json.sig
           python3 scripts/prepare-client-release.py --version "$version" --build "$GITHUB_RUN_NUMBER" --channel direct
 
-          # iOS offers a shell update only after a real App Store / TestFlight destination is configured.
-          links=()
+          # A sideloaded iOS app cannot update itself: it links to the release, whose IPA the user signs and installs
+          # again, until a real App Store / TestFlight destination is configured.
+          ios="https://github.com/$GITHUB_REPOSITORY/releases/latest"
           if [[ -n "$IOS_UPDATE_URL" ]]; then
             case "$IOS_UPDATE_URL" in
-              https://apps.apple.com/*|https://testflight.apple.com/join/*) links+=(--link "ios=$IOS_UPDATE_URL") ;;
+              https://apps.apple.com/*|https://testflight.apple.com/join/*) ios="$IOS_UPDATE_URL" ;;
               *) echo "IOS_UPDATE_URL must be an App Store or TestFlight HTTPS URL" >&2; exit 1 ;;
             esac
           fi
           nsh update-manifest release/noop-"$version"-*.tar.gz release/noop-"$version"-*.zip --entry . --out "$RUNNER_TEMP/direct-manifest" --key "$RUNNER_TEMP/keys/release.secret" \
             --notes "$RUNNER_TEMP/notes.md" \
-            --link "android=https://github.com/$GITHUB_REPOSITORY/releases/latest/download/noop-android.apk" "${links[@]}"
+            --link "android=https://github.com/$GITHUB_REPOSITORY/releases/latest/download/noop-android.apk" --link "ios=$ios"
           mv "$RUNNER_TEMP/direct-manifest/latest.json" release/direct-latest.json
           mv "$RUNNER_TEMP/direct-manifest/latest.json.sig" release/direct-latest.json.sig
           cp release/store-latest.json release/latest.json

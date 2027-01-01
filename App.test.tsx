@@ -1312,6 +1312,32 @@ describe("channel", () => {
     expect(calls).not.toContain("install");
   });
 
+  for (const platform of ["ios", "android"] as const) {
+    test(`${platform}: a direct download says that a new version is out and opens its page`, async () => {
+      const page = "https://github.com/huacnlee/noop/releases/latest";
+      const app = await open("./App.tsx", {
+        storage: STORAGE, width: 390, height: 844, platform,
+        network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } },
+        modules: { "nsh/updater": {
+          shellInfo: { version: "0.3.18", build: 18, nshVersion: "0.12.0", packages: true },
+          runningPackage: null,
+          checkForPackage: null,
+          checkForUpdate: { version: "0.3.19", url: page, canInstall: false },
+        } },
+      });
+      await app.press("label:Menu");
+      await app.waitFor("id:app-update", { timeout: 15000 });
+      expect(app.shows("Download 0.3.19")).toBe(true);
+      await app.press("id:user-menu");
+      await app.press("id:settings");
+      await app.press("text:Version");
+      await app.waitFor("0.3.19 is available.");
+      expect(app.shows("id:check-update")).toBe(false);
+      await app.press("id:download-update");
+      expect(app.openedUrls()).toEqual([page]);
+    });
+  }
+
   test("machines show the code they run, and settings updates them all after a confirm", async () => {
     let updates = 0;
     const app = await open("./App.tsx", {

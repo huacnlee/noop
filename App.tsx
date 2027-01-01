@@ -80,6 +80,7 @@ import { keepMainWindow, setupTray, type TrayChat } from "./src/state/tray";
 import { setupAppMenu, type MenuChat } from "./src/state/app-menu";
 import { createTimelineWindow } from "./src/state/timeline";
 import { ShellUpdate } from "./src/overlays/shell-update";
+import { RELEASE_CHANNEL } from "./src/state/release-channel";
 import { CHECK_EVERY_MS, createUpdates, shellLine, type ShellInfo, type ShellUpdateState, type UpdateState } from "./src/state/update";
 import { PrsPage, type PrsBar, type PrsHubBridge } from "./src/prs/PrsPage";
 import { forgetPrRows, PrRows, type PrRowsHost } from "./src/prs/PrRows";
@@ -3661,8 +3662,8 @@ const updates = createUpdates(
     packages: { check: checkForPackage, download: () => downloadPackage(), restart: platform.os === "ios" || platform.os === "android" ? null : restartToPackage },
   },
   (state) => appUpdate.set(state),
-  // iOS takes code by OTA only: its App Store build may still be in review when a release ships, so no shell offer.
-  { onShell: (state) => shellUpdate.set(state), offerShell: platform.os !== "ios" },
+  // The App Store build for iOS takes code by OTA only: it may still be in review when a release ships, so no offer.
+  { onShell: (state) => shellUpdate.set(state), offerShell: platform.os !== "ios" || RELEASE_CHANNEL === "direct" },
 );
 /**
  * NSH's built-in update window (Sparkle-style): the new app version, its release notes, Skip This Version, Remind Me
@@ -5874,7 +5875,7 @@ function appVersion() {
     const v = checked() === "shell" ? (u.kind === "link" ? u.version : shellUpdate()?.version ?? "") : u.kind === "none" ? "" : u.version;
     switch (checked()) {
       case "ready": return phone ? L(`${v} is downloaded. Reopen Noop to use it.`, `${v} 已下载，重新打开 Noop 即可使用。`) : L(`${v} is downloaded. Restart from the sidebar to use it.`, `${v} 已下载，在侧边栏点重启即可更新。`);
-      case "shell": return L(`The code is up to date. A new app shell ${v} is available below.`, `代码已是最新；有新外壳 ${v}，可在下方更新。`);
+      case "shell": return u.kind === "link" ? L(`${v} is available.`, `有新版本 ${v}。`) : L(`The code is up to date. A new app shell ${v} is available below.`, `代码已是最新；有新外壳 ${v}，可在下方更新。`);
       case "latest": return L("You’re up to date.", "已是最新版本。");
       case "failed": return L("Couldn’t check for updates. Check your network and try again.", "检查更新失败，请检查网络后重试。");
       default: return "";
@@ -5888,11 +5889,15 @@ function appVersion() {
 /** The app's version on a phone: the code, then the installed shell around it. */
 function AppVersionRows() {
   const { client, shell, shellText, checking, checked, checkNow, checkedText } = appVersion();
+  /** A new version this app cannot install itself, found by any check: say so and offer its page. */
+  const newer = () => { const u = appUpdate(); return u.kind === "link" ? u : null; };
+  const says = () => { const u = newer(); return u ? L(`${u.version} is available.`, `有新版本 ${u.version}。`) : checkedText(); };
   return (
     <>
       <SetRow first label={L("This app", "本机客户端")} value={client} testID="version-client"
-        trailing={<Button label={checking() ? L("Checking…", "检查中…") : L("Check for updates", "检查更新")} size="sm" variant="secondary" loading={checking()} disabled={checking()} onPress={() => void checkNow()} testID="check-update" />}
-        below={<If when={checked()}><Text testID="check-update-result" style={{ fontSize: 13, lineHeight: 18, color: checked() === "failed" ? colors.danger : colors.muted }}>{checkedText()}</Text></If>} />
+        trailing={newer() ? <Button label={L("Download", "下载")} size="sm" variant="primary" onPress={() => void openUrl(newer()!.url).catch(() => {})} testID="download-update" />
+          : <Button label={checking() ? L("Checking…", "检查中…") : L("Check for updates", "检查更新")} size="sm" variant="secondary" loading={checking()} disabled={checking()} onPress={() => void checkNow()} testID="check-update" />}
+        below={<If when={says()}><Text testID="check-update-result" style={{ fontSize: 13, lineHeight: 18, color: !newer() && checked() === "failed" ? colors.danger : colors.muted }}>{says()}</Text></If>} />
       <If when={shell}>
         <SetRow label={L("App shell", "外壳")} value={shell?.tone === "ok" ? shellText : undefined} detail={shell?.tone === "bad" ? shellText : undefined} tone={shell?.tone === "bad" ? "danger" : undefined} testID="version-shell" below={<ShellUpdate state={shellUpdate()} onUpdate={() => void (promptForUpdate ? askForUpdate(false) : updates.installShell())} />} />
       </If>
