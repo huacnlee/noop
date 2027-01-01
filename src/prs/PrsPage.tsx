@@ -23,7 +23,9 @@ import { layers } from "../state/layers";
 import { parseHubMarkdown } from "../state/markdown";
 import { VIDEO } from "../state/markdown-media";
 import { MarkdownImage, MarkdownVideo } from "../ui/markdown-media";
-import type { HubEvent } from "../state/hub";
+import { MediaMenu, openMedia } from "../ui/media-viewer";
+import { taskConversation, type HubEvent, type TaskInfo } from "../state/hub";
+import { attachmentName, isDoc, isImage } from "../state/files";
 import { glassSuccessInk, liquidGlassButton } from "../ui/glass";
 import type { IconName } from "../ui/icons";
 import { menuBox, menuEnter, MenuPanel, menuRow, menuRowCorner, menuRowHover, MenuRow, MenuSep } from "../ui/menu";
@@ -90,6 +92,8 @@ export type PrsHubBridge = {
   onOpenTask: (id: string) => void;
   onOpenDocFile: (path: string) => void;
   onOpenMediaDoc: (path: string, name: string) => void;
+  /** A hub media path as a URL the app can load. */
+  mediaSrc?: (path: string) => string;
   onOpenDecision: (id: string) => void;
   onOpenGithubSettings?: () => void;
   onToast?: (msg: string, tone?: "success" | "danger") => void;
@@ -284,6 +288,38 @@ function PrMarkdown(props: { text: string; compact?: boolean; testID?: string })
 }
 
 /** One refined row in the inset-grouped Evidence card (Noob-style calm hierarchy). */
+/** What a message of the task brought along: pictures as thumbnails, reports as files that open in the reader. */
+function ChatFiles(props: { files: string[]; bridge: PrsHubBridge }) {
+  const images = () => (props.bridge.mediaSrc ? props.files.filter(isImage) : []);
+  const docs = () => props.files.filter((f) => !isImage(f) && isDoc(f));
+  const zoom = (file: string) => void openMedia(images().map((f) => ({ src: props.bridge.mediaSrc!(f), name: attachmentName(f) })), images().indexOf(file));
+  return (
+    <If when={images().length + docs().length}>
+      <View testID="pr-chat-files" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+        <Each of={images()} key={(f) => f}>
+          {(f) => (
+            <MediaMenu src={props.bridge.mediaSrc!(f())} name={attachmentName(f())} onZoom={() => zoom(f())}>
+              <View role="button" accessibilityLabel={L(`View ${attachmentName(f())}`, `查看 ${attachmentName(f())}`)} onPress={() => zoom(f())} focusVisibleStyle={focusRing()} style={{ borderRadius: corner.item, cursor: "zoom-in" }}>
+                <Image src={props.bridge.mediaSrc!(f())} accessibilityLabel="" style={{ width: 168, height: 112, borderRadius: corner.item, backgroundColor: colors.inset, objectFit: "cover" }} />
+              </View>
+            </MediaMenu>
+          )}
+        </Each>
+        <Each of={docs()} key={(f) => f}>
+          {(f) => (
+            <View role="button" testID={`pr-chat-doc-${attachmentName(f())}`} onPress={() => props.bridge.onOpenMediaDoc(f(), attachmentName(f()))}
+              hoverStyle={{ backgroundColor: alpha(colors.text, 0.08) }} focusVisibleStyle={focusRing()}
+              style={{ height: touch ? 40 : 30, maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 10, borderRadius: corner.item, borderCurve: "continuous", backgroundColor: alpha(colors.text, isDark() ? 0.05 : 0.035), cursor: "default" }}>
+              <Icon name="document" size={14} tint={colors.muted} />
+              <Text style={{ flexShrink: 1, fontSize: 12.5, color: colors.text, numberOfLines: 1 }}>{attachmentName(f())}</Text>
+            </View>
+          )}
+        </Each>
+      </View>
+    </If>
+  );
+}
+
 function EvidenceRow(props: {
   icon: Parameters<typeof Icon>[0]["name"];
   iconTint?: string;
@@ -429,7 +465,7 @@ export function PrsPage(props: {
     if (untracked(detailTab) === "chat" && (Date.now() < endingUntil || detailAt.content - detailAt.offset - detailAt.viewport <= 24)) chatToEnd();
   });
   const activeChatTaskId = signal<string | null>(null);
-  const taskHistory = signal<{ id: string; events: HubEvent[]; decisions: string[]; loading: boolean }>({
+  const taskHistory = signal<{ id: string; events: HubEvent[]; decisions: string[]; loading: boolean; task?: TaskInfo }>({
     id: "",
     events: [],
     decisions: [],
@@ -629,7 +665,7 @@ export function PrsPage(props: {
       if (r.ok) {
         const events = Array.isArray(r.data.events) ? (r.data.events as HubEvent[]) : [];
         const decisions = Array.isArray(r.data.decisions) ? (r.data.decisions as string[]) : [];
-        taskHistory.set({ id: tid, events, decisions, loading: false });
+        taskHistory.set({ id: tid, events, decisions, loading: false, ...(r.data.id === tid ? { task: r.data as unknown as TaskInfo } : {}) });
       } else {
         taskHistory.set({ id: tid, events: [], decisions: [], loading: false });
       }
@@ -1395,8 +1431,11 @@ export function PrsPage(props: {
         if (loc.ref !== (tid || pr().id)) continue;
         if (!serverTexts.has(loc.text.trim())) byId.set(loc.id, loc);
       }
-      return [...byId.values()].sort((a, c) => (a.ts || "").localeCompare(c.ts || ""));
+      const said = [...byId.values()].sort((a, c) => (a.ts || "").localeCompare(c.ts || ""));
+      // as on the task's own page: with what was asked, and the results no message repeats
+      return hist.id === tid && hist.task ? taskConversation(hist.task, said) : said;
     };
+    const focusedTask = () => prTaskList().find((t) => t.id === focusedTaskId());
     const discussionBadge = (d: PrDiscussionItem): { label: string; fg: string; bg: string } | null => {
       if (d.state === "APPROVED") return { label: "Approved", fg: colors.up, bg: tints.up };
       if (d.state === "CHANGES_REQUESTED") return { label: "Request Changes", fg: colors.danger, bg: tints.danger };
@@ -2432,6 +2471,10 @@ export function PrsPage(props: {
                 </View>
               </If>
 
+              <If when={focusedTask()}>
+                {(t) => <Text testID="pr-chat-task-title" style={{ fontSize: 13.5, lineHeight: 20, fontWeight: "600", color: colors.text, userSelect: "text" }}>{t().title}</Text>}
+              </If>
+
               <If when={taskHistory().loading && chatMessages().length === 0}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 12 }}>
                   <Spinner size={13} tint={colors.faint} />
@@ -2464,6 +2507,7 @@ export function PrsPage(props: {
                                 <Text style={{ fontSize: 11.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{agoPhrase(m().ts)}</Text>
                               </View>
                               <PrMarkdown text={m().text.trim()} compact />
+                              <ChatFiles files={m().attachments ?? []} bridge={b} />
                             </View>
                           }
                         >
@@ -2482,6 +2526,7 @@ export function PrsPage(props: {
                                 {m().text.trim()}
                               </Text>
                             </View>
+                            <ChatFiles files={m().attachments ?? []} bridge={b} />
                             <Text style={{ fontSize: 11, color: colors.faint, paddingRight: 4, fontVariant: ["tabular-nums"] }}>
                               {agoPhrase(m().ts)}
                             </Text>

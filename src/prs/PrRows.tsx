@@ -57,6 +57,36 @@ export function PrRows(props: { host: PrRowsHost; ids: string[] }) {
   );
 }
 
+/** A task's pull requests: the open ones as rows with their next step, the others (merged, closed, or in a repository the
+ *  app does not watch) as links to GitHub. */
+export function TaskPrs(props: { host: PrRowsHost; ids: string[] }) {
+  const open = () => new Set(props.host.bridge.prs().items.map((p) => p.id.toLowerCase()));
+  const live = () => props.ids.filter((id) => open().has(id));
+  const rest = () => props.ids.filter((id) => !open().has(id));
+  return (
+    <View testID="task-prs" style={{ gap: 4 }}>
+      <Text style={{ fontSize: 12.5, fontWeight: "600", color: colors.muted }}>{L("Pull requests", "关联 PR")}</Text>
+      <If when={live().length}><PrRows host={props.host} ids={live()} /></If>
+      <If when={rest().length}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+          <Each of={rest()} key={(id) => id}>
+            {(id) => (
+              <View role="link" testID={`task-pr-${id()}`} accessibilityLabel={L(`${id()} on GitHub`, `在 GitHub 打开 ${id()}`)}
+                onPress={() => void openUrl(`https://github.com/${id().replace("#", "/pull/")}`).catch(() => {})}
+                hoverStyle={{ backgroundColor: alpha(colors.text, 0.08) }} focusVisibleStyle={focusRing()}
+                style={{ height: touch ? 36 : 26, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 9, borderRadius: corner.item, borderCurve: "continuous", backgroundColor: alpha(colors.text, isDark() ? 0.05 : 0.032), cursor: "default" }}>
+                <Icon name="git-pr" size={13} tint={colors.muted} />
+                <Text style={{ fontSize: 12.5, color: colors.text, fontVariant: ["tabular-nums"] }}>{shortRepoName(id())}</Text>
+                <Icon name="external-link" size={11} tint={colors.faint} />
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+    </View>
+  );
+}
+
 function PrRow(props: { host: PrRowsHost; pr: PrItem; ended: boolean }) {
   const b = props.host.bridge;
   const pr = () => props.pr;
