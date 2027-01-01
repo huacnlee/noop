@@ -63,6 +63,7 @@ const MenuButton = (nshBase as { MenuButton?: (props: MenuButtonProps) => JSX.El
 import { createSettingsToast, SettingsToast } from "./src/settings/settings-toast";
 import { canSponsor, SponsorCard, SponsorPage } from "./src/settings/sponsor";
 import { agentDisplayName, avatarOf } from "./src/state/avatars";
+import { ANSWER_MS, awaitingAnswer, openProposal, settleThinking } from "./src/state/discuss";
 import { badgeCount } from "./src/state/badge";
 import { attachmentName, docTitle, isDoc, isImage, recentDocs } from "./src/state/files";
 import logoDark from "./assets/logo/logo-dark.png";
@@ -111,6 +112,7 @@ import {
   scrollbarTheme,
   selectedGlass,
   Spinner,
+  ThinkingDots,
   toastGlassSurface,
   tints,
   Tooltip,
@@ -678,13 +680,13 @@ function createHub(cfg: Config) {
     return ((await r.json()) as { url: string }).url;
   }
 
-  async function send(text: string, replyTo: string | null, files: Attachment[] = [], thread = false, clientId?: string, channel?: string) {
+  async function send(text: string, replyTo: string | null, files: Attachment[] = [], thread = false, clientId?: string, channel?: string, act = false) {
     const attachments: string[] = [];
     for (const f of files) attachments.push(await upload(f));
     const r = await hubFetch(`${cfg.url}/api/messages`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ text, ...(clientId ? { client_id: clientId } : {}), ...(replyTo ? { reply_to: replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(thread ? { thread } : {}), ...(channel ? { channel } : {}) }),
+      body: JSON.stringify({ text, ...(clientId ? { client_id: clientId } : {}), ...(replyTo ? { reply_to: replyTo } : {}), ...(attachments.length ? { attachments } : {}), ...(thread ? { thread } : {}), ...(act ? { act } : {}), ...(channel ? { channel } : {}) }),
     });
     if (r.status === 401) conn.set("unauthorized");
     if (!r.ok) throw new Error(L(`Send failed (${r.status})`, `发送失败（${r.status}）`));
@@ -871,6 +873,9 @@ function Mark(props: { size?: number }) {
 
 /** Opens a task's page from a T-0000 in any text (set by the channel). */
 let taskLink: (id: string) => void = () => {};
+/** A task opened to go on talking about it: its page puts the caret in the box, with the step to confirm already in it. */
+const discussing = signal<{ id: string; act?: string } | null>(null);
+const discussTask = (id: string, act?: string) => { discussing.set({ id, ...(act ? { act } : {}) }); taskLink(id); };
 /** What the PRs under a message work with (set by the channel). */
 let prHost: PrRowsHost | null = null;
 
@@ -1896,7 +1901,7 @@ function askLine(text: string): string {
 
 /** A message's quick actions under it (like ChatGPT's): copy its text, reply to what it is about. Shown on hover
  * on a desktop, always on a phone (no hover there). */
-function MsgActions(props: { text: string; show: () => boolean; onReply?: () => void; align?: "flex-start" | "flex-end"; id: string; unread?: () => boolean; onToggleRead?: () => void }) {
+function MsgActions(props: { text: string; show: () => boolean; onReply?: () => void; align?: "flex-start" | "flex-end"; id: string; unread?: () => boolean; onToggleRead?: () => void; onDiscuss?: () => void }) {
   const copied = signal(false);
   let t: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(t));
@@ -1922,6 +1927,9 @@ function MsgActions(props: { text: string; show: () => boolean; onReply?: () => 
       <IconButton testID={`copy-${props.id}`} icon={copied() ? "check" : "copy"} label={copied() ? L("Copied", "已复制") : L("Copy", "复制")} size="sm" tooltip={false} onPress={copy} />
       <If when={props.onReply}>
         <IconButton testID={`reply-${props.id}`} icon="reply" label={L("Reply", "回复")} size="sm" tooltip={false} onPress={() => props.onReply?.()} />
+      </If>
+      <If when={props.onDiscuss}>
+        <IconButton testID={`discuss-${props.id}`} icon="chat" label={L("Discuss in its task", "在任务里讨论")} size="sm" onPress={() => props.onDiscuss?.()} />
       </If>
     </View>
   );
@@ -2076,8 +2084,14 @@ function Message(props: {
   onToggleRead?: () => void;
   /** In the main chat: a message about a task carries a light line naming the task and its state, pressed to open it. */
   taskRef?: boolean;
+  /** The answer's proposed step can still be taken; pressed, it goes to the composer to be confirmed. */
+  onAct?: () => ((proposal: string) => void) | undefined;
 }) {
   const e = props.event;
+  if (e.thinking) return <ThinkingRow />;
+  /** In the main chat: the task a message or card belongs to, where it can be talked over. */
+  const talkTask = () => !props.taskRef || !e.ref ? undefined : /^T-/.test(e.ref) ? e.ref : props.hub.status()?.decisions.find((d) => d.id === e.ref)?.task;
+  const onDiscuss = () => { const id = ask ? undefined : talkTask(); return id ? () => discussTask(id) : undefined; };
   const selection = props.selection ?? new Map<string, Signal<Set<string>>>();
   const ask = isAsk(e);
   // an agent's message about a task can be replied to: the reply goes to that task
@@ -2131,7 +2145,7 @@ function Message(props: {
           <View style={{ flex: 1 }} />
           {/* with a pointer the actions sit in the header and show on hover; a phone keeps them under the message */}
           <If when={!touch && e.text.trim()}>
-            <MsgActions id={e.id} text={e.text} show={() => touch || over()} unread={props.unread} onToggleRead={props.onToggleRead} onReply={e.ref && !(ask && !done()) ? () => props.onReply(e.ref!, replyable ? firstLine(e.text) : undefined) : undefined} align="flex-end" />
+            <MsgActions id={e.id} text={e.text} show={() => touch || over()} unread={props.unread} onToggleRead={props.onToggleRead} onDiscuss={onDiscuss()} onReply={e.ref && !(ask && !done()) && !(props.taskRef && isHub(e.from) && onDiscuss()) ? () => props.onReply(e.ref!, replyable ? firstLine(e.text) : undefined) : undefined} align="flex-end" />
           </If>
         </View>
         {ask ? (
@@ -2192,6 +2206,9 @@ function Message(props: {
               <If when={!done()}>
                 <Button testID={`other-${e.ref}`} label={L("Other instructions…", "其他指示…")} variant="ghost" onPress={() => props.onReply(e.ref!)} />
               </If>
+              <If when={!done() ? talkTask() : undefined}>
+                {(id) => <Button testID={`discuss-${e.ref}`} label={L("Discuss…", "讨论…")} variant="ghost" onPress={() => discussTask(id())} />}
+              </If>
               <If when={e.ref!.startsWith("D-") && !done()}>
                 <Button testID={`ignore-${e.ref}`} label={L("Ignore", "忽略")} variant="ghost" onPress={() => props.onAnswer(e.ref!, IGNORE)} />
               </If>
@@ -2202,6 +2219,9 @@ function Message(props: {
         ) : (
           body
         )}
+        <If when={e.proposal ? props.onAct?.() : undefined}>
+          {(act) => <View style={{ alignSelf: "flex-start", marginTop: 6 }}><Button testID={`act-${e.id}`} size="sm" variant="secondary" label={L("Do this", "按这个执行")} onPress={() => act()(e.proposal!)} /></View>}
+        </If>
         <If when={prHost && prIds().length ? prHost : null}>
           {(host) => <PrRows host={host()} ids={prIds()} />}
         </If>
@@ -2209,8 +2229,25 @@ function Message(props: {
           {(t) => <TaskRefLine id={e.ref!} title={t().title} state={t().state} />}
         </If>
         <If when={touch && e.text.trim()}>
-          <MsgActions id={e.id} text={e.text} show={() => touch || over()} unread={props.unread} onToggleRead={props.onToggleRead} onReply={e.ref && !(ask && !done()) ? () => props.onReply(e.ref!, replyable ? firstLine(e.text) : undefined) : undefined} />
+          <MsgActions id={e.id} text={e.text} show={() => touch || over()} unread={props.unread} onToggleRead={props.onToggleRead} onDiscuss={onDiscuss()} onReply={e.ref && !(ask && !done()) && !(props.taskRef && isHub(e.from) && onDiscuss()) ? () => props.onReply(e.ref!, replyable ? firstLine(e.text) : undefined) : undefined} />
         </If>
+      </View>
+    </View>
+  );
+}
+
+/** Noop preparing an answer: its avatar and name as on the answer that takes this place, and breathing dots. */
+function ThinkingRow() {
+  const wide = isWide;
+  return (
+    <View testID="thinking" style={{ flexDirection: "row", gap: 14, paddingVertical: 10 }}>
+      <If when={wide()}><Avatar from="hub" /></If>
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 22 }}>
+          <If when={!wide()}><Avatar from="hub" small /></If>
+          <Text style={{ fontSize: 14, fontWeight: "600", color: colors.text }}>{displayName("hub")}</Text>
+        </View>
+        <ThinkingDots />
       </View>
     </View>
   );
@@ -2238,10 +2275,11 @@ function TaskRefLine(props: { id: string; title: string; state?: string }) {
 }
 
 /** A task's state as a status dot: running blue, waiting yellow, done green, failed red, the rest grey. */
-const TONE: Record<string, IndicatorStatus> = { active: "running", blocked: "waiting", failed: "error", done: "done", cancelled: "idle", inbox: "queued", waiting: "waiting", nohost: "waiting", parked: "waiting" };
+const TONE: Record<string, IndicatorStatus> = { active: "running", blocked: "waiting", failed: "error", done: "done", cancelled: "idle", inbox: "queued", waiting: "waiting", nohost: "waiting", parked: "waiting", discussion: "idle" };
 
 /** A task's state: its label, color (its dot's, `TONE`) and mark. */
 const STATE_OF = (): Record<string, [string, string, string]> => ({
+  discussion: [L("Discussion", "讨论"), statusColor("idle"), "…"],
   active: [L("In progress", "进行中"), statusColor("running"), "●"], inbox: [L("Queued", "排队中"), statusColor("queued"), "○"], waiting: [L("Waiting on subtasks", "等子任务"), statusColor("waiting"), "○"], nohost: [L("Waiting for a machine", "等机器"), statusColor("waiting"), "○"], parked: [L("Waiting on external result", "等外部结果"), statusColor("waiting"), "○"],
   blocked: [L("Needs your decision", "等你决定"), statusColor("waiting"), "!"], failed: [L("Failed", "失败"), statusColor("error"), "✕"], done: [L("Done", "完成"), statusColor("done"), "✓"], cancelled: [L("Cancelled", "已取消"), statusColor("idle"), "✕"],
 });
@@ -2349,7 +2387,7 @@ type TaskActs = { busy: boolean; finish: () => void; cancel: () => void };
 const CHANNEL_HEAD = 52;
 const TASK_HEAD = 72;
 const AT_TASK_END = 24;
-type TaskRow = Row | { key: string; head: true } | { key: string; section: true } | { key: string; activity: true };
+type TaskRow = Row | { key: string; head: true } | { key: string; section: true } | { key: string; thinking: true } | { key: string; activity: true };
 
 /** One channel: its goal (editable), archive, and the tasks and cards that belong to it, newest first. */
 /** A channel's head above its conversation: name and purpose together, actions out of the way. The conversation itself is the main chat's. */
@@ -2654,6 +2692,16 @@ function createAttachments() {
   return { list, note, attach, unattach, attachUris, attachText, paste };
 }
 
+/** Above a composer that holds an agreed step: sending starts the work. */
+function ActHint(props: { onCancel: () => void }) {
+  return (
+    <View testID="act-hint" style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 24, paddingHorizontal: 4 }}>
+      <Text style={{ flexShrink: 1, fontSize: 13, color: colors.muted }}>{L("Sending starts the work. Edit it first if you like.", "发送后就开始执行，可以先改。")}</Text>
+      <Button testID="act-cancel" size="sm" variant="ghost" label={L("Cancel", "取消")} onPress={props.onCancel} />
+    </View>
+  );
+}
+
 function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (folded: Folded | null) => void; onActions?: (acts: TaskActs | null) => void }) {
   // a task past the status snapshot's newest few is read on its own
   const older = signal<(TaskInfo & { decisions?: string[]; events?: HubEvent[] }) | null>(null);
@@ -2693,11 +2741,13 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   /** Its pull requests: what it reported, and the open ones that name it (its branch, before the first result). */
   const prIds = computed(() => [...new Set([...(older()?.prs ?? []), ...(t()?.prs ?? []),
     ...props.hub.prs().items.filter((p) => p.linkedTasks?.some((x) => x.id === props.id)).map((p) => p.id.toLowerCase())])]);
+  const conversation = computed(() => taskConversation({ ...older(), ...t(), id: props.id, title: t()?.title ?? "", agent: t()?.agent ?? "", request: older()?.request ?? t()?.request, runs: older()?.runs ?? t()?.runs }, talk()));
   /** The questions this task put to the owner, oldest first, each with its answer (or that it still waits), and the last run's
    *  result: the head sums up what was decided and where it ended, so the owner need not read the whole conversation. */
   const decisions = computed(() => {
-    const seen = new Set<string>(), all = talk(), feed = heard(), out: { ref: string; ts: string; question: string; answer: string | null; ignored: boolean }[] = [];
+    const seen = new Set<string>(), all = conversation(), feed = heard(), out: { ref: string; ts: string; question: string; answer: string | null; ignored: boolean }[] = [];
     for (const e of all) {
+      if (e.act) { out.push({ ref: "", ts: e.ts, question: firstLine(e.text), answer: L("Agreed in discussion", "讨论后定下"), ignored: false }); continue; }
       if (!isAsk(e) || seen.has(e.ref!)) continue;
       seen.add(e.ref!);
       const a = answerOf(feed, e.ref!);
@@ -2708,7 +2758,6 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
     return out;
   });
   const lastRun = computed(() => { const r = older()?.runs ?? t()?.runs ?? []; const x = r[r.length - 1]; return x && t()?.state !== "active" && x.summary ? x : null; });
-  const conversation = computed(() => taskConversation({ ...older(), ...t(), id: props.id, title: t()?.title ?? "", agent: t()?.agent ?? "", request: older()?.request ?? t()?.request, runs: older()?.runs ?? t()?.runs }, talk()));
   const timeline = computed(() => rows(conversation()));
   /** Cards answered here whose answer is on its way: they take no second press. */
   const answering = signal<ReadonlySet<string>>(new Set());
@@ -2721,7 +2770,38 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
       .finally(() => answering.update((s) => { const next = new Set(s); next.delete(ref); return next; }));
   }
   const text = signal("");
+  // an answer still to come, looked at again when it would be overdue
+  const clockTick = signal(0);
+  const waitingFor = computed(() => { clockTick(); return awaitingAnswer(conversation(), Date.now(), props.id); });
+  effect(() => {
+    const e = waitingFor();
+    if (!e) return;
+    const t = setTimeout(() => clockTick.update((n) => n + 1), Math.max(0, Date.parse(e.ts) + ANSWER_MS - Date.now()) + 50);
+    cleanup(() => clearTimeout(t));
+  });
+  const proposal = computed(() => openProposal(conversation(), props.id)?.id);
   let taskComposer: InputRef | undefined;
+  /** The box holds an agreed step: sent, it is done rather than discussed. */
+  const acting = signal(false);
+  let wantsCaret = false;
+  const confirmAct = (what: string) => {
+    text.set(what);
+    acting.set(true);
+    hint.set("");
+    wantsCaret = true;
+    taskComposer?.focus();
+  };
+  effect(() => { if (!text().trim()) acting.set(false); });
+  effect(() => {
+    const d = discussing();
+    if (d?.id !== props.id) return;
+    untracked(() => {
+      discussing.set(null);
+      wantsCaret = true;
+      if (d.act) confirmAct(d.act);
+      else taskComposer?.focus();
+    });
+  });
   let taskCaret: { start: number; end: number } | null = null;
   const note = signal("");
   const hint = signal("");
@@ -2730,21 +2810,23 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   const files = createAttachments();
   async function say() {
     const v = text().trim();
-    const sent = files.list();
+    const sent = files.list(), act = acting();
     if (!v && !sent.length) return;
     // reads as sent at once; only a failure brings the words back to the box, with the reason
     const id = `local:${++said}`;
-    saying.update((l) => [...l, { id, ts: sentAt(untracked(conversation)), from: "owner", kind: "owner", ref: props.id, thread: true, text: v, ...(sent.length ? { attachments: sent.map((f) => f.preview) } : {}) }]);
+    saying.update((l) => [...l, { id, ts: sentAt(untracked(conversation)), from: "owner", kind: "owner", ref: props.id, thread: true, ...(act ? { act } : {}), text: v, ...(sent.length ? { attachments: sent.map((f) => f.preview) } : {}) }]);
     text.set("");
+    hint.set("");
     note.set("");
     files.note.set(null);
     files.list.set([]);
     // what the owner just said is at the end of the page: go there, as the main chat does
     setTimeout(() => page?.scrollToEnd({ animated: !reduceMotion() }), 40);
     try {
-      await props.hub.send(v, props.id, sent, true);
+      await props.hub.send(v, props.id, sent, true, undefined, undefined, act);
     } catch (e) {
       text.update((now) => (now.trim() ? `${v}\n${now}` : v));
+      acting.set(act);
       files.list.update((now) => [...sent, ...now]);
       note.set(String((e as Error)?.message ?? e));
     }
@@ -2777,7 +2859,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   const stateBg = () => (t()!.state === "failed" ? tints.danger : t()!.state === "blocked" ? tints.warn : t()!.state === "done" ? tints.up : t()!.state === "active" ? tints.info : alpha(colors.text, 0.06));
   // Top-aligned so the Task Header always sits cleanly at the top of the page (never sinking into empty space);
   // long conversations (> 8 items) still open at the latest message so the owner sees recent progress immediately.
-  const list = computed((): TaskRow[] => (t() ? [{ key: "head", head: true }, ...(timeline().length ? [{ key: "talk", section: true as const }] : []), ...timeline(), ...(t()!.steps?.length ? [{ key: "activity", activity: true as const }] : [])] : []));
+  const list = computed((): TaskRow[] => (t() ? [{ key: "head", head: true }, ...(timeline().length ? [{ key: "talk", section: true as const }] : []), ...timeline(), ...(waitingFor() ? [{ key: "thinking", thinking: true as const }] : []), ...(t()!.steps?.length ? [{ key: "activity", activity: true as const }] : [])] : []));
   const rowCount = computed(() => list().length);
   effect(() => { const n = rowCount(); if (n > 8 && untracked(atEnd)) setTimeout(() => page?.scrollToEnd({ animated: false }), 40); });
   const taskRow = (row: TaskRow): JSX.Element => {
@@ -2804,7 +2886,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
             <Text style={{ flexShrink: 1, minWidth: 0, fontSize: 12.5, color: colors.muted }}>
               {[displayName(t()!.agent), t()!.host, t()!.activity?.model ?? t()!.model ?? t()!.cli,
                 t()!.started ? L(`Started ${clock(t()!.started!)}`, `${clock(t()!.started!)} 开始`) : "",
-                t()!.state === "active" ? L(`Running ${since(t()!.started)}`, `已运行 ${since(t()!.started)}`) : t()!.finished ? L(`Took ${since(t()!.started, t()!.finished)}`, `用时 ${since(t()!.started, t()!.finished)}`) : "",
+                t()!.state === "active" ? L(`Running ${since(t()!.started)}`, `已运行 ${since(t()!.started)}`) : t()!.started && t()!.finished ? L(`Took ${since(t()!.started, t()!.finished)}`, `用时 ${since(t()!.started, t()!.finished)}`) : "",
                 Number(t()!.attempt ?? 1) > 1 ? L(`Attempt ${t()!.attempt}`, `第 ${t()!.attempt} 次`) : ""].filter(Boolean).join(" · ")}
             </Text>
           </View>
@@ -2867,12 +2949,14 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
         </If>
       </View>
     );
+    if ("thinking" in row) return <View style={{ marginTop: 14 }}><ThinkingRow /></View>;
     if ("section" in row) return <View style={{ marginTop: 18 }}><SectionHead testID="task-talk-head" label={L("Conversation", "对话")} /></View>;
     if ("day" in row) return <Text style={{ alignSelf: "center", fontSize: 13, color: colors.faint, marginTop: 22, marginBottom: 8 }}>{dayLabel(row.day)}</Text>;
     const e = row.event;
     if (e.from === "owner") return <OwnerBubble hub={props.hub} event={e} />;
     return <Message hub={props.hub} event={e} answered={settled} events={heard} target={() => null}
       onAnswer={answer}
+      onAct={() => (proposal() === e.id ? confirmAct : undefined)}
       onReply={() => hint.set(L("Write your instructions in the box below.", "在下面的输入框继续说。"))} />;
   };
   return (
@@ -2919,6 +3003,9 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
         <If when={note()}>
           <Text style={{ fontSize: 13, color: colors.danger }}>{note()}</Text>
         </If>
+        <If when={acting()}>
+          <ActHint onCancel={() => { acting.set(false); text.set(""); }} />
+        </If>
         <If when={hint() && !note()}>
           <Text style={{ fontSize: 13, color: colors.muted }}>{hint()}</Text>
         </If>
@@ -2956,7 +3043,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
           <Input
             autoComplete="off"
             testID="task-composer"
-            ref={(r) => (taskComposer = r)}
+            ref={(r) => { taskComposer = r; if (r && wantsCaret) { wantsCaret = false; r.focus(); } }}
             onFocus={() => taskFocused.set(true)}
             onBlur={() => taskFocused.set(false)}
             onSelectionChange={({ start, end }) => (taskCaret = { start, end })}
@@ -7575,6 +7662,14 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     if (remaining.length !== pending.length) outbox.set(remaining);
   });
 
+  // a "thinking" mark whose answer never came goes by itself
+  const thinkingTick = signal(0);
+  effect(() => {
+    const open = settleThinking(hub.events(), Date.now()).findLast((e) => e.thinking);
+    if (!open) return;
+    const t = setTimeout(() => thinkingTick.update((n) => n + 1), Math.max(0, Date.parse(open.ts) + ANSWER_MS - Date.now()) + 50);
+    cleanup(() => clearTimeout(t));
+  });
   /** The timeline: the hub's events and the messages on their way. */
   const shown = computed(() => {
     const slug = scope();
@@ -7585,9 +7680,11 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     if (slug) {
       const ch = untracked(scoped);
       const refs = scoped()?.refs ?? ch?.items.filter((i) => i.kind !== "report").map((i) => i.id) ?? [];
-      return merge(channelDigest(merge(channelFeed(), hub.events()), refs, slug, Infinity), outgoing);
+      thinkingTick();
+      return merge(settleThinking(channelDigest(merge(channelFeed(), hub.events()), refs, slug, Infinity), Date.now()), outgoing);
     }
-    return merge(hub.events().filter((e) => !e.thread && !e.channel && !(e.kind === "system" && e.text.startsWith("⚙️ 设置已更新"))), outgoing);
+    thinkingTick();
+    return merge(settleThinking(hub.events(), Date.now()).filter((e) => !e.thread && !e.channel && !(e.kind === "system" && e.text.startsWith("⚙️ 设置已更新"))), outgoing);
   });
   // one answer state for every view: the owner may answer a card in the main chat that a channel also shows
   const answered = computed(() => answeredIds(merge(hub.events(), shown())));
@@ -8552,6 +8649,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
                           target={target}
                           onAnswer={answer}
                           onReply={reply}
+                          onAct={() => (/^T-/.test(row.event.ref ?? "") && openProposal(hub.events(), row.event.ref)?.id === row.event.id ? (what) => discussTask(row.event.ref!, what) : undefined)}
                           selection={proposalSelection}
                           taskRef
                           unread={() => reads.loaded() && !isRead(row.event, reads.state())}
@@ -8976,7 +9074,8 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     onRefresh: hub.refreshPrs,
     onLoadPrs: hub.loadPrs,
     onLoadDetail: hub.loadPrDetail,
-    onSendToTask: (taskId, text) => hub.send(text, taskId, [], true).then(() => {}),
+    onSendToTask: (taskId, text, act) => hub.send(text, taskId, [], true, undefined, undefined, act).then(() => {}),
+    nameOf: displayName,
     pendingPrOps: hub.pendingPrOps,
     prOpSettled: hub.prOpSettled,
     onMarkPrOpPending: hub.markPrOpPending,
@@ -9893,7 +9992,7 @@ function TaskDecisions(props: { items: { ref: string; ts: string; question: stri
         <Each of={props.items}>
           {(d) => d().answer === null
             ? row(ring(colors.warn), clock(d().ts), d().question, props.pending(d().ref) ? L(`${d().ref} · Needs your decision`, `${d().ref} · 等你决定`) : d().ref, colors.warn, "task-decision")
-            : row(d().ignored ? ring(colors.faint) : check(colors.up), clock(d().ts), d().question, `${d().ref} · ${d().answer}`, colors.muted, "task-decision")}
+            : row(d().ignored ? ring(colors.faint) : check(colors.up), clock(d().ts), d().question, [d().ref, d().answer].filter(Boolean).join(" · "), colors.muted, "task-decision")}
         </Each>
         <If when={props.result}>
           {(r) => row(failed() ? <Icon name="close" size={12} tint={colors.danger} weight={2.5} /> : check(colors.muted), clock(r().ts), L("Result", "结果"), firstLine(r().summary), failed() ? colors.danger : colors.muted, "task-result")}

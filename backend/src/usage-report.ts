@@ -26,6 +26,7 @@ export function usageWindow(from: number, to: number): Window {
   for (const folder of FOLDERS)
     for (const p of list(P("tasks", folder), /^T-.*\.md$/)) {
       const { meta: m, body } = readDoc(p);
+      if (m.discussion) continue; // talk, not work
       if (inside(m.created)) {
         w.created++;
         if (/^owner/.test(m.source ?? "")) w.fromOwner++;

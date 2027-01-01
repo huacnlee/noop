@@ -6,6 +6,7 @@ import { platform } from "nsh";
 import { keymap } from "nsh";
 import { Button as BaseButton, Sheet as BaseSheet, Switch } from "nsh/base";
 import { safeArea } from "nsh";
+import { L } from "../state/i18n";
 import { Icon, type IconName } from "./icons";
 import { createPresence, type PopupSide } from "./popup";
 import { alpha, colors, finish, focusRing, hovered, isDark, mono, motion, radius, tints, toneColor, toneTint, type Tone } from "./theme";
@@ -338,6 +339,23 @@ export function Spinner(props: { size: number; tint: string }) {
         animationIterationCount: "infinite",
       }}
     />
+  );
+}
+
+/** Three dots breathing one after the other: an answer is being prepared. Nothing about how; they rest with reduced motion. */
+export function ThinkingDots(props: { size?: number; testID?: string }) {
+  const dot = props.size ?? 6, still = reduceMotion();
+  const breath = (i: number) => {
+    const v = createAnimatedValue(still ? 0.5 : 0.25);
+    // one shared 1.4 s cycle, each dot a beat later: in and out like breath, then a rest before the next round
+    if (!still) v.keyframes([{ offset: 0, value: 0.25 }, { offset: 0.1 + i * 0.14, value: 0.25 }, { offset: 0.3 + i * 0.14, value: 1 }, { offset: 0.55 + i * 0.14, value: 0.25 }, { offset: 1, value: 0.25 }],
+      { duration: 1400, easing: "easeInOut", iterations: "infinite" });
+    return v;
+  };
+  return (
+    <View testID={props.testID ?? "thinking-dots"} role="status" accessibilityLabel={L("Thinking", "思考中")} style={{ flexDirection: "row", alignItems: "center", gap: dot * 0.75, height: 22 }}>
+      {[0, 1, 2].map((i) => { const v = breath(i); return <View style={{ width: dot, height: dot, borderRadius: dot / 2, backgroundColor: colors.text, opacity: v, transform: [{ scale: v.interpolate({ inputRange: [0.25, 1], outputRange: [0.8, 1] }) }] }} />; })}
+    </View>
   );
 }
 

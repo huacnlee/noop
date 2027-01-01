@@ -22,6 +22,14 @@ export type HubEvent = {
   attachments?: string[];
   /** Why the card `ref` was withdrawn: nothing is left to answer (the hub's decisions.tellWithdrawn). */
   withdrawn?: string;
+  /** The owner's message this answers (its id). */
+  re?: string;
+  /** With an answer in a discussion: what the team could do about it. Sent back with `act`, it is done. */
+  proposal?: string;
+  /** The owner's message is an agreed order, not something to talk about. */
+  act?: boolean;
+  /** An answer is being prepared; the event with the same `re` replaces it. */
+  thinking?: boolean;
 };
 
 export type HostInfo = {
@@ -79,6 +87,8 @@ export type TaskInfo = {
   steps?: { day?: string; time?: string; host?: string; kind?: string; text: string }[];
   /** The pull requests it worked on ("owner/repo#12"). */
   prs?: string[];
+  /** What was discussed about it, from its file: the feed only holds the newest messages. */
+  discussions?: { ts: string; question?: string; answer?: string; proposal?: string; decision?: string }[];
 };
 /** A task the owner starred; `state` is missing when its file is gone. */
 export type StarredTask = { id: string; title: string; agent?: string; state?: string; updated?: string; starred_at: string };
@@ -117,6 +127,15 @@ export function taskConversation(task: TaskInfo, events: HubEvent[]): HubEvent[]
     if (!run.summary || shown(run.summary)) continue;
     all.push({ id: `run:${task.id}:${i}:${run.ts}`, ts: run.ts, from: `${task.agent}@${run.host}`,
       kind: "notice", ref: task.id, text: run.summary });
+  }
+  for (const [i, d] of (task.discussions ?? []).entries()) {
+    const asked = d.question ?? d.decision, at = Date.parse(d.ts);
+    const line = (key: string, text: string, e: Partial<HubEvent>, offset = 0) => {
+      if (same(text)) return;
+      all.push({ id: `talk:${task.id}:${i}:${key}`, ts: new Date(at + offset).toISOString(), from: "hub", kind: "notice", ref: task.id, thread: true, text, ...e });
+    };
+    if (asked) line("q", asked, { from: "owner", kind: "owner", ...(d.decision ? { act: true } : {}) }, -1);
+    if (d.answer) line("a", d.answer, { re: `talk:${task.id}:${i}:q`, ...(d.proposal ? { proposal: d.proposal } : {}) });
   }
   return all.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
 }
