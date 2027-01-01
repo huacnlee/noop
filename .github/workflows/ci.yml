@@ -11,17 +11,23 @@ jobs:
       - run: bunx tsc --noEmit -p backend
       - run: bun test
       - run: git config --global user.name ci && git config --global user.email ci@ci && ./backend/test/e2e.sh
-  # The client's `nsh test` on the NSH that `release.yml` packages with (repository variable NSH_VERSION), so
-  # an nsh change that breaks the app shows up here instead of at release time. Same image as the release
-  # Linux job, so the runtime it builds and caches links the same glibc. Pull requests from forks do not get
-  # repository variables, so the fallback is the release NSH_VERSION is set to, not `nightly`: a broken nightly
-  # would otherwise fail every fork pull request while main stays green. Bump it with the variable.
+  # The client's `nsh test` on what `release.yml` packages with, so an nsh change that breaks the app shows up here
+  # instead of at release time: NSH's nightly with nshs for the direct downloads, and the release the repository variable
+  # NSH_VERSION names with QuickJS for the Store builds (pull requests from forks get no variables: bump the fallback
+  # with it). Same image as the release Linux job, so the runtime it builds and caches links the same glibc.
   app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { engine: nshs, flags: --nshs }
+          - { engine: quickjs }
+    name: app (${{ matrix.engine }})
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-nsh
         with:
-          ref: ${{ vars.NSH_VERSION || 'v0.12.0' }}
+          ref: ${{ matrix.engine == 'quickjs' && (vars.NSH_VERSION || 'v0.12.0') || 'nightly' }}
           target: linux
-      - run: nsh test
+      - run: nsh test ${{ matrix.flags }}
