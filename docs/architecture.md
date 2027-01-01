@@ -76,6 +76,8 @@ Three old server paths stay as stubs, because installed copies use them (`backen
 | `backend/src/setup.ts` | init, join, install as a service, self-update with rollback |
 | `backend/cloud/` | the Worker: `index.ts` (routes, auth, feed), `files.ts`, `smtp.ts`, `push.ts` |
 | `App.tsx`, `src/` | the NSH client; machines download the web package from the latest release (`backend/src/webclient.ts`), and `scripts/build-web.sh` builds it locally |
+| `src/machines/`, `src/state/machines.ts`, `src/ui/machine-art.tsx` | the Machines page: a map of the hub, the machines and the agents at each. People share pictures of the map, so it never shows a task title, an address or an account; those belong in the lists under it |
+| `backend/src/hardware.ts` | what a machine is (model, processor, kind of case), read once and sent with its heartbeat |
 | `backend/templates/` | default config, agents, policies and memory seeded into a new install |
 
 Machine-local files live in `HOME_DIR` (`$NOOP_HOME`, else `~/.noop`, falling back to an existing `~/.agent-hub`): `noop.toml` (Worker URL + machine token), `sync.json`, `sync-base/` (last synced content of each file), `memory-snapshots/<day>/` (one copy of the memory files per day, newest 14 kept, never synced), `data/` (the mirror), accounts, logs.
