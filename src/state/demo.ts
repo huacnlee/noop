@@ -782,7 +782,11 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       if (!tasks.some((t) => t.id === id)) tasks.push({ id, title: L("General discussion", "日常讨论"), agent: "lead", state: "discussion", created: iso(), updated: iso(), finished: iso() });
       say({ ...ref, kind: "system", thinking: true, text: L("Thinking…", "思考中…") });
       pushStatus();
-      return later(2600, () => say({ ...ref, kind: "notice", ...discussed() }));
+      return later(2600, () => {
+        const { text: answer, proposal } = discussed(), t = tasks.find((x) => x.id === id);
+        say({ ...ref, kind: "notice", text: answer, proposal });
+        if (t) t.discussions = [...(t.discussions ?? []), { ts: iso(), question: text, answer, proposal }]; // as the task's file keeps it
+      });
     }
     if (/^(hi|hello|hey|你好|嗨|在吗)/i.test(text)) {
       return later(900, () => say({ from: "hub", kind: "notice", ...(owner.channel ? { channel: owner.channel } : {}), text: L("Hi! This is the Noop demo. Ask the team for anything, for example \"check the website for broken links\", and watch it work.", "你好！这是 Noop 演示。随便交代一件事，比如「检查一下网站有没有死链」，看看团队怎么干活。") }));

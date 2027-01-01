@@ -9,7 +9,9 @@ const said = (events: HubEvent[], ref?: string) => events.filter((e) => !ref || 
 /** The owner's newest message in a task's (or PR's) conversation that is still being answered. */
 export function awaitingAnswer(events: HubEvent[], now: number, ref?: string): HubEvent | undefined {
   const all = said(events, ref);
-  return all.findLast((e) => e.from === "owner" && !!e.thread && now - Date.parse(e.ts) < ANSWER_MS &&
+  return all.findLast((e) => e.from === "owner" && !!e.thread &&
+    !e.id.startsWith("talk:") && // from the task's file (hub.ts), which keeps a question only with its answer
+    now - Date.parse(e.ts) < ANSWER_MS &&
     // an answer names the message it is for; one from an older hub only comes after it
     !all.some((x) => x.re === e.id || (x.from !== "owner" && !x.re && x.ts > e.ts)));
 }

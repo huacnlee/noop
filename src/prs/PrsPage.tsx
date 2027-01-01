@@ -1463,6 +1463,13 @@ export function PrsPage(props: {
       cleanup(() => clearTimeout(t));
     });
     const proposal = computed(() => openProposal(chatMessages())?.id);
+    // the dots and the answer that takes their place stay above the composer; read further up, the page stays there
+    const chatEnd = computed(() => `${chatMessages().at(-1)?.id}:${waitingFor()?.id}:${proposal()}`);
+    effect(() => {
+      chatEnd();
+      // the sizes are still those from before the new message
+      if (untracked(detailTab) === "chat" && (Date.now() < endingUntil || detailAt.content - detailAt.offset - detailAt.viewport <= 24)) chatToEnd();
+    });
     const nameOf = (from: string) => b.nameOf?.(from) ?? from;
     const discussionBadge = (d: PrDiscussionItem): { label: string; fg: string; bg: string } | null => {
       if (d.state === "APPROVED") return { label: "Approved", fg: colors.up, bg: tints.up };

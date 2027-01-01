@@ -26,6 +26,7 @@ describe("discussion", () => {
       await app.press("text:按这个执行");
       await app.waitFor("id:act-hint");
       expect(app.value("id:task-composer")).toContain("缓存过期");
+      await app.waitFor("text:缓存值得做吗？"); // what was asked in the main chat is in the task too
       await shot(app, `${name}-3-act`);
       await app.press("id:act-cancel");
       expect(app.value("id:task-composer")).toBe("");
@@ -51,6 +52,8 @@ describe("discussion", () => {
     await app.waitFor("id:pr-act", { timeout: 10_000 });
     expect(app.shows("id:pr-thinking")).toBe(false);
     await shot(app, "pr-2-answer");
+    // the composer floats over the page: the button must not end up under it
+    await app.waitUntil(() => app.layout("id:pr-act")!.y + app.layout("id:pr-act")!.height <= app.layout("id:pr-composer")!.y);
     await app.press("id:pr-act");
     await app.waitFor("id:pr-act-hint");
     await shot(app, "pr-3-act");

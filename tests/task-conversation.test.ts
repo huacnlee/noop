@@ -58,6 +58,9 @@ describe("waiting for an answer", () => {
     expect(awaitingAnswer([ask("a", 0), reply(undefined, 9)], now)).toBe(undefined); // an older hub names no message
     expect(awaitingAnswer([ask("a", 0)], now + 6 * 60_000)).toBe(undefined);
     expect(awaitingAnswer([ask("a", 0)], now, "T-2")).toBe(undefined);
+    // asked in the main chat: the task's file brings the question back under another id than the answer names
+    const task: TaskInfo = { id: "T-1", title: "", agent: "lead", discussions: [{ ts: at(9), question: "why?", answer: "ok" }] };
+    expect(awaitingAnswer(taskConversation(task, [reply("main-chat-event", 9, { thread: undefined })]), now)).toBe(undefined);
   });
 
   test("a proposed step can be taken until the owner says something else", () => {
