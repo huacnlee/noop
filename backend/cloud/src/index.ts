@@ -1091,6 +1091,13 @@ export class Hub extends DurableObject<Env> {
       this.toInbox({ type: "cancel", id, done: done === true });
       return json({ ok: true });
     }
+    if (p === "/api/tasks/star" && m === "POST") { // owner: star a task; the primary keeps the list
+      if (who === "machine") return json({ error: "forbidden" }, 403);
+      const { id, on } = (await req.json().catch(() => ({}))) as { id?: unknown; on?: unknown };
+      if (typeof id !== "string" || !/^T-[A-Z]?\d{4,}$/.test(id) || typeof on !== "boolean") return json({ error: "id and on required" }, 400);
+      this.toInbox({ type: "star", id, on });
+      return json({ ok: true });
+    }
     if (p === "/api/channels" && m === "GET") return json(channelsView(this.mcp.store()));
     if (p === "/api/channels/feed" && m === "GET") { // the channel's digest, however far back the app's feed doesn't reach
       const c = channelsView(this.mcp.store()).channels.find((c) => c.slug === url.searchParams.get("slug"));

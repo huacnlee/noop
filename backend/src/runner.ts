@@ -44,6 +44,8 @@ export type Result = {
   /** Ask for a place in the owner's Briefing (backend/src/briefing.ts); rationed per agent. */
   attention?: { reason: "risk" | "milestone" | "blocker"; why: string };
   channels?: unknown[];
+  /** The pull requests this run worked on; kept on the task as `prs` (addTaskPrs). */
+  prs?: unknown[];
   followups?: { title: string; body?: string; agent?: string; priority?: string; repo?: string; requires?: string; host?: string }[];
 };
 
@@ -90,6 +92,7 @@ const RESULT_SPEC = () => `Finish the work, then end your final reply with EXACT
   "options": ["A: <recommended> — consequence", "B: ... — consequence"],
   "recommendation": "A",
   "about": ["slower", "visible"],   // needs_decision only, leave out what does not apply. "slower": the card asks to accept a case that is slower or uses more memory; the summary then gives the peak memory and what main against main varies. "visible": the owner would see the difference on screen; attach the same scene before and after. A card that lacks these comes back to you once
+  "prs": ["https://github.com/o/r/pull/12"],   // every pull request this task opened, pushed to, reviewed, merged or closed, not ones only mentioned: the PR's page shows this task's conversation; [] when none
   "lessons": ["durable lesson for your own memory (optional): only if without it you would likely get it wrong next time, or it is needed often, or getting it wrong is costly; leave the field out otherwise"],
   "attachments": ["/abs/path/screenshot.png", "/abs/path/recording.mp4", "/abs/path/report.md"],   // optional: shown to the owner with the message; a long report goes as a .md file the owner opens in the chat, never as "see file"
   "attention": {"reason": "risk" | "milestone" | "blocker", "why": "one sentence"},   // optional, rare: see # Briefing below

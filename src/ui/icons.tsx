@@ -63,6 +63,7 @@ import {
   Sparkles,
   Square,
   SquareTerminal,
+  Star,
   Sun,
   SunMoon,
   Terminal,
@@ -153,6 +154,8 @@ const ICONS = {
   "key": KeyRound,
   "hash": Hash,
   "heart": Heart,
+  "star": Star,
+  "star-filled": Star.replace(/\/%3E/g, " fill='currentColor'/%3E"),
   "square-terminal": SquareTerminal,
   "package": Package,
 } satisfies Record<string, string>;
