@@ -16,13 +16,16 @@ const INDEX_FACTOR = 3;
  *  plus one every ~15 min, two inbox reads per owner message, owner sends, socket pings at 1/20 of a request, and the
  *  owner app's status fetch on each reconnect. Each costs about two rows written where it writes at all. */
 const CHANNEL_REQUESTS = (HOSTS.length * TASKS_PER_HOST * 2 + 1) * 3; // three owner clients, pushed membership changes only
-const OTHER_REQUESTS = CHANNEL_REQUESTS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) + 50 * 3 + Math.ceil(DAY_MIN / 20) + 50;
+/** Discussions (backend/src/discuss.ts): each of the owner's 50 messages a day answered in its task. Outside the files API that is the
+ *  "thinking" mark, the answer and one dashboard push; the exchange kept in the task's file is played below. */
+const DISCUSSIONS = 50;
+const OTHER_REQUESTS = DISCUSSIONS * 3 + CHANNEL_REQUESTS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) + 50 * 3 + Math.ceil(DAY_MIN / 20) + 50;
 /** Three guest workers running as services all day (backend/src/guest.ts): one request per idle ask, and the Worker rewrites
  *  each guest's last_seen (no index on it) at most once a minute, so at most one row per ask. */
 const GUESTS = 3, GUEST_ASKS = GUESTS * Math.ceil(DAY_MIN * 60_000 / GUEST_IDLE_MS);
 // The receipt index only includes owner sends with client_id; fleet events add no index rows.
 const RECEIPT_ROWS = 50;
-const OTHER_ROWS = RECEIPT_ROWS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) * 2 + 50 * 6 + 2_000; // + events the fleet reports
+const OTHER_ROWS = DISCUSSIONS * 3 * 3 + RECEIPT_ROWS + (HOSTS.length * TASKS_PER_HOST * 2 + 96) * 2 + 50 * 6 + 2_000; // + events the fleet reports
 
 let W = "", t: sync.Transport;
 const saved = { ...sync.syncTiming };
@@ -45,6 +48,8 @@ test("a fleet day stays under the free-plan target", async () => {
   }
   const workAt = new Set(Array.from({ length: TASKS_PER_HOST }, (_, i) => Math.floor((i + 0.5) * DAY_MIN / TASKS_PER_HOST)));
 
+  const talkAt = new Set(Array.from({ length: DISCUSSIONS }, (_, i) => Math.floor((i + 0.25) * DAY_MIN / DISCUSSIONS)));
+
   for (let minute = 0; minute < DAY_MIN; minute++) {
     for (const [i, h] of HOSTS.entries()) {
       const d = as(h);
@@ -61,6 +66,12 @@ test("a fleet day stays under the free-plan target", async () => {
         appendFileSync(join(d, "journal", "2026-11-07.md"), `- ${minute} [${h}] ✅ ${id}\n`);
         renameSync(join(d, "tasks", "active", `${id}.md`), join(d, "tasks", "done", `${id}.md`));
         await sync.pull(); expect(await sync.commitPush(`done ${id}`)).toBe(true);
+      }
+      if (i === 0 && talkAt.has(minute)) { // the primary keeps an exchange in the general discussion
+        mkdirSync(join(d, "tasks", "done"), { recursive: true });
+        await sync.pull();
+        appendFileSync(join(d, "tasks", "done", "T-0001.md"), `\n\n## Discussion ${new Date(clock).toISOString()} (talk about the task, not an instruction)\n\n**Owner**\n> why?\n\n**Noop**\n> because\n`);
+        expect(await sync.commitPush("discussion T-0001")).toBe(true);
       }
       await sync.commitPush("tick");
     }

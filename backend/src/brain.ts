@@ -81,7 +81,7 @@ async function ghJson(args: string[]): Promise<any | null> {
 /** A task is one conversation: the owner's message on a finished task puts it back in the queue, same id, its runs as context. */
 export function reopenTask(file: string, text: string) {
   const { meta, body } = readDoc(file);
-  writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, killed_runs: undefined, resumed: "yes" },
+  writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, claimed_by: undefined, status: undefined, finished: undefined, wake_at: undefined, decision: undefined, attempt: undefined, killed_runs: undefined, resumed: "yes", discussion: undefined },
     `${body}\n\n## Owner follow-up ${now()}\n> ${text.replace(/\n/g, "\n> ")}\n\nReopened by the owner's message above: the earlier runs are your context, act on it now.\n`);
   unlinkSync(file);
 }
@@ -182,15 +182,18 @@ const BRAIN_DIR = join(HOME_DIR, "brain"); // empty cwd: no project CLAUDE.md, n
 
 /** `claude -p` in stream-json mode, spawned ahead of time so a message only pays for the model call (~1.5 s), not the
  * CLI start (~2 s). One process per conversation (no history carries over); the next one is spawned as this one is used. */
+/** What a session may use beyond talking: `tools` (read-only ones), where it runs, and folders it may also read. */
+export type Session = { tools?: string; cwd?: string; dirs?: string[] };
+
 class ClaudeProcessModel implements Model {
   private next: { proc: ReturnType<typeof Bun.spawn>; system: string } | null = null;
-  constructor(private model = "claude-haiku-5-5", private cli = "claude", private timeoutMs = 45_000, private account?: Account) {}
+  constructor(private model = "claude-haiku-5-5", private cli = "claude", private timeoutMs = 45_000, private account?: Account, private session: Session = {}) {}
   private spawn(system: string) {
     mkdirSync(BRAIN_DIR, { recursive: true });
     const authEnv = this.account ? accountEnv(this.account) : {};
     const proc = Bun.spawn([this.cli, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-      "--model", this.model, "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
-      "--no-session-persistence", "--system-prompt", system, ...claudeAuthArgs(authEnv)], { cwd: BRAIN_DIR, stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...process.env, ...userSettingsEnv(), ...authEnv } });
+      "--model", this.model, "--tools", this.session.tools ?? "", ...(this.session.dirs ?? []).flatMap((d) => ["--add-dir", d]), "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
+      "--no-session-persistence", "--system-prompt", system, ...claudeAuthArgs(authEnv)], { cwd: this.session.cwd ?? BRAIN_DIR, stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...process.env, ...userSettingsEnv(), ...authEnv } });
     return { proc, system };
   }
   /** Spawn the next process now (the daemon calls this at start), so the first message is fast too. */
@@ -199,7 +202,7 @@ class ClaudeProcessModel implements Model {
     this.warm(system);
     const { proc } = this.next!;
     this.next = null;
-    setTimeout(() => this.warm(system), 0); // the one after
+    if (!this.session.tools) setTimeout(() => this.warm(system), 0); // the one after
     const stdin = proc.stdin as import("bun").FileSink;
     const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
     const dec = new TextDecoder();
@@ -235,7 +238,7 @@ class ClaudeProcessModel implements Model {
 /** Chat shares the task runner's account priority, cooldowns, and assisted login. */
 export class ClaudeModel implements Model {
   private processes = new Map<string, ClaudeProcessModel>();
-  constructor(private model = "claude-haiku-5-5", private cli = "claude", private timeoutMs = 45_000) {}
+  constructor(private model = "claude-haiku-5-5", private cli = "claude", private timeoutMs = 45_000, private session: Session = {}) {}
   private candidates() {
     return accounts(loadConfig(), "claude").filter(usable);
   }
@@ -244,7 +247,7 @@ export class ClaudeModel implements Model {
     const key = `${a.name}:${a.auth ?? "default"}:${sharedKeyId(a)}`;
     let model = this.processes.get(key);
     if (!model) {
-      model = new ClaudeProcessModel(this.model, this.cli, this.timeoutMs, a);
+      model = new ClaudeProcessModel(this.model, this.cli, this.timeoutMs, a, this.session);
       this.processes.set(key, model);
     }
     return model;
@@ -323,6 +326,8 @@ How to decide:
   for the fleet's part) before answering; never create a task just to look up a state you can read yourself.
   Answer with the state itself (merged/open, waiting on whom, what blocks it). Never talk about your own lookup:
   no ${L(`"Noop has no record of …", "all I know is …", "I sent someone to check"`, `"Noop 里没有…的记录", "我只知道…", "已派人去查"`)}. If the tools really return nothing, say so in one sentence.
+- A question that takes reading code, a PR or a result to answer well, or that asks for your judgment (${L(`"why does X", "is this approach right", "A or B"`, `"为什么…", "这样做对吗", "A 好还是 B 好"`)}):
+  start_discussion, reply "". It is not work: nothing is to be changed, so never create_task for it.
 - Real work (code, PR review, release prep, investigation, anything that takes more than a minute): create_task with a
   clear title and the owner's request in details (quote it; add the context that the agent needs, e.g. which PR/repo,
   and "follows" when it continues or corrects a task from the channel). Agents do the work; you never claim to do it.

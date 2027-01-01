@@ -700,7 +700,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
       tasks: { proposed: 0, inbox: count("inbox"), active: count("active"), blocked: 0, failed: 0, done: count("done") + 40 },
       active,
       stars: [...stars].reverse().flatMap(([id, at]) => tasks.filter((t) => t.id === id).map((t) => ({ id, title: t.title, agent: t.agent, state: t.state, updated: t.updated, starred_at: at }))),
-      recent: tasks.filter((t) => t.state === "done").sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
+      recent: tasks.filter((t) => t.state === "done" || t.state === "discussion").sort((a, b) => String(b.updated).localeCompare(String(a.updated))),
       decisions: cards.filter((c) => c.open).map(({ id, kind, question, held, task }) => ({ id, kind, question, held, ...(task ? { task } : {}) })),
       hosts: [host("studio", "macos", "arm64", ["claude", "codex"], true), host("linux-box", "linux", "x64", ["claude", "codex"], false)],
       hub: { online: true, seen: iso(0) },
@@ -748,13 +748,41 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
     return L(`Done: ${title}. The details are in the task.`, `完成：${title}。细节写在任务里。`);
   }
 
+  /** What Noop answers in a demo discussion, with the step it proposes. */
+  const discussed = () => ({
+    text: L("Yes, it is safe to go ahead. The change only touches the cache's read path, and a miss falls back to the old behavior.\n\nOne gap: nothing tests an expired entry. That is worth adding first; it is small.",
+      "可以继续，风险不大。改动只涉及缓存的读取路径，没命中时会走原来的逻辑。\n\n有一个缺口：没有测试覆盖“缓存过期”的情况。建议先补上，改动很小。"),
+    proposal: L("Add a test for an expired cache entry, then continue. Leave the public API as it is.", "先给“缓存过期”补一个测试，再继续；不要改公开 API。"),
+  });
+
   function work(owner: HubEvent) {
     const text = owner.text.trim();
     const m = text.match(/^\s*([DLP]-[A-Z]?\d{4})\s+(.+)$/s);
     if (m) return answer(m[1], m[2].trim(), owner.ref);
     if (owner.ref && /^[DLP]-/.test(owner.ref)) return answer(owner.ref, text, owner.ref);
     if (owner.thread && owner.ref) {
-      return later(1200, () => say({ from: "lead@studio", kind: "notice", ref: owner.ref, thread: true, text: L("Noted, I'll take that into account for this task.", "好的，这个任务里我会照这个来。") }));
+      const t = tasks.find((x) => x.id === owner.ref), reply = (e: Partial<HubEvent> & { text: string }) => say({ from: "hub", kind: "notice", ref: owner.ref, thread: true, re: owner.id, ...e });
+      if (!owner.act) return later(2600, () => reply(discussed()));
+      return later(900, () => {
+        reply({ text: L("On it.", "已开始处理。") });
+        if (!t || t.state === "active") return;
+        Object.assign(t, { state: "active", started: iso(), updated: iso(), finished: undefined, activity: { at: iso(), step: "Edit · src/cache.ts", steps: 3 } });
+        pushStatus();
+        later(8000, () => {
+          Object.assign(t, { state: "done", finished: iso(), updated: iso() });
+          delete t.activity;
+          say({ from: "dev@linux-box", kind: "notice", ref: t.id, text: L("Done as agreed: the change is in, with a test for it. All checks pass.", "已按商定的改好，并补了对应的测试，检查全部通过。") });
+          pushStatus();
+        });
+      });
+    }
+    // a question is talked over, in the one task kept for that; the answer shows here and goes on there
+    if (/[?？]\s*$/.test(text)) {
+      const id = "T-0100", ref = { from: "hub", ref: id, re: owner.id, ...(owner.channel ? { channel: owner.channel } : {}) };
+      if (!tasks.some((t) => t.id === id)) tasks.push({ id, title: L("General discussion", "日常讨论"), agent: "lead", state: "discussion", created: iso(), updated: iso(), finished: iso() });
+      say({ ...ref, kind: "system", thinking: true, text: L("Thinking…", "思考中…") });
+      pushStatus();
+      return later(2600, () => say({ ...ref, kind: "notice", ...discussed() }));
     }
     if (/^(hi|hello|hey|你好|嗨|在吗)/i.test(text)) {
       return later(900, () => say({ from: "hub", kind: "notice", ...(owner.channel ? { channel: owner.channel } : {}), text: L("Hi! This is the Noop demo. Ask the team for anything, for example \"check the website for broken links\", and watch it work.", "你好！这是 Noop 演示。随便交代一件事，比如「检查一下网站有没有死链」，看看团队怎么干活。") }));
@@ -897,6 +925,15 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
           push({ $prs: { items: demoPrs, repos: demoRepos, updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
           return ok({ ok: true, taskId: "", message: L(`Merge of ${prId} canceled`, `已取消合并 ${prId}`) });
         }
+        if (action === "custom") { // the owner writes in the PR's conversation: a task that holds the discussion, answered there
+          const id = `T-${String(++taskSeq).padStart(4, "0")}`, pr = demoPrs.find((x) => x.id === prId), title = `${prId} ${pr?.title ?? ""}`.trim();
+          tasks.push({ id, title, agent: "lead", state: "discussion", request: String(b.note ?? ""), created: iso(0), updated: iso(0), finished: iso(0) });
+          demoPrs = demoPrs.map((x) => (x.id !== prId ? x : { ...x, linkedTasks: [{ id, title, state: "discussion", agent: "lead", updatedAt: iso(0) }, ...(x.linkedTasks ?? [])] }));
+          push({ $prs: { items: demoPrs, repos: demoRepos, updatedAt: iso(0), defaultMergeMethod: "squash", ops: demoPrOps } });
+          pushStatus();
+          work(say({ from: "owner", kind: "owner", ref: id, thread: true, text: String(b.note ?? "") }));
+          return ok({ ok: true, taskId: id, message: L(`In ${id}`, `在 ${id} 里讨论`) });
+        }
         const id = `T-${String(++taskSeq).padStart(4, "0")}`;
         const hit = demoPrs.find((x) => x.id === prId);
         const title = action === "resolve_conflict" || action === "resolve_conflict_and_merge"
@@ -918,7 +955,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
         const prior = b.client_id ? events.find((e) => e.client_id === b.client_id) : undefined;
         if (prior) return ok(prior);
         const ev = say({ from: "owner", kind: "owner", text, ...(b.reply_to ? { ref: String(b.reply_to) } : {}), ...(b.client_id ? { client_id: String(b.client_id) } : {}),
-          ...(Array.isArray(b.attachments) && b.attachments.length ? { attachments: b.attachments as string[] } : {}), ...(b.thread ? { thread: true } : {}), ...(b.channel ? { channel: String(b.channel) } : {}) });
+          ...(Array.isArray(b.attachments) && b.attachments.length ? { attachments: b.attachments as string[] } : {}), ...(b.thread ? { thread: true } : {}), ...(b.thread && b.act ? { act: true } : {}), ...(b.channel ? { channel: String(b.channel) } : {}) });
         work(ev);
         return ok(ev);
       }

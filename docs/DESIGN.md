@@ -139,6 +139,24 @@ legible. When a change here and the code disagree, fix one of them in the same c
   centres on the round buttons (`+`, the microphone); other desktops pad it evenly. When the size or the font changes,
   re-measure the text against the buttons on each platform.
 
+## Discussion
+
+What the owner writes on a task or a PR is answered in that conversation. There is no page, pane or sidebar item for it.
+
+- While an answer is prepared the conversation shows Noop's name and `ThinkingDots`, never steps, files read or a log: how
+  it got there does not help the owner decide. The answer takes their place.
+- In the main chat, going on about a message is the quiet chat icon beside Copy, and "Discuss…" among a card's choices.
+  Both open the task itself with the caret in its composer.
+- An answer that proposes a step has one button, "Do this". It puts the step into the composer, editable, with a line
+  saying that sending starts the work. Nothing starts from a single press.
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Waiting for an answer | Three dots breathe one after the other, 1.4 s a round | Dots rest at half strength |
+| The answer arrives (main chat) | Fades in rising 8pt, 180 ms, as any message | At once |
+| The answer arrives (task, PR) | None: it takes the dots' place, and the page keeps its end in view | Same |
+| "Do this" pressed | The control's own press; the caret moves to the composer | Same |
+
 ## Appearance
 
 - Appearance is Auto, Light or Dark everywhere it is offered (the account menu, settings, the app menu). Auto follows
