@@ -18,7 +18,7 @@ import { basename, dirname, join } from "node:path";
 import type { ServerWebSocket } from "bun";
 import { type AccountInfo, type AuthMode, AUTH_FILE, accountsInfo, validMode } from "./accounts";
 import { cliCommand, startModel } from "./runner";
-import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isEnglish, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, onlineHosts, readDoc, UPDATE_REQUEST, watchClis } from "./core";
+import { type Cfg, DATA, JOURNAL_DAY, L, P, _commitPush, _pull, hm, isEnglish, allowedClis, hostName, hostPriority, ownerTags, TAG_GLOSSARY, locked, list, loadConfig, awayHosts, onlineHosts, readDoc, UPDATE_REQUEST, watchClis } from "./core";
 import { mediaResponse, ownerAttachments, sniffImage, uploadId, uploadProblem } from "../cloud/src/uploads";
 import { timingSafeEqual } from "node:crypto";
 import { readable, validPath } from "../cloud/src/files";
@@ -243,6 +243,8 @@ const taskStore = () => localStore({ acts: {}, status: () => ({}), feed: () => [
 /** The fleet's primary: the one [fleet] primary names, else this machine (only the primary serves the API). */
 const primaryHost = (cfg: Cfg | null) => String(cfg?.fleet?.primary ?? "") || (cfg ? hostName(cfg) : "");
 
+const capOf = (caps: string[], prefix: string) => caps.find((c) => c.startsWith(prefix))?.slice(prefix.length);
+
 function hostViews(active: TaskView[], finished: TaskView[]) {
   let cfg: Cfg | null = null;
   try { cfg = loadConfig(); } catch {}
@@ -252,8 +254,8 @@ function hostViews(active: TaskView[], finished: TaskView[]) {
   return onlineHosts(cfg ?? {}).map((h) => ({
     ...h,
     primary: h.host === primary,
-    os: h.caps.find((c) => c.startsWith("os:"))?.slice(3),
-    arch: h.caps.find((c) => c.startsWith("arch:"))?.slice(5),
+    os: capOf(h.caps, "os:"),
+    arch: capOf(h.caps, "arch:"),
     clis: h.caps.filter((c) => c.startsWith("cli:")).map((c) => c.slice(4)),
     // every machine reports its own accounts in its heartbeat; this machine's are read live
     accounts: (() => { try {
@@ -288,6 +290,8 @@ export function status() {
     stars: starredTasks([...active, ...others]),
     channels_revision: JSON.stringify(channels()),
     hosts: hostViews(active, others.filter((t) => t.state === "done" || t.state === "failed")),
+    /** Machines seen lately that are offline now; what they last reported about work is not true any more, so it stays out. */
+    away: awayHosts(new Set(beats.map((h) => h.host))).map(({ host, caps, seen, hw }) => ({ host, caps, seen, hw, os: capOf(caps, "os:"), arch: capOf(caps, "arch:") })),
     /** The owner's latest "update every machine" (each host reports its progress on it in `hosts[].update`). */
     update: (() => { try { return { at: String(JSON.parse(readFileSync(UPDATE_REQUEST(), "utf8")).at ?? "") }; } catch { return undefined; } })(),
   };

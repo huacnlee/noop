@@ -25,6 +25,7 @@ import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { init, install, selfUpdate, serviceState, startService, stopService } from "./setup";
 import { bridgeRestart, stayAwake } from "./awake";
+import { readHardware } from "./hardware";
 import { WakeWatch } from "./stall";
 import { computeMetrics, evolutionMetrics } from "./metrics";
 import { writeUsageReport } from "./usage-report";
@@ -1663,6 +1664,7 @@ async function daemon(cfg: Cfg) {
   // a worker host must not sleep while the daemon runs; the result is in the start line so every host's state is visible
   wake = new WakeWatch();
   wake.start();
+  void readHardware(); // the next heartbeats carry it
   let awake = await stayAwake();
   const awakeNote = "how" in awake ? `awake: ${awake.how}` : L(`⚠️ cannot keep this host awake: ${awake.error}`, `⚠️ 无法阻止本机睡眠：${awake.error}`);
   await locked(async () => { await _pull(); journal(host, `🟢 daemon started (${hostCaps(cfg).join(", ")}; ${awakeNote})`); await _commitPush(`[${host}] up`); });
