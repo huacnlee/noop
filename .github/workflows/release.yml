@@ -32,7 +32,8 @@ concurrency:
 env:
   # Until nshs is released, the direct downloads are built with NSH's latest nightly and run on nshs (`--nshs`), not
   # QuickJS. Installed QuickJS clients cannot run nshs code over the air, and the nightly's runtime version does not
-  # tell the two apart, so direct releases carry no OTA package: clients update to the whole app.
+  # tell the two apart, so direct releases carry no OTA package: clients update to the whole app, except on iOS, where the app offers
+  # none (App.tsx `offerShell`).
   NSH_REF: nightly
   # The Store builds and their OTA packages stay on QuickJS and an NSH release: the repository variable NSH_VERSION
   # (`gh variable set NSH_VERSION -R huacnlee/noop -b v0.12.0`). They reach apps already installed from the stores.

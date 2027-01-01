@@ -68,7 +68,8 @@ the demo with `app.screenshot` in `nsh test --target macos`). Run them with `/us
 Python `xattr` does not take the `-r` that packaging uses. Write the release's notes into a draft GitHub release
 (`gh release create vX.Y.Z --draft --notes-file …`) before tagging: the in-app update window shows them.
 
-1. Release from CI, not from a local NSH. The release workflow pins `NSH_REF`; the locally installed nightly CLI can be
+1. Release from CI, not from a local NSH. The release workflow builds the Store apps with `STORE_NSH_REF` on QuickJS, and the
+   direct downloads with NSH's nightly on nshs, which carry no OTA package; the locally installed nightly CLI can be
    ahead of it (on 2026-11-24 it had already moved `Speech` out of `nsh`, so a local `nsh package` failed). Tag
    `origin/main` as `vX.Y.Z` and push the tag; that release run's number is the build number of every client, higher
    than any build uploaded before. Download `noop-ios-store-unsigned.ipa` from the run (`gh run download`).
@@ -115,7 +116,7 @@ Python `xattr` does not take the `-r` that packaging uses. Write the release's n
   `store/en-US/` and `nsh.json` `store.linux`; `nsh publish doctor linux` checks them.
   The manifest installs `dev.noop.app.metainfo.xml` from the release archive, which only an archive packaged by an
   NSH with longbridge/nsh#3101 contains (1.0.9's does not): submit to Flathub from the first release whose
-  `NSH_REF` includes it. CLIs without
+  `NSH_REF` (the direct downloads') includes it. CLIs without
   longbridge/nsh#3114 write `only-arches` for the machine running them, not the archive: on an Apple silicon Mac
   fix it to `x86_64` by hand.
 - Windows (Microsoft Store): the app is `9P8G3V5WV3T9` (`store.windows.productId`), package identity
