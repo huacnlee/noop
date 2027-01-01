@@ -1,7 +1,8 @@
 // OTA downloads quietly; optional shell downloads start only on request. Nothing interrupts the user.
 // No UI or I/O of its own: nsh/updater is passed in.
 //
-// A release ships two ways. A signed package (.nshpkg) carries only the app's TSX and reaches every installed app,
+// A release can ship two ways (none carries a package while the clients are built on nshs, see release.yml).
+// A signed package (.nshpkg) carries only the app's TSX and reaches every installed app,
 // iOS and Android included, with no store build: it is downloaded and verified in the background and runs from the
 // next launch on, so on a phone the update is silent. Only a release that needs a newer NSH runtime than the
 // installed app has needs a whole app. When the package already covers the code, the shell is an optional update.
@@ -47,8 +48,8 @@ export type UpdateOptions = {
   onShell?: (state: ShellUpdateState | null) => void;
   /**
    * False where a new app is never offered: the App Store build for iOS lags behind a release (it may still be in
-   * review), so it only takes the code by OTA and the store updates the shell on its own. The direct downloads carry no
-   * OTA package, so on a phone they say that a new version is out and where to get it.
+   * review), and the store updates it on its own. The direct downloads say that a new version is out and where to get it
+   * on a phone.
    */
   offerShell?: boolean;
 };

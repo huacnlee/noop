@@ -11,10 +11,10 @@ jobs:
       - run: bunx tsc --noEmit -p backend
       - run: bun test
       - run: git config --global user.name ci && git config --global user.email ci@ci && ./backend/test/e2e.sh
-  # The client's `nsh test` on what `release.yml` packages with, so an nsh change that breaks the app shows up here
-  # instead of at release time: NSH's nightly with nshs for the direct downloads, and the release the repository variable
-  # NSH_VERSION names with QuickJS for the Store builds (pull requests from forks get no variables: bump the fallback
-  # with it). Same image as the release Linux job, so the runtime it builds and caches links the same glibc.
+  # The client's `nsh test` on what `release.yml` packages with, NSH's nightly on nshs, so an nsh change that breaks the
+  # app shows up here instead of at release time. QuickJS runs too, on the release the repository variable NSH_VERSION
+  # names, to keep the way back open while nshs is experimental (pull requests from forks get no variables: bump the
+  # fallback with it). Same image as the release Linux job, so the runtime it builds and caches links the same glibc.
   app:
     strategy:
       fail-fast: false

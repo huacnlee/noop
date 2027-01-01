@@ -3699,7 +3699,7 @@ const updates = createUpdates(
     packages: { check: checkForPackage, download: () => downloadPackage(), restart: platform.os === "ios" || platform.os === "android" ? null : restartToPackage },
   },
   (state) => appUpdate.set(state),
-  // The App Store build for iOS takes code by OTA only: it may still be in review when a release ships, so no offer.
+  // The App Store updates its iOS build, which may still be in review when a release ships, so no offer.
   { onShell: (state) => shellUpdate.set(state), offerShell: platform.os !== "ios" || RELEASE_CHANNEL === "direct" },
 );
 /**
@@ -5912,7 +5912,8 @@ function appVersion() {
     switch (checked()) {
       case "ready": return phone ? L(`${v} is downloaded. Reopen Noop to use it.`, `${v} 已下载，重新打开 Noop 即可使用。`) : L(`${v} is downloaded. Restart from the sidebar to use it.`, `${v} 已下载，在侧边栏点重启即可更新。`);
       case "shell": return u.kind === "link" ? L(`${v} is available.`, `有新版本 ${v}。`) : L(`The code is up to date. A new app shell ${v} is available below.`, `代码已是最新；有新外壳 ${v}，可在下方更新。`);
-      case "latest": return L("You’re up to date.", "已是最新版本。");
+      // A store's build can trail the release, and its manifest names no newer one: do not call it the latest.
+      case "latest": return RELEASE_CHANNEL === "store" ? L("New versions come from the store you installed Noop from.", "新版本由安装 Noop 的应用商店提供。") : L("You’re up to date.", "已是最新版本。");
       case "failed": return L("Couldn’t check for updates. Check your network and try again.", "检查更新失败，请检查网络后重试。");
       default: return "";
     }
