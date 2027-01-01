@@ -691,7 +691,7 @@ function indexTask(path: string, state: string, st = statSync(path)): IndexedTas
   const item: PrLinkedTask = {
     id,
     title: meta.title ?? id,
-    state: state === "waiting" && (meta.wake_at || meta.wait_kind) ? "parked" : state,
+    state: state === "waiting" && (meta.wake_at || meta.wait_kind) ? "parked" : state === "done" && meta.discussion ? "discussion" : state,
     agent: meta.agent ?? "lead",
     ...(action ? { action } : {}),
     updatedAt: meta.finished ?? meta.started ?? meta.created ?? lastRun?.ts,
@@ -1992,6 +1992,50 @@ let talkToTask = async (id: string, text: string): Promise<boolean> => {
 };
 export function setPrTaskTalk(fn: typeof talkToTask) { talkToTask = fn; }
 
+export type PrTalk = { id: string; url: string; repo: string; number: number; title: string; note: string; existing: string | null };
+/** Takes what the owner wrote about a PR into its discussion; resolves with the task that holds it, before the answer. */
+let discussPr: ((pr: PrTalk) => Promise<string>) | null = null;
+export function setPrDiscuss(fn: typeof discussPr) { discussPr = fn; }
+
+/** The PR shows its discussion at once: the task files are read again only with the next refresh. */
+function linkDiscussion(prId: string, taskId: string) {
+  snapshot = { ...snapshot, items: snapshot.items.map((x) => x.id !== prId || x.linkedTasks?.some((t) => t.id === taskId) ? x
+    : { ...x, linkedTasks: [{ id: taskId, title: L("Discussion", "讨论"), state: "discussion", agent: "lead", updatedAt: now() }, ...(x.linkedTasks ?? [])] }) };
+  notifyPrListeners(true);
+}
+
+const diffs = new Map<string, string>(); // by PR and head: a discussion asks for the same one again and again
+/** A PR as a discussion needs it: its facts, the review ledger and its diff, cut to size. */
+export async function prForDiscussion(pr: string, maxDiff = 70_000): Promise<string> {
+  const id = pr.toLowerCase(), [repo, num] = id.split("#");
+  if (!REPO_RE.test(repo ?? "") || !/^\d+$/.test(num ?? "")) return "";
+  const x = snapshot.items.find((i) => i.id === id);
+  const key = `${id}@${x?.headSha ?? ""}`;
+  let diff = x?.headSha ? diffs.get(key) : undefined;
+  const [view, fresh] = await Promise.all([
+    ghExec(["pr", "view", num, "-R", repo, "--json", "title,body,state,isDraft,author,headRefName,baseRefName,mergeable,reviewDecision,additions,deletions,files,comments,reviews,statusCheckRollup"]).catch(() => null),
+    diff === undefined ? ghExec(["pr", "diff", num, "-R", repo]).catch(() => null) : null,
+  ]);
+  if (fresh?.code === 0) {
+    diff = fresh.out;
+    if (diffs.size > 20) diffs.clear();
+    if (x?.headSha) diffs.set(key, diff);
+  }
+  let facts = "";
+  try {
+    const v = JSON.parse(view?.code === 0 ? view.out : "");
+    const checks = (v.statusCheckRollup ?? []).map((c: any) => `${c.name ?? c.context}: ${c.conclusion || c.state || c.status}`);
+    const said = [...(v.reviews ?? []).map((r: any) => ({ at: r.submittedAt, who: r.author?.login, text: `[${r.state}] ${r.body}` })), ...(v.comments ?? []).map((c: any) => ({ at: c.createdAt, who: c.author?.login, text: c.body }))]
+      .sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-15).map((c) => `- ${c.at} ${c.who}: ${String(c.text).slice(0, 1200)}`);
+    facts = [`${id} ${v.title}\nState: ${v.state}${v.isDraft ? " (draft)" : ""} · ${v.headRefName} → ${v.baseRefName} · by ${v.author?.login} · mergeable ${v.mergeable} · review ${v.reviewDecision || "none"} · +${v.additions} −${v.deletions}`,
+      `Files: ${(v.files ?? []).slice(0, 80).map((f: any) => `${f.path} (+${f.additions} −${f.deletions})`).join(", ")}`,
+      checks.length && `Checks: ${checks.slice(0, 40).join("; ")}`, v.body && `Description:\n${String(v.body).slice(0, 5000)}`, said.length && `Reviews and comments:\n${said.join("\n")}`].filter(Boolean).join("\n\n");
+  } catch { facts = x ? `${id} ${x.title}\n${x.headRef} → ${x.baseRef}\n(GitHub did not answer: this may be out of date)` : `${id} (GitHub did not answer)`; }
+  const ledger = readLedgerFile(repo, Number(num));
+  return [facts, ledger && `Our own review notes:\n${ledger.slice(0, 8000)}`,
+    diff === undefined ? "The diff could not be read." : `Diff${diff.length > maxDiff ? ` (the first ${maxDiff} of ${diff.length} characters; say so when the answer may be in the rest)` : ""}:\n${diff.slice(0, maxDiff)}`].filter(Boolean).join("\n\n");
+}
+
 const dispatching = new Map<string, Promise<unknown>>();
 /** One at a time for a PR: a task is found by its file, which the press before this one may not have written yet. */
 function dispatchPrTask(cfg: Cfg, input: DispatchPrActionInput): Promise<DispatchResult> {
@@ -2032,6 +2076,15 @@ async function dispatchPrTaskNow(cfg: Cfg, input: DispatchPrActionInput): Promis
       recordOp({ id: opId, prId, kind: "action", state: "done", message, taskId: existing });
       return { ok: true, taskId: existing, reused: true, message };
     }
+  }
+
+  // the owner writes in the PR's conversation: it is talked over there; an order starts the work from that same task
+  if (action === "custom" && note && discussPr) {
+    const taskId = await discussPr({ id: prId, url: prUrl, repo, number, title: snapshot.items.find((x) => x.id === prId)?.title ?? "", note, existing: findExistingPrTask(prId, action) });
+    cachedLinks = null;
+    linkDiscussion(prId, taskId);
+    recordOp({ id: opId, prId, kind: "action", state: "done", message: L(`In ${taskId}`, `在 ${taskId} 里讨论`), taskId });
+    return { ok: true, taskId, message: L(`In ${taskId}`, `在 ${taskId} 里讨论`) };
   }
 
   // the owner's own words go to the agent that is on it: a second one would work on the same branch

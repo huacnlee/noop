@@ -84,7 +84,7 @@ export function computeMetrics(days = 7, { persist = true } = {}) {
   for (const folder of ["done", "failed", "blocked"] as const)
     for (const p of list(P("tasks", folder), /^T-.*\.md$/)) {
       const { meta: m, body } = readDoc(p);
-      if (Date.parse(m.finished ?? m.created) < since) continue;
+      if (m.discussion || Date.parse(m.finished ?? m.created) < since) continue; // a discussion is not a run
       // Older refreshes filed the parked menu in done/ and stamped its finish time when the replacement arrived.
       // Check the final note too: a later run can finish real work on a task with the old decision in its history.
       const replacement = menuReplacements.get(m.decision);
