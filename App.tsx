@@ -45,21 +45,12 @@ import fs from "fs/promises";
 import type { InputRef, InputStyle, JSX, PasteEvent, ScrollRef, ViewRef, ViewStyle } from "nsh";
 import type { SpeechSession } from "nsh-extra";
 import { Popover, Carousel, CarouselContent, CarouselItem, CarouselNext, CarouselPrevious, Toast, ToastStack, Button as BaseButton, ContextMenu, Dialog, Menu, MenuItem, Submenu, Input, NavPage, NavStack, NumberInput, Radio, RadioGroup, Scrollbar, Sheet, TextView, createNavStack, type MarkdownExtension, type TextViewBlock, type TextViewClasses, type TextViewCustomNode, type TextViewInline } from "nsh/base";
-// MenuButton through the namespace: runtimes before NSH's native iOS controls (longbridge/nsh#1736) lack the export, and
-// a missing named import would fail to link. Without it iOS keeps the drawn menu.
-import * as nshBase from "nsh/base";
 import { isAvailable as hasWindow, titleBar, currentWindow, Window, type WindowRef } from "nsh/desktop";
-import { checkForPackage, checkForUpdate, downloadPackage, downloadUpdate, installAndRestart, restartToPackage, runningPackage } from "nsh/updater";
-// shellInfo through the namespace: runtimes older than it lack the export, and a missing named import would fail to link
-import * as nshUpdater from "nsh/updater";
+import { checkForPackage, checkForUpdate, downloadPackage, downloadUpdate, installAndRestart, promptForUpdate as nshPromptForUpdate, restartToPackage, runningPackage, shellInfo } from "nsh/updater";
 import { CLIENT_VERSION } from "./src/state/version";
 import { chatScreen, nsmetry } from "./src/state/analytics";
 import { useNsMetry, useScreenTracking } from "nsmetry";
 
-/** One row of the system menu `MenuButton` shows: an action, a submenu (`items`) or an inline group (`inline`). */
-type MenuButtonItem = { id: string; label: string; icon?: string; disabled?: boolean; checked?: boolean; inline?: boolean; items?: MenuButtonItem[] };
-type MenuButtonProps = { testID?: string; accessibilityLabel?: string; title?: string; items: MenuButtonItem[]; onSelect: (event: { id: string }) => void; style?: ViewStyle; children?: JSX.Element };
-const MenuButton = (nshBase as { MenuButton?: (props: MenuButtonProps) => JSX.Element }).MenuButton;
 import { createSettingsToast, SettingsToast } from "./src/settings/settings-toast";
 import { canSponsor, SponsorCard, SponsorPage } from "./src/settings/sponsor";
 import { agentDisplayName, avatarOf } from "./src/state/avatars";
@@ -81,7 +72,7 @@ import { setupAppMenu, type MenuChat } from "./src/state/app-menu";
 import { createTimelineWindow } from "./src/state/timeline";
 import { ShellUpdate } from "./src/overlays/shell-update";
 import { RELEASE_CHANNEL } from "./src/state/release-channel";
-import { CHECK_EVERY_MS, createUpdates, shellLine, type ShellInfo, type ShellUpdateState, type UpdateState } from "./src/state/update";
+import { CHECK_EVERY_MS, createUpdates, shellLine, type ShellUpdateState, type UpdateState } from "./src/state/update";
 import { PrsPage, type PrsBar, type PrsHubBridge } from "./src/prs/PrsPage";
 import { forgetPrRows, PrRows, type PrRowsHost } from "./src/prs/PrRows";
 import { createPrMerge, PrMergeDialog, tellPrOp } from "./src/prs/merge";
@@ -3668,11 +3659,10 @@ const updates = createUpdates(
 /**
  * NSH's built-in update window (Sparkle-style): the new app version, its release notes, Skip This Version, Remind Me
  * Later and Install Update, then the download and Install and Relaunch. It keeps the owner's skip and "install
- * automatically" choices itself. Desktop only: phones get new code by OTA and never a store prompt. Shells built before
- * NSH had it still run this code (OTA), so it is looked up rather than imported, and they keep the Settings button.
+ * automatically" choices itself. Desktop only: phones show the new version in the menu and in Settings.
  */
 const promptForUpdate = platform.os === "macos" || platform.os === "windows" || platform.os === "linux"
-  ? (nshUpdater as { promptForUpdate?: (options?: { quiet?: boolean; locale?: string }) => Promise<void> }).promptForUpdate
+  ? nshPromptForUpdate
   : undefined;
 /** Remind Me Later waits a day, as Sparkle's default schedule does; the hourly OTA check stays silent. */
 const PROMPT_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -5857,7 +5847,7 @@ function appVersion() {
   const ota = runningPackage();
   const client = ota ? L(`${ota.version} · OTA build ${ota.build}`, `${ota.version} · OTA 构建 ${ota.build}`) : CLIENT_VERSION;
   // The installed app around that code (on iOS its CFBundleShortVersionString / CFBundleVersion) and its NSH runtime.
-  const info = (nshUpdater as { shellInfo?: () => ShellInfo }).shellInfo?.();
+  const info = shellInfo();
   const shell = shellLine(info, platform.os);
   // Settings' manual check: the same OTA flow as the hourly one, with an answer either way.
   const checking = signal(false);

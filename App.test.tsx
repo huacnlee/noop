@@ -1328,11 +1328,14 @@ describe("channel", () => {
       await app.press("label:Menu");
       await app.waitFor("id:app-update", { timeout: 15000 });
       expect(app.shows("Download 0.3.19")).toBe(true);
+      const shot = async (name: string) => { if (process.env.NOOP_SHOT) await app.screenshot(`${process.env.NOOP_SHOT}/update-${platform}-${name}.png`); };
+      await shot("menu");
       await app.press("id:user-menu");
       await app.press("id:settings");
       await app.press("text:Version");
       await app.waitFor("0.3.19 is available.");
       expect(app.shows("id:check-update")).toBe(false);
+      await shot("settings");
       await app.press("id:download-update");
       expect(app.openedUrls()).toEqual([page]);
     });
