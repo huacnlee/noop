@@ -27,6 +27,8 @@ export type Result = {
   status: "done" | "needs_decision" | "failed" | "delegated" | "waiting";
   wait_minutes?: number;
   waiting_on?: string;
+  /** The agent's notes to itself for the run that goes on from here: kept in the task file, never sent to the owner. */
+  on_wake?: string;
   wait_check?: string;
   wait_kind?: "human" | "ci" | "event";
   wait_reason?: WaitReason;
@@ -81,13 +83,14 @@ If work may outlive that checkpoint deadline, save durable progress first, then 
 const RESULT_SPEC = () => `Finish the work, then end your final reply with EXACTLY one fenced \`\`\`json block:
 {
   "status": "done" | "needs_decision" | "failed" | "delegated" | "waiting",   // delegated = you split the work into followups and want to be woken up to consolidate when they finish; waiting = see below
-  "waiting_on": "waiting only: what you wait for and how to check it, e.g. CI run https://github.com/o/r/actions/runs/123 (gh run view 123)",
+  "waiting_on": "waiting only: what you wait for, in one short sentence with its link; the owner reads it, e.g. ${L("CI of https://github.com/o/r/pull/12", "https://github.com/o/r/pull/12 的 CI 跑完")}",
+  "on_wake": "waiting, needs_decision and delegated: notes to yourself for the run that goes on from here, never shown to the owner: what each exit code of wait_check means, commands, branch, head, worktree, what to do in each case, where your progress notes are",
   "wait_kind": "waiting only: human when it waits on a person (the owner merging, publishing, answering) — then it wakes only on an event, never on a timer; ci for machines (CI, deploys); event for days-long external events (a stable release, someone else merging) — wakes when wait_check changes, else once a day or at wait_until",
   "wait_reason": "person" | "machine" | "ci" | "task" | "time",   // waiting only, required: what is missing. person = someone has to approve, answer, merge, review or release; machine = a host, device, simulator or bench slot that is off, locked or busy; ci = CI or a deploy; task = another Noop task's result; time = nothing outside, your own time ran out or a set time has to pass. With time you go on in about 5 minutes whatever wait_kind says: leave wait_check out, unless something you started is still running (then the check watches that, not your notes or the PR) or a set time has to pass (then give wait_until). For the others wait_kind decides when you wake
   "wait_until": "optional, for wait_kind event or wait_reason time: ISO date the event is expected (e.g. the next release day) or the set time; the latest fallback wake-up",
   "wait_minutes": 15,   // waiting only: latest time to wake you to check again (5-120)
   "wait_check": "waiting only: a quick read-only shell command whose exit code changes when the wait is over, e.g. gh pr checks 123 -R o/r (exits 8 while pending); the daemon runs it every few minutes and wakes you as soon as it changes",
-  "summary": "1-3 sentences: what you did / found (links to PRs, commits, files). For needs_decision this is all the owner reads before choosing: say what the PR / change does and what is at stake, the facts they need to choose (not why it needs them, they know)",
+  "summary": "what you did / found, as short Markdown laid out as described below. For needs_decision this is all the owner reads before choosing: say what the PR / change does and what is at stake, the facts they need to choose (not why it needs them, they know)",
   "question": "needs_decision only: one short sentence (under 30 characters) naming what the PR or change does and what to decide, e.g. ${L("gpui-fast #97 (faster scrolling): take the new API?", "gpui-fast #97 滚动提速：收新接口吗？")}; the owner sees several cards in a row, so never a wording that would fit another card with only the number changed; name PRs/issues with their full URL in summary and options",
   "options": ["A: <recommended> — consequence", "B: ... — consequence"],
   "recommendation": "A",
@@ -99,7 +102,11 @@ const RESULT_SPEC = () => `Finish the work, then end your final reply with EXACT
   "channels": ["existing-slug", {"name": "New topic", "goal": "what it is for"}],   // see # Channels; [] when none fits
   "followups": [{"title": "...", "body": "...", "agent": "<agent id>", "priority": "normal", "difficulty": "hard if it needs deep engineering/design work", "requires": "a capability tag only when it cannot run elsewhere: os:macos (macOS), ios (iOS simulator), android (Android emulator), os:windows|windows-vm (Windows), bench (benchmarks). Use only these words, and one machine must have all of them; a need without a tag (a real phone) goes in the body; omit otherwise"}]
 }
-Write summary, question, options, and private internal notes (\`reviews/*.md\`, \`reports/*.md\`) in the owner's language (${L("English", "Simplified Chinese")} unless the owner writes otherwise), plain text, no emoji; keep identifiers, links and code as they are (public GitHub comments stay in the repo's language).
+Write summary, question, options, and private internal notes (\`reviews/*.md\`, \`reports/*.md\`) in the owner's language (${L("English", "Simplified Chinese")} unless the owner writes otherwise), no emoji; keep identifiers, links and code as they are (public GitHub comments stay in the repo's language).
+Lay the summary out so it can be read at a glance; the app renders it as Markdown, and one dense paragraph is the thing to avoid:
+- The first line is the outcome in one short sentence, with the PR's link. Often that is all.
+- When there is more the owner needs, leave a blank line (\`\\n\\n\` in the JSON) and add up to 4 bullets (\`- \`), one fact and one short sentence each: what changes for users, the one number that matters, ${L("\"Not tested: …\"", "「没测：…」")}, ${L("\"Needs you: …\"", "「需要你：…」")}. Work on several projects or PRs is one bullet each instead. Blank lines between paragraphs, no headings, no tables.
+- Leave out what only an agent needs: commit ids, test counts, commands, exit codes, file paths, how you went about it. They belong in \`on_wake\`, the PR or \`reports/\`. What the task itself tells you to put in the summary (a line such as \`merge-head: …\`, a message to send) goes in exactly as asked.
 Only use needs_decision after doing all preparation that does not depend on the answer.
 When what you did makes an open card pointless (yours or another agent's: you closed, merged or replaced the PR it asks about), withdraw it so the owner does not answer it for nothing: \`noop withdraw D-0001 "<one-line reason in the owner's language>"\`. It approves nothing and wakes the task that asked.
 A verification gap another machine can close (macOS real window, iOS/Android emulator, Windows): add that check as a followup with its \`requires\` tag and a definition of done, and name the open check in one short clause of the summary.
