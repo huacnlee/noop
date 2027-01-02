@@ -1,4 +1,6 @@
-- Machines has its own page: a map of your whole fleet, showing which agent works on which machine.
+- The sidebar and Settings buttons always respond: a new decision no longer covers them, and on iPad a hidden sidebar can be shown again.
+- Machines has its own page: a quiet map of your whole fleet, showing which agent works on which machine.
 - Ask a question on a task or a pull request and the answer comes in the same conversation. Work starts only when you ask for it.
+- Reports are easier to read, laid out in paragraphs and lists. A running light shows while an answer is prepared.
 - Star the tasks that matter to you, and find them in one list.
 - A task shows its pull requests, and a pull request shows the whole conversation of its task.
