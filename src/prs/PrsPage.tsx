@@ -21,6 +21,8 @@ import { Dialog, Input as BaseInput, Menu, Submenu, TextView } from "nsh/base";
 import type { MenuItem } from "nsh/desktop";
 import { layers } from "../state/layers";
 import { parseHubMarkdown } from "../state/markdown";
+import { messageBlocks } from "../state/message-links";
+import { reportText } from "../state/report-text";
 import { VIDEO } from "../state/markdown-media";
 import { MarkdownImage, MarkdownVideo } from "../ui/markdown-media";
 import { MediaMenu, openMedia } from "../ui/media-viewer";
@@ -70,7 +72,7 @@ import {
   Segmented,
   Spinner,
   Switch,
-  ThinkingDots,
+  Waiting,
   tints,
   touch,
   usesFormSheet,
@@ -260,13 +262,17 @@ function GithubAvatar(props: { login: string; avatarUrl?: string; size?: number 
   );
 }
 
-/** Native Markdown renderer using NSH `TextView` (headings, inline code, code blocks, GFM tables, lists, clickable links). */
-function PrMarkdown(props: { text: string; compact?: boolean; testID?: string }) {
+/** Native Markdown renderer using NSH `TextView` (headings, inline code, code blocks, GFM tables, lists, clickable links).
+ *  `chat`: the text is a message, which keeps its line breaks and shortens GitHub links, not a document. */
+function PrMarkdown(props: { text: string; compact?: boolean; chat?: boolean; testID?: string }) {
   const fs = () => (props.compact ? 13.5 : 14);
   const lh = () => (props.compact ? 21 : 22);
   // Every push of the PR list makes new PR objects: parse again only when the text itself changed.
   const text = computed(() => props.text);
-  const doc = computed(() => parseHubMarkdown(text(), true));
+  const doc = computed(() => {
+    const d = parseHubMarkdown(text(), !props.chat);
+    return props.chat ? { ...d, blocks: messageBlocks(d.blocks) } : d;
+  });
   return (
     <View testID={props.testID} style={{ width: "100%", maxWidth: "100%", minWidth: 0 }}>
       <TextView
@@ -1463,7 +1469,7 @@ export function PrsPage(props: {
       cleanup(() => clearTimeout(t));
     });
     const proposal = computed(() => openProposal(chatMessages())?.id);
-    // the dots and the answer that takes their place stay above the composer; read further up, the page stays there
+    // the wait and the answer that takes their place stay above the composer; read further up, the page stays there
     const chatEnd = computed(() => `${chatMessages().at(-1)?.id}:${waitingFor()?.id}:${proposal()}`);
     effect(() => {
       chatEnd();
@@ -2270,7 +2276,7 @@ export function PrsPage(props: {
                     </If>
                   </View>
 
-                  <PrMarkdown testID="pr-ledger-summary" text={cleanProse(pr().ledger!.summary)} compact />
+                  <PrMarkdown testID="pr-ledger-summary" text={reportText(cleanProse(pr().ledger!.summary))} compact chat />
 
                   <If when={roundsExpanded() && (pr().ledgerRounds?.length ?? 0) > 1}>
                     <View style={{ gap: 8, paddingTop: 6, borderTopWidth: 0.5, borderTopColor: colors.line }}>
@@ -2558,7 +2564,7 @@ export function PrsPage(props: {
                                 <Text style={{ fontSize: 12.5, fontWeight: "600", color: colors.text }}>{nameOf(m().from)}</Text>
                                 <Text style={{ fontSize: 11.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{agoPhrase(m().ts)}</Text>
                               </View>
-                              <PrMarkdown text={m().text.trim()} compact />
+                              <PrMarkdown text={reportText(m().text, { title: focusedTask()?.title })} compact chat />
                               <ChatFiles files={m().attachments ?? []} bridge={b} />
                               <If when={proposal() === m().id}>
                                 <View style={{ alignSelf: "flex-start", marginTop: 4 }}>
@@ -2598,7 +2604,7 @@ export function PrsPage(props: {
               <If when={waitingFor()}>
                 <View testID="pr-thinking" style={{ gap: 4, paddingVertical: 2 }}>
                   <Text style={{ fontSize: 12.5, fontWeight: "600", color: colors.text }}>{nameOf("hub")}</Text>
-                  <ThinkingDots />
+                  <Waiting since={waitingFor()?.ts ?? ""} />
                 </View>
               </If>
 

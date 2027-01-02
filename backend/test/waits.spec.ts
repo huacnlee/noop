@@ -121,3 +121,10 @@ describe("a task that only ran out of its own time", () => {
     expect(inMinutes({ wait_kind: "event", wait_check: dated }, `1 ${dated}`)).toBe(EVENT_FALLBACK_MIN);
   });
 });
+
+test("a routine that changed nothing still reports what needs the owner", () => {
+  expect(isNoChangeRoutine("routine:x", "本轮没有改动。")).toBe(true);
+  expect(isNoChangeRoutine("routine:x", "本轮没有改动。\n\n- 需要你：批准 CI")).toBe(false);
+  expect(isNoChangeRoutine("routine:x", "Nothing new.\n\n- Needs you: approve the run")).toBe(false);
+  expect(isNoChangeRoutine("routine:x", "本轮没有改动，不需要你：已处理")).toBe(true);
+});

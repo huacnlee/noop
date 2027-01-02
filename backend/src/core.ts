@@ -757,10 +757,13 @@ async function _claim(path: string, host: string): Promise<string | null> {
 }
 
 // ------------------------------------------------------------------ journal & memory
+/** A text's lines as one; a list's marks go with its breaks. */
+export const oneLine = (text: string): string => text.trim().replace(/\s*\n\s*(?:[-*+]\s+)?/g, " ");
+
 export function journal(host: string, line: string) {
   const f = P("journal", `${today()}.md`);
   if (!existsSync(f)) writeFileSync(f, `# Journal ${today()}\n\n`);
-  appendFileSync(f, `- ${hhmm()} \`${host}\` ${line}\n`);
+  appendFileSync(f, `- ${hhmm()} \`${host}\` ${oneLine(line)}\n`); // every reader takes an entry as one line
 }
 
 /** Torn-write protection (backend/src/integrity.ts). A crash can leave a file at full length but zero-filled; sync refuses to push such

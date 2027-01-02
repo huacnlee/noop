@@ -13,6 +13,7 @@ test("desktop and web builds have the page; phones and the Mac App Store do not"
 
 test("the card on the General page opens Sponsor, which the sidebar does not list", async () => {
   const app = await open("../App.tsx", { platform: "macos", width: 1200, height: 800, network: {}, storage });
+  await app.waitFor("id:user-menu"); // the sidebar is not up yet at times
   await app.press("id:user-menu");
   await app.press("id:settings");
   expect(app.shows("id:settings-tab-sponsor")).toBe(false);
@@ -29,6 +30,7 @@ test("the card on the General page opens Sponsor, which the sidebar does not lis
 
 test("the account menu opens Sponsor", async () => {
   const app = await open("../App.tsx", { platform: "macos", width: 1200, height: 800, network: {}, storage });
+  await app.waitFor("id:user-menu"); // the sidebar is not up yet at times
   await app.press("id:user-menu");
   await app.press("id:menu-sponsor");
   await app.waitFor("id:sponsor-github");

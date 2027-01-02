@@ -3,7 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkpointFallback, checkpointRecoveryBody, due, recordRunLimit, validEvery, waitProgressIsNew } from "../src/cli";
-import { matches, P, signature, type Cfg } from "../src/core";
+import { matches, oneLine, P, signature, type Cfg } from "../src/core";
+import { parseTaskBody, runText } from "../cloud/src/tools";
 import { dirtyPaths } from "../src/setup";
 import { RUN_LIMIT, buildPrompt, cliCommand, deadlinePrompt, parseResult, runAgent, runLimits, stripImages, planOf } from "../src/runner";
 import { shellBash } from "../src/shell";
@@ -1509,6 +1510,8 @@ test("pasted long text attachments are inlined for the chat brain", async () => 
 test("a parked run reports progress to the chat once per new summary", () => {
   expect(waitProgressIsNew({}, { summary: "Fixed the click; PR #514 pushed", waiting_on: "CI" })).toBe(true);
   expect(waitProgressIsNew({ wait_note: "Fixed the click; PR #514 pushed" }, { summary: "Fixed the click; PR #514 pushed ", waiting_on: "CI" })).toBe(false);
+  // the task file keeps the note on one line
+  expect(waitProgressIsNew({ wait_note: "Fixed the click.  - Not tested: iOS" }, { summary: "Fixed the click.\n\n- Not tested: iOS", waiting_on: "CI" })).toBe(false);
   expect(waitProgressIsNew({ wait_note: "old" }, { summary: "CI green, merge card next", waiting_on: "owner" })).toBe(true);
   expect(waitProgressIsNew({}, { summary: "", waiting_on: "CI" })).toBe(false);
   expect(waitProgressIsNew({}, checkpointFallback("T-1", "/tmp/r.log"))).toBe(false);
@@ -1605,4 +1608,11 @@ test("a TodoWrite list becomes the run's plan, the step in progress named by its
   ]);
   expect(planOf({})).toBeNull();
   expect(planOf({ todos: [{ content: "x".repeat(300), status: "pending" }] })![0].text.length).toBe(120);
+});
+
+test("a summary of several lines stays whole in the task file, and is one line in the journal", () => {
+  const summary = "Fixed the click.\n\n- Not tested: iOS\n## not a section";
+  const body = `do it\n\n## Run 2026-01-01T00:00:00Z · mac · claude\n**waiting** — ${runText(summary)}\n\n**Waiting on:** CI (check again later)\n**On waking:** ${runText("0: merge\n1: fix")}\n\n## Run 2026-01-02T00:00:00Z · mac · claude\n**done** — Merged.\n`;
+  expect(parseTaskBody("t", body).runs.map((r) => r.summary)).toEqual([summary, "Merged."]);
+  expect(oneLine(summary)).toBe("Fixed the click. Not tested: iOS ## not a section");
 });

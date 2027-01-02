@@ -65,7 +65,9 @@ import { dialogLayer, layers, showAlert } from "./src/state/layers";
 import { VIDEO } from "./src/state/markdown-media";
 import { MarkdownImage, MarkdownVideo } from "./src/ui/markdown-media";
 import { MediaMenu, MediaViewer, openMedia } from "./src/ui/media-viewer";
+import { messageBlocks } from "./src/state/message-links";
 import { messageTags, taskTagId } from "./src/state/message-tags";
+import { reportText } from "./src/state/report-text";
 import { type Channel, channelDigest, sortChannels } from "./src/state/channels";
 import { isRead, markRead, unreadEvents, toggleMessageRead, type MessageReadState as ReadState } from "./src/state/read";
 import { keepMainWindow, setupTray, type TrayChat } from "./src/state/tray";
@@ -104,7 +106,7 @@ import {
   scrollbarTheme,
   selectedGlass,
   Spinner,
-  ThinkingDots,
+  Waiting,
   toastGlassSurface,
   tints,
   Tooltip,
@@ -883,81 +885,6 @@ const EXTENSIONS: MarkdownExtension[] = [
   { name: "task", pattern: "\\bT-[A-Z]?\\d{4}\\b" },
   { name: "item", pattern: "\\b[DP]-[A-Z]?\\d{4}\\b" },
 ];
-/**
- * An id inside a file path ("tasks/done/T-0930.md", "T-0930/notes") names the file, not the task: it stays plain
- * text, so the path reads and copies whole. The patterns cannot see past the match (Rust's `regex` has no
- * lookaround), so this looks at the text on either side of each chip.
- */
-function pathInlines(inlines: TextViewInline[]): TextViewInline[] {
-  const out: TextViewInline[] = [];
-  const text = (t: string) => {
-    const prev = out[out.length - 1];
-    if (prev?.type === "text") out[out.length - 1] = { ...prev, text: prev.text + t };
-    else out.push({ type: "text", text: t });
-  };
-  inlines.forEach((i, k) => {
-    if (i.type === "custom" && (i.name === "task" || i.name === "item")) {
-      const prev = out[out.length - 1];
-      const next = inlines[k + 1];
-      const before = prev?.type === "text" ? prev.text : "";
-      const after = next?.type === "text" ? next.text : "";
-      if (/[\w.-]\/$/.test(before) || /^(\.\w|\/[\w.-])/.test(after)) return text(i.text ?? "");
-    }
-    if (i.type === "text") return text(i.text);
-    out.push("content" in i && Array.isArray(i.content) ? ({ ...i, content: pathInlines(i.content) } as TextViewInline) : i);
-  });
-  return out;
-}
-const GH = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(pull|issues)\/(\d+)\/?$/;
-
-/** A bare GitHub PR or issue link reads as "nsh#747": still a plain link, not a chip (GFM autolinks bare URLs). */
-function ghInlines(inlines: TextViewInline[]): TextViewInline[] {
-  return inlines.map((i): TextViewInline => {
-    if (i.type === "link") {
-      const m = i.url.match(GH);
-      const bare = i.content.length === 1 && i.content[0].type === "text" && i.content[0].text.replace(/\/$/, "") === i.url.replace(/\/$/, "");
-      return m && bare ? { ...i, content: [{ type: "text", text: `${m[2]}#${m[4]}` }] } : i;
-    }
-    return "content" in i && Array.isArray(i.content) ? ({ ...i, content: ghInlines(i.content) } as TextViewInline) : i;
-  });
-}
-/** A link's target, so ".../pull/12" and ".../issues/12" (what "nsh #12" links to) count as the same one. */
-const linkKey = (url: string) => { const m = url.match(GH); return m ? `${m[1]}/${m[2]}#${m[4]}`.toLowerCase() : url.replace(/\/$/, ""); };
-const inlineText = (i: TextViewInline): string => ("text" in i && typeof i.text === "string" ? i.text : "content" in i && Array.isArray(i.content) ? i.content.map(inlineText).join("") : "");
-/**
- * A paragraph gives each link once: a later link to the same target is dropped when it is only the bare URL
- * ("NSH #1394 https://github.com/longbridge/nsh/pull/1394"), and otherwise keeps its words as plain text.
- */
-function onceInlines(inlines: TextViewInline[], seen = new Set<string>()): TextViewInline[] {
-  const out: TextViewInline[] = [];
-  for (const i of inlines) {
-    if (i.type === "link") {
-      const key = linkKey(i.url);
-      if (!seen.has(key)) { seen.add(key); out.push(i); continue; }
-      const words = inlineText(i);
-      if (words.replace(/\/$/, "") === i.url.replace(/\/$/, "")) {
-        // drop the repeat with the space that joined it
-        const prev = out[out.length - 1];
-        if (prev?.type === "text") out[out.length - 1] = { ...prev, text: prev.text.replace(/[ \t]+$/, "") };
-        continue;
-      }
-      out.push(...i.content);
-      continue;
-    }
-    out.push("content" in i && Array.isArray(i.content) ? ({ ...i, content: onceInlines(i.content, seen) } as TextViewInline) : i);
-  }
-  return out;
-}
-function ghBlocks(blocks: TextViewBlock[]): TextViewBlock[] {
-  return blocks.map((b): TextViewBlock => {
-    const x = { ...b } as Record<string, unknown>;
-    if (Array.isArray(x.content)) x.content = ghInlines(onceInlines(pathInlines(x.content as TextViewInline[])));
-    if (Array.isArray(x.children)) x.children = ghBlocks(x.children as TextViewBlock[]);
-    if (Array.isArray(x.items)) x.items = (x.items as { children: TextViewBlock[] }[]).map((it) => ({ ...it, children: ghBlocks(it.children) }));
-    return x as unknown as TextViewBlock;
-  });
-}
-
 /** Repositories the channel has linked so far, by name ("nsh" → "longbridge/nsh"; set by the channel). */
 let knownRepos: () => Map<string, string> = () => new Map();
 
@@ -1095,7 +1022,7 @@ function Rich(props: { text: string; muted?: boolean; quiet?: boolean; context?:
   const doc = () => {
     // Reports preserve identifiers as text; chat-only chips can replace a heading prefix with an invisible attachment.
     const d = parseHubMarkdown(linkRepoRefs(props.text, props.context), props.report, props.report ? [] : EXTENSIONS);
-    return messageTags({ ...d, blocks: ghBlocks(d.blocks) }, platform.os);
+    return messageTags({ ...d, blocks: messageBlocks(d.blocks) }, platform.os);
   };
   return (
     <View style={{ gap: 6 }}>
@@ -2079,11 +2006,13 @@ function Message(props: {
   onToggleRead?: () => void;
   /** In the main chat: a message about a task carries a light line naming the task and its state, pressed to open it. */
   taskRef?: boolean;
+  /** On a task's page: its title, which the page shows already, so the messages leave it out. */
+  taskTitle?: () => string | undefined;
   /** The answer's proposed step can still be taken; pressed, it goes to the composer to be confirmed. */
   onAct?: () => ((proposal: string) => void) | undefined;
 }) {
   const e = props.event;
-  if (e.thinking) return <ThinkingRow />;
+  if (e.thinking) return <ThinkingRow since={e.ts} />;
   /** In the main chat: the task a message or card belongs to, where it can be talked over. */
   const talkTask = () => !props.taskRef || !e.ref ? undefined : /^T-/.test(e.ref) ? e.ref : props.hub.status()?.decisions.find((d) => d.id === e.ref)?.task;
   const onDiscuss = () => { const id = ask ? undefined : talkTask(); return id ? () => discussTask(id) : undefined; };
@@ -2091,6 +2020,8 @@ function Message(props: {
   const ask = isAsk(e);
   // an agent's message about a task can be replied to: the reply goes to that task
   const replyable = !ask && !isHub(e.from) && !!e.ref && /^T-\d{4,}$/.test(e.ref);
+  // the hub puts the task's title on the line above what an agent reports about it
+  const aboutTask = !ask && !isHub(e.from) && /^T-/.test(e.ref ?? "");
   const over = signal(false);
   const tag = TAGS()[e.kind];
   // what the message is about, for its bare "#746": the card's options, the task's title, the thread it belongs to
@@ -2104,7 +2035,7 @@ function Message(props: {
   const prIds = computed(() => (ask || isHub(e.from) ? [] : linkedRefs(e.text, about)));
   const body = (
     <View selectable style={{ gap: 10 }}>
-      <Rich text={ask ? e.text.replace(/\n*^(?:建议：|Recommended: ).*$/m, "").trimEnd() : e.text} muted={e.kind === "system" && isHub(e.from)} context={about()} />
+      <Rich text={reportText(ask ? e.text.replace(/\n*^(?:建议：|Recommended: ).*$/m, "").trimEnd() : e.text, aboutTask ? { title: props.taskTitle?.() } : undefined)} muted={e.kind === "system" && isHub(e.from)} context={about()} />
       <If when={e.attachments?.length}>
         <MediaRow hub={props.hub} paths={e.attachments ?? []} gap={10} />
       </If>
@@ -2231,8 +2162,8 @@ function Message(props: {
   );
 }
 
-/** Noop preparing an answer: its avatar and name as on the answer that takes this place, and breathing dots. */
-function ThinkingRow() {
+/** Noop preparing an answer: its avatar and name as on the answer that takes this place, and what fills the wait. */
+function ThinkingRow(props: { since: string }) {
   const wide = isWide;
   return (
     <View testID="thinking" style={{ flexDirection: "row", gap: 14, paddingVertical: 10 }}>
@@ -2242,7 +2173,7 @@ function ThinkingRow() {
           <If when={!wide()}><Avatar from="hub" small /></If>
           <Text style={{ fontSize: 14, fontWeight: "600", color: colors.text }}>{displayName("hub")}</Text>
         </View>
-        <ThinkingDots />
+        <Waiting since={props.since} />
       </View>
     </View>
   );
@@ -2944,12 +2875,12 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
         </If>
       </View>
     );
-    if ("thinking" in row) return <View style={{ marginTop: 14 }}><ThinkingRow /></View>;
+    if ("thinking" in row) return <View style={{ marginTop: 14 }}><ThinkingRow since={waitingFor()?.ts ?? ""} /></View>;
     if ("section" in row) return <View style={{ marginTop: 18 }}><SectionHead testID="task-talk-head" label={L("Conversation", "对话")} /></View>;
     if ("day" in row) return <Text style={{ alignSelf: "center", fontSize: 13, color: colors.faint, marginTop: 22, marginBottom: 8 }}>{dayLabel(row.day)}</Text>;
     const e = row.event;
     if (e.from === "owner") return <OwnerBubble hub={props.hub} event={e} />;
-    return <Message hub={props.hub} event={e} answered={settled} events={heard} target={() => null}
+    return <Message hub={props.hub} event={e} answered={settled} events={heard} taskTitle={() => t()?.title} target={() => null}
       onAnswer={answer}
       onAct={() => (proposal() === e.id ? confirmAct : undefined)}
       onReply={() => hint.set(L("Write your instructions in the box below.", "在下面的输入框继续说。"))} />;
