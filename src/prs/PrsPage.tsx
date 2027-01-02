@@ -1463,7 +1463,7 @@ export function PrsPage(props: {
       cleanup(() => clearTimeout(t));
     });
     const proposal = computed(() => openProposal(chatMessages())?.id);
-    // the dots and the answer that takes their place stay above the composer; read further up, the page stays there
+    // the wait and the answer that takes their place stay above the composer; read further up, the page stays there
     const chatEnd = computed(() => `${chatMessages().at(-1)?.id}:${waitingFor()?.id}:${proposal()}`);
     effect(() => {
       chatEnd();

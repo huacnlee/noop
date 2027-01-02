@@ -1,5 +1,5 @@
 import { describe, expect, open, test } from "nsh/test";
-import { LINE_MS, LONG_MS, waitingLine } from "../src/state/waiting";
+import { firstSeen, LINE_MS, LONG_MS, waitingLine } from "../src/state/waiting";
 
 const at = "2027-01-02T08:00:00.000Z";
 
@@ -17,6 +17,12 @@ describe("waiting for an answer", () => {
     // five minutes, and clocks that disagree: always a line
     for (let ms = -60_000; ms < 300_000; ms += LINE_MS) expect(waitingLine(at, ms)[1].length).toBeGreaterThan(0);
     expect(waitingLine("", 0)[1].length).toBeGreaterThan(0);
+  });
+
+  test("a wait is timed by this device's clock, and goes on when its row is made again", () => {
+    expect(firstSeen(at, 5000)).toBe(5000);
+    expect(firstSeen(at, 9000)).toBe(5000);
+    expect(firstSeen("2027-01-02T08:01:00.000Z", 9000)).toBe(9000);
   });
 
   test("the row moves to its next line by itself", async () => {

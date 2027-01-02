@@ -42,3 +42,13 @@ export function waitingLine(since: string, elapsed: number): Line {
   if (long >= 0 && long % 2 === 0) return LONG[(long / 2) % LONG.length];
   return LINES[(seed + step) % LINES.length];
 }
+
+const seen = new Map<string, number>();
+/** When this device first showed the wait that began at `since` by the hub's clock, which may be minutes off this one. */
+export function firstSeen(since: string, now = Date.now()): number {
+  const known = seen.get(since);
+  if (known !== undefined) return known;
+  if (seen.size >= 20) seen.delete(seen.keys().next().value!);
+  seen.set(since, now);
+  return now;
+}

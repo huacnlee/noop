@@ -1,7 +1,7 @@
 import type { CanvasRenderingContext2D } from "nsh";
 import { Canvas, cleanup, createAnimatedValue, effect, lifecycle, Path2D, reduceMotion, signal, Text, untracked, View } from "nsh";
 import { L } from "../state/i18n";
-import { LINE_MS, waitingLine } from "../state/waiting";
+import { firstSeen, LINE_MS, waitingLine } from "../state/waiting";
 import { alpha, colors } from "./theme";
 
 const WIDTH = 34, HEIGHT = 18, STROKE = 2.25;
@@ -51,14 +51,20 @@ function LoopMark() {
 
 /**
  * An answer is being prepared: the app's mark with a light running round it, and a line that changes every few seconds.
- * `since` is when the wait began, so a row that is made again goes on where it was. Screen readers hear "Thinking" once.
+ * `since` is the hub's time of what is being answered: a row that is made again for it goes on where it was. Screen readers hear "Thinking" once.
  */
 export function Waiting(props: { since: string; testID?: string }) {
-  // read once: the caller's wait is over a moment before this row goes, and the line must not change then
-  const since = untracked(() => props.since), began = Date.parse(since) || Date.now();
-  const elapsed = () => Math.max(0, Date.now() - began);
+  // the last wait named: the caller's is over a moment before this row goes, and the line must not change then
+  const since = signal(untracked(() => props.since));
+  const elapsed = () => Date.now() - firstSeen(untracked(since));
   const at = signal(elapsed());
-  const line = () => L(...waitingLine(since, at()));
+  effect(() => {
+    const next = props.since;
+    if (!next || next === untracked(since)) return;
+    since.set(next);
+    at.set(elapsed());
+  });
+  const line = () => L(...waitingLine(since(), at()));
   // the old line leaves upwards, the next one comes from below
   const shown = createAnimatedValue(1), y = createAnimatedValue(0);
   let timer: ReturnType<typeof setTimeout>;
