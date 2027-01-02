@@ -154,8 +154,10 @@ legible. When a change here and the code disagree, fix one of them in the same c
 
 What the owner writes on a task or a PR is answered in that conversation. There is no page, pane or sidebar item for it.
 
-- While an answer is prepared the conversation shows Noop's name and `ThinkingDots`, never steps, files read or a log: how
-  it got there does not help the owner decide. The answer takes their place.
+- While an answer is prepared the conversation shows Noop's name and `Waiting`: a light running round the app's mark and a
+  light-hearted line that changes every 4.2 s (`src/state/waiting.ts`). Never steps, files read or a log: how it got there
+  does not help the owner decide, so a line never claims one. After 45 s every other line says it takes longer. The answer
+  takes their place.
 - In the main chat, going on about a message is the quiet chat icon beside Copy, and "Discuss…" among a card's choices.
   Both open the task itself with the caret in its composer.
 - An answer that proposes a step has one button, "Do this". It puts the step into the composer, editable, with a line
@@ -163,9 +165,10 @@ What the owner writes on a task or a PR is answered in that conversation. There 
 
 | Change | Motion | Reduced motion |
 |---|---|---|
-| Waiting for an answer | Three dots breathe one after the other, 1.4 s a round | Dots rest at half strength |
+| Waiting for an answer | A light with a fading tail runs round the mark, 2.2 s a round, moved by the platform | The mark stands still |
+| The line changes | Leaves rising 4pt in 180 ms, the next rises 5pt into place in 300 ms | The text changes at once |
 | The answer arrives (main chat) | Fades in rising 8pt, 180 ms, as any message | At once |
-| The answer arrives (task, PR) | None: it takes the dots' place, and the page keeps its end in view | Same |
+| The answer arrives (task, PR) | None: it takes the wait's place, and the page keeps its end in view | Same |
 | "Do this" pressed | The control's own press; the caret moves to the composer | Same |
 
 ## Appearance

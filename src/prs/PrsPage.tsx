@@ -70,7 +70,7 @@ import {
   Segmented,
   Spinner,
   Switch,
-  ThinkingDots,
+  Waiting,
   tints,
   touch,
   usesFormSheet,
@@ -1463,7 +1463,7 @@ export function PrsPage(props: {
       cleanup(() => clearTimeout(t));
     });
     const proposal = computed(() => openProposal(chatMessages())?.id);
-    // the dots and the answer that takes their place stay above the composer; read further up, the page stays there
+    // the wait and the answer that takes their place stay above the composer; read further up, the page stays there
     const chatEnd = computed(() => `${chatMessages().at(-1)?.id}:${waitingFor()?.id}:${proposal()}`);
     effect(() => {
       chatEnd();
@@ -2598,7 +2598,7 @@ export function PrsPage(props: {
               <If when={waitingFor()}>
                 <View testID="pr-thinking" style={{ gap: 4, paddingVertical: 2 }}>
                   <Text style={{ fontSize: 12.5, fontWeight: "600", color: colors.text }}>{nameOf("hub")}</Text>
-                  <ThinkingDots />
+                  <Waiting since={waitingFor()?.ts ?? ""} />
                 </View>
               </If>
 

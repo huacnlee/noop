@@ -104,7 +104,7 @@ import {
   scrollbarTheme,
   selectedGlass,
   Spinner,
-  ThinkingDots,
+  Waiting,
   toastGlassSurface,
   tints,
   Tooltip,
@@ -2081,7 +2081,7 @@ function Message(props: {
   onAct?: () => ((proposal: string) => void) | undefined;
 }) {
   const e = props.event;
-  if (e.thinking) return <ThinkingRow />;
+  if (e.thinking) return <ThinkingRow since={e.ts} />;
   /** In the main chat: the task a message or card belongs to, where it can be talked over. */
   const talkTask = () => !props.taskRef || !e.ref ? undefined : /^T-/.test(e.ref) ? e.ref : props.hub.status()?.decisions.find((d) => d.id === e.ref)?.task;
   const onDiscuss = () => { const id = ask ? undefined : talkTask(); return id ? () => discussTask(id) : undefined; };
@@ -2229,8 +2229,8 @@ function Message(props: {
   );
 }
 
-/** Noop preparing an answer: its avatar and name as on the answer that takes this place, and breathing dots. */
-function ThinkingRow() {
+/** Noop preparing an answer: its avatar and name as on the answer that takes this place, and what fills the wait. */
+function ThinkingRow(props: { since: string }) {
   const wide = isWide;
   return (
     <View testID="thinking" style={{ flexDirection: "row", gap: 14, paddingVertical: 10 }}>
@@ -2240,7 +2240,7 @@ function ThinkingRow() {
           <If when={!wide()}><Avatar from="hub" small /></If>
           <Text style={{ fontSize: 14, fontWeight: "600", color: colors.text }}>{displayName("hub")}</Text>
         </View>
-        <ThinkingDots />
+        <Waiting since={props.since} />
       </View>
     </View>
   );
@@ -2942,7 +2942,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
         </If>
       </View>
     );
-    if ("thinking" in row) return <View style={{ marginTop: 14 }}><ThinkingRow /></View>;
+    if ("thinking" in row) return <View style={{ marginTop: 14 }}><ThinkingRow since={waitingFor()?.ts ?? ""} /></View>;
     if ("section" in row) return <View style={{ marginTop: 18 }}><SectionHead testID="task-talk-head" label={L("Conversation", "对话")} /></View>;
     if ("day" in row) return <Text style={{ alignSelf: "center", fontSize: 13, color: colors.faint, marginTop: 22, marginBottom: 8 }}>{dayLabel(row.day)}</Text>;
     const e = row.event;
