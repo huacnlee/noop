@@ -1,6 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 import type { HostInfo, Status } from "../src/state/hub";
-import { alongLine, chipName, fleetAccounts, fleetMap, fleetTotals, hardwareLine, machineKind, machinesOf, MAP, memoryGB, usageOf } from "../src/state/machines";
+import { agentsOn, branchLink, chipName, fanLink, fleetAccounts, fleetTotals, hardwareLine, machineKind, machinesOf, memoryGB, turnsOf, usageOf } from "../src/state/machines";
 import { machineArt } from "../src/ui/machine-art";
 
 const host = (name: string, extra: Partial<HostInfo> = {}): HostInfo => ({ host: name, caps: ["os:linux", "arch:x64"], ...extra });
@@ -43,13 +43,13 @@ describe("what a machine is", () => {
     expect(usageOf(host("a"))).toEqual({ cpu: null, mem: null, disk: null });
   });
 
-  test("every machine has a drawing, and an offline one looks it", () => {
-    for (const kind of ["laptop", "mini", "studio", "imac", "tower", "server"] as const) for (const dark of [true, false]) {
-      const [working, idle, offline] = (["working", "idle", "offline"] as const).map((mood) => decodeURIComponent(machineArt(kind, mood, dark)));
-      for (const svg of [working, idle, offline]) expect(svg.startsWith("data:image/svg+xml,<svg") && svg.endsWith("</svg>") && !/undefined|NaN/.test(svg)).toBe(true);
-      expect(offline === idle).toBe(false);
-      expect(working === idle).toBe(!["laptop", "imac"].includes(kind)); // only a screen shows the work
-    }
+  test("every machine has its own line drawing, with lines as thick at any size", () => {
+    const kinds = ["laptop", "mini", "studio", "imac", "tower", "server"] as const;
+    const row = kinds.map((k) => decodeURIComponent(machineArt(k, 36)));
+    for (const svg of row) expect(svg.startsWith("data:image/svg+xml,<svg") && svg.endsWith("</svg>") && !/undefined|NaN/.test(svg)).toBe(true);
+    expect(new Set(row).size).toBe(kinds.length);
+    expect(row[0].includes('stroke-width="1.25"')).toBe(true);
+    expect(decodeURIComponent(machineArt("laptop", 72)).includes('stroke-width="0.63"')).toBe(true); // drawn twice as large
   });
 });
 
@@ -64,7 +64,7 @@ describe("the fleet", () => {
   test("totals count what is online and the tasks listed now, not a heartbeat's count from before they ended", () => {
     const run = (id: string) => ({ id, title: id, agent: "lead" });
     const s = status([host("a", { busy: 1, running: [run("T-1"), run("T-2")], stats: { cores: 12 } }), host("b", { busy: 3, stats: { cores: 24 } }), host("d", { busy: 1, running: [] })], [host("c", { stats: { cores: 99 } })], 1234);
-    expect(fleetTotals(s)).toEqual({ online: 3, known: 4, cores: 36, working: 5, done: 1234 });
+    expect(fleetTotals(s)).toEqual({ online: 3, known: 4, cores: 36, working: 5, busy: 2, done: 1234 });
   });
 
   test("an account shared by machines is one row with its state on each", () => {
@@ -75,37 +75,41 @@ describe("the fleet", () => {
 });
 
 describe("the map", () => {
-  test("cards never overlap or leave the map, whatever its width and the number of machines", () => {
-    for (const width of [300, 334, 480, 620, 840, 1080]) for (let n = 1; n <= 13; n++) {
-      const m = fleetMap(width, n, 140, 220);
-      expect(m.cards.length).toBe(n);
-      for (const [i, c] of m.cards.entries()) {
-        expect(c.x >= -0.5 && c.x + m.card.width <= width + 0.5 && c.y + 220 <= m.height).toBe(true);
-        for (const d of m.cards.slice(i + 1)) expect(Math.abs(c.x - d.x) >= m.card.width || Math.abs(c.y - d.y) >= 220).toBe(true);
-      }
-    }
+  test("an agent with several tasks on a machine shows once", () => {
+    const run = (id: string, agent: string) => ({ id, title: id, agent });
+    expect(agentsOn(host("a", { running: [run("T-1", "lead"), run("T-2", "dev"), run("T-3", "lead")] }))).toEqual(["lead", "dev"]);
+    expect(agentsOn(host("a", { busy: 2 }))).toEqual([]); // an older hub sends a count and no list
   });
 
-  test("no line runs through a card", () => {
-    for (const width of [300, 334, 620, 840]) for (let n = 1; n <= 13; n++) {
-      const m = fleetMap(width, n, 140, 220);
-      for (const line of m.lines) for (let k = 1; k < line.length; k++) for (const c of m.cards) {
-        const [a, b] = [line[k - 1], line[k]];
-        const inX = Math.max(a.x, b.x) > c.x + 1 && Math.min(a.x, b.x) < c.x + m.card.width - 1;
-        const inY = Math.max(a.y, b.y) > c.y + 1 && Math.min(a.y, b.y) < c.y + 219;
-        expect([width, n, inX && inY]).toEqual([width, n, false]);
-      }
-    }
+  test("a line starts at the hub, ends at its machine and knows its length", () => {
+    const level = fanLink({ x: 10, y: 50 }, { x: 110, y: 50 });
+    expect(level.d).toBe("M10 50C62 50 58 50 110 50");
+    expect(Math.abs(level.length - 100)).toBeLessThan(0.5);
+    const up = fanLink({ x: 0, y: 200 }, { x: 120, y: 0 });
+    expect(up.length).toBeGreaterThan(Math.hypot(120, 200));
+    expect(up.length).toBeLessThan(320);
+    const branch = branchLink({ x: 20, y: 0 }, { x: 60, y: 100 });
+    expect(branch.d.startsWith("M20 0V86C")).toBe(true);
+    expect(branch.d.endsWith("H60")).toBe(true);
+    expect(branch.length).toBeGreaterThan(Math.hypot(40, 100));
+    expect(branch.length).toBeLessThan(140);
   });
 
-  test("a dot follows the whole line at an even pace, around its corners", () => {
-    const way = alongLine([{ x: 0, y: 0 }, { x: 0, y: 26 }, { x: 100, y: 26 }, { x: 100, y: 52 }]);
-    expect([way[0].at, way[way.length - 1].at]).toEqual([0, 1]);
-    expect(way[way.length - 1].y).toBe(52);
-    for (let i = 1; i < way.length; i++) expect(way[i].at).toBeGreaterThan(way[i - 1].at);
-    expect(way.some((p) => p.x === 0 && p.y === 26)).toBe(false); // the corner is cut round
-    expect(alongLine([{ x: 5, y: 0 }, { x: 5, y: 40 }]).map((p) => p.at)).toEqual([0, 1]);
-    expect(MAP.row / 2).toBeGreaterThan(MAP.radius);
+  test("the lights set out one after another and the last arrives before the clock turns", () => {
+    for (let n = 1; n <= 20; n++) {
+      const { duration, turns } = turnsOf(n);
+      expect(turns.length).toBe(n);
+      expect(turns[0].from).toBeGreaterThan(0.001);
+      for (const [i, t] of turns.entries()) {
+        expect(t.to).toBeGreaterThan(t.from);
+        if (i) expect(t.from).toBeGreaterThan(turns[i - 1].from);
+      }
+      // the tail (0.3 of a way) and the ring (0.75) still fit in the turn
+      const last = turns[n - 1];
+      expect(last.to + (last.to - last.from) * 0.75).toBeLessThan(1);
+      expect(duration).toBeLessThan(13000);
+    }
+    expect(turnsOf(0).turns).toEqual([]);
   });
 });
 
@@ -119,11 +123,23 @@ describe("the Machines page", () => {
     await app.press("id:sidebar-machines");
     await app.waitFor("id:machine-studio");
     for (const id of ["linux-box", "mac-mini", "macbook", "rack-01"]) expect(app.shows(`id:machine-${id}`)).toBe(true);
-    expect(app.shows("id:fleet-online >> text:4/5")).toBe(true);
+    expect(app.shows("5 agents at work on 4 machines")).toBe(true);
+    expect(app.shows("4/5 online · 72 CPU cores · 43 tasks done")).toBe(true);
     for (const secret of ["Weekly dependency audit", "Draft the launch blog post", "Review the open pull requests", "/192\\.168/", "/claude|codex/i"]) expect([secret, app.shows(`id:fleet-map >> text:${secret}`)]).toEqual([secret, false]);
     expect(app.shows("id:fleet-tasks >> text:Weekly dependency audit")).toBe(true);
     await app.press("id:working-T-0118");
     await app.waitFor("Task T-0118");
+  });
+
+  test("pointing at a machine makes its own tasks stand out, and leaving it puts the list back", async () => {
+    const app = await open("../App.tsx", { ...demo, width: 1280, height: 860, platform: "macos" });
+    await app.press("id:sidebar-machines");
+    await app.waitFor("id:machine-linux-box");
+    const shown = (id: string) => Math.round(Number(app.viewStyle(`id:working-${id}`)?.opacity ?? 1) * 100);
+    await app.hover("id:machine-linux-box");
+    expect([shown("T-0118"), shown("T-0112")]).toEqual([100, 35]); // on linux-box, on mac-mini
+    await app.hover("id:sidebar-machines");
+    expect([shown("T-0118"), shown("T-0112")]).toEqual([100, 100]);
   });
 
   test("while the primary is offline the map says so and nothing moves on it", async () => {
@@ -131,7 +147,7 @@ describe("the Machines page", () => {
     const at = (hub: Status["hub"]) => open("../App.tsx", { storage: { ...demo.storage, "hub.url": URL }, network: { [`GET ${URL}/api/status`]: { body: { ...status([beat]), hub } }, [`GET ${URL}/api/feed*`]: { body: { events: [] } } }, width: 1280, height: 860, platform: "macos" });
     const app = await at({ online: false });
     await app.press("id:sidebar-machines");
-    await app.waitFor("id:fleet-map >> text:Primary offline");
+    await app.waitFor("id:fleet-map >> text:Primary offline"); // one machine alone still leaves room for the hub's name and state
     const up = await at({ online: true });
     await up.press("id:sidebar-machines");
     await up.waitFor("id:machine-box");
