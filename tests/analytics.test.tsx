@@ -27,6 +27,7 @@ test("screens are batched until the app goes to the background, with no hub data
       },
     },
   });
+  await app.waitFor("id:user-menu");
   await app.press("id:user-menu");
   await app.press("id:settings");
   await app.waitFor("id:settings-tab-general");

@@ -181,6 +181,7 @@ describe("login", () => {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
       network: { ...hub([]), ...auth(log), [`GET ${URL}/api/settings`]: { status: 500 } },
     });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.press("id:settings-tab-account");
@@ -198,6 +199,7 @@ describe("login", () => {
         "GET https://noop.example.io/api/allow-ips": { body: { entries: [{ value: "203.0.113.7", mine: true }], on: true, ip: "203.0.113.7", machines: [], pending: null } },
       },
     });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     expect(app.shows("text:****")).toBe(false); // the account menu shows only the user name
     expect(app.shows("example")).toBe(false);
@@ -220,11 +222,13 @@ describe("login", () => {
   });
   test("showing private info is remembered on this device", async () => {
     const app = await open("./App.tsx", { storage: { ...STORAGE, "hub.email": "ceo@example.com", "hub.showPrivate": "1" }, width: 1200, height: 800, platform: "macos", network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } } });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     expect(app.shows("text:ceo@example.com")).toBe(true);
   });
   test("the settings sidebar searches sections by name and by what is on them", async () => {
     const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 } } });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.waitFor("id:settings-tab-members");
@@ -306,6 +310,7 @@ describe("login", () => {
   for (const platform of ["android"] as const) {
     test(`the mobile account menu on ${platform} switches appearance and language`, async () => {
       const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 1200, height: 844, platform });
+      await app.waitFor("id:user-menu");
       await app.press("id:user-menu");
       await app.waitFor("id:theme-dark");
       expect(app.shows("id:user-menu-avatar")).toBe(false);
@@ -330,6 +335,7 @@ describe("login", () => {
   }
   test("the sidebar user menu switches appearance and language and opens settings", async () => {
     const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 1200, height: 800, platform: "macos" });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:theme-dark");
     expect(app.storage()["hub.theme"]).toBe("dark");
@@ -1313,6 +1319,7 @@ describe("channel", () => {
         promptForUpdate: (options: unknown) => { prompts.push(options); },
       } },
     });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.waitFor("Update shell to 0.3.19", { timeout: 15000 });
@@ -1439,6 +1446,7 @@ describe("channel", () => {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
       network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 }, [`POST ${URL}/api/fleet/update`]: () => { updates++; return { status: 503, body: {} }; } },
     });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:settings");
     app.onDialog((d) => (d.title === "Update all machines?" ? "Update" : null));
@@ -1462,6 +1470,7 @@ describe("channel", () => {
       storage: STORAGE, width: 1200, height: 800, platform: "macos",
       network: { ...hub([]), [`GET ${URL}/api/settings`]: { status: 500 }, [`GET ${URL}/api/status`]: { body: { ...status, hosts, update: { at } } } },
     });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.waitFor("等 1 个任务跑完后重启…");
@@ -2389,6 +2398,7 @@ describe("team settings", () => {
         },
       },
     });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.press("id:settings-tab-members");
@@ -2435,6 +2445,7 @@ describe("team settings", () => {
         },
       },
     });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.press("id:settings-tab-parallel");
@@ -2460,6 +2471,7 @@ describe("team settings", () => {
         [`PUT ${URL}/api/settings`]: (r: { body?: string | null }) => { puts.push(JSON.parse(r.body!)); return { body: view }; },
       },
     });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.press("id:settings-tab-parallel");
@@ -2595,6 +2607,7 @@ describe("team settings", () => {
   test("a refused save leaves an editor open with what was typed", async () => {
     const gate: { fail?: boolean } = { fail: true }, puts: any[] = [];
     const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 900, platform: "macos", network: tagHub(gate, puts) });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.press("id:settings-tab-commands");
@@ -2649,6 +2662,7 @@ describe("team settings", () => {
         },
       },
     });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.press("id:settings-tab-storage");
@@ -3376,6 +3390,7 @@ describe("commands", () => {
   test("settings adds, edits and deletes saved commands in an editor", async () => {
     const posts: { text: string; reply_to?: string }[] = [], puts: unknown[] = [], updates = { n: 0 };
     const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: server(posts, puts, updates) });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.press("id:settings-tab-commands");
@@ -3413,6 +3428,7 @@ describe("commands", () => {
   test("settings adds and toggles shared MCP servers, refusing literal keys", async () => {
     const posts: { text: string; reply_to?: string }[] = [], puts: any[] = [], updates = { n: 0 };
     const app = await open("./App.tsx", { storage: STORAGE, width: 1200, height: 800, platform: "macos", network: server(posts, puts, updates) });
+    await app.waitFor("id:user-menu");
     await app.press("id:user-menu");
     await app.press("id:settings");
     await app.press("id:settings-tab-mcp");
@@ -3936,7 +3952,7 @@ describe("commands", () => {
       };
       const start = async (id: string) => {
         const app = await open("./App.tsx", { storage: STORAGE, ...size, network });
-        if (layout === "wide") { await app.press("id:user-menu"); await app.press("id:settings"); await app.press(`id:settings-tab-${id}`); }
+        if (layout === "wide") { await app.waitFor("id:user-menu"); await app.press("id:user-menu"); await app.press("id:settings"); await app.press(`id:settings-tab-${id}`); }
         else { await app.press("id:settings-top"); await app.press(`id:settings-section-${id}`); }
         await app.waitFor(`id:${id}-status`);
         return app;
