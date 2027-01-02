@@ -197,6 +197,7 @@ import {
   ATTACH_MAX_COUNT,
   insertText,
   pasteAsFile,
+  sameBytes,
   filePath,
   imageType,
   rows,
@@ -2572,6 +2573,13 @@ function createAttachments() {
     const preview = URL.createObjectURL(typed);
     list.update((a) => [...a, { id: `a${++seq}`, name: name || `image-${seq}.png`, type: type!, size: file.size, file: typed, preview }]);
   }
+  /** A pasted file, unless the message has it already: Paste pressed again because the first one was slow to show. */
+  function attachPasted(file: Blob, name: string) {
+    const add = () => attach(file, name);
+    const alike = list().filter((a) => a.size === file.size);
+    if (!alike.length) return add();
+    void Promise.all(alike.map((a) => sameBytes(a.file, file))).then((same) => { if (!same.includes(true)) add(); }, add);
+  }
   function unattach(id: string) {
     const a = list().find((x) => x.id === id);
     if (a) URL.revokeObjectURL(a.preview.replace(/#.*$/, ""));
@@ -2579,14 +2587,14 @@ function createAttachments() {
     note.set(null);
   }
   /** Local files (`file:` URLs from a drop or a file manager's copy): read the images among them. */
-  async function attachUris(uris: string[]) {
+  async function attachUris(uris: string[], add: (file: Blob, name: string) => void = attach) {
     for (const u of uris) {
       const path = filePath(u);
       const name = path.split(/[\\/]/).pop() ?? "image";
       if (!imageType(undefined, name) && !textDocName(undefined, name)) { note.set(L("Only images and text files can be sent", "只能发送图片和文本文件")); continue; }
       try {
         const bytes = await fs.readFile(path);
-        attach(new Blob([bytes]), name);
+        add(new Blob([bytes]), name);
       } catch {
         note.set(L(`Can’t read ${name}`, `读不到 ${name}`));
       }
@@ -2608,8 +2616,8 @@ function createAttachments() {
   }
   /** What a composer does with a paste (it takes pastes as reports): files attach, long text becomes a file, the rest goes in at the caret. */
   function paste(e: PasteEvent, value: string, sel: { start: number; end: number } | null, put: (value: string, at: number) => void) {
-    for (const f of e.files) attach(f, f.name);
-    if (e.uris.length) void attachUris(e.uris);
+    for (const f of e.files) attachPasted(f, f.name);
+    if (e.uris.length) void attachUris(e.uris, attachPasted);
     if (!e.text || e.files.length || e.uris.length) return;
     if (pasteAsFile(e.text)) return attachText(e.text);
     const r = insertText(value, e.text, sel);

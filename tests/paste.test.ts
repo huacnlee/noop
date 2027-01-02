@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { insertText, pasteAsFile, textDocName } from "../src/state/hub";
+import { insertText, pasteAsFile, sameBytes, textDocName } from "../src/state/hub";
 
 test("a long paste becomes a Markdown file; a short one goes in at the caret", () => {
   expect(pasteAsFile("short text")).toBe(false);
@@ -19,4 +19,13 @@ test("pasted or dropped Markdown and text files go as Markdown documents", () =>
   expect(textDocName("text/markdown; charset=utf-8", "a.weird")).toBe("a.md");
   expect(textDocName("image/png", "shot.png")).toBeNull();
   expect(textDocName(undefined, "data.pdf")).toBeNull();
+});
+
+test("files are the same only when every byte is", async () => {
+  const blob = (...b: number[]) => new Blob([new Uint8Array(b)]);
+  expect(await sameBytes(blob(1, 2, 3, 4, 5, 6), blob(1, 2, 3, 4, 5, 6))).toBe(true);
+  expect(await sameBytes(blob(1, 2, 3, 4, 5, 6), blob(1, 2, 3, 4, 5, 7))).toBe(false); // in the last, odd bytes
+  expect(await sameBytes(blob(1, 2, 3, 4, 5, 6), blob(1, 9, 3, 4, 5, 6))).toBe(false);
+  expect(await sameBytes(blob(1, 2, 3), blob(1, 2, 3, 4))).toBe(false);
+  expect(await sameBytes(blob(), blob())).toBe(true);
 });

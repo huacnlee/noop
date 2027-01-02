@@ -97,6 +97,8 @@ describe("Pull Requests workspace in the app", () => {
     await app.waitFor("id:pr-desc-text");
     await app.waitFor("id:pr-desc-toggle");
     await app.waitFor("id:pr-ledger-summary");
+    // the verdict stands alone: where the review came from and its round are in the card below
+    expect(app.shows("Reviewed on GitHub")).toBe(false);
     expect(app.layout("id:pr-ledger-summary")!.y).toBeLessThan(app.layout("id:pr-description-pane")!.y);
     await app.waitFor("id:pr-discussions");
     await app.waitFor("id:pr-discussion-d-8625-1");

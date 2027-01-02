@@ -377,6 +377,17 @@ export function insertText(value: string, text: string, sel: { start: number; en
   return { value: value.slice(0, start) + text + value.slice(end), at: start + text.length };
 }
 
+/** Whether two files hold the same bytes. Four at a time: a phone compares a screenshot without a visible pause. */
+export async function sameBytes(a: Blob, b: Blob): Promise<boolean> {
+  if (a.size !== b.size) return false;
+  const [x, y] = await Promise.all([a.arrayBuffer(), b.arrayBuffer()]);
+  const words = x.byteLength >> 2;
+  const [p, q] = [new Uint32Array(x, 0, words), new Uint32Array(y, 0, words)];
+  for (let i = 0; i < words; i++) if (p[i] !== q[i]) return false;
+  const [r, t] = [new Uint8Array(x, words * 4), new Uint8Array(y, words * 4)];
+  return r.every((v, i) => v === t[i]);
+}
+
 /** Why a file cannot be attached ("" when it can). */
 export function attachProblem(type: string | null, size: number, count: number): string {
   if (!type) return L("Only images can be sent", "只能发送图片");
