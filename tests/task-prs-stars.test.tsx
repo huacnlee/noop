@@ -40,6 +40,31 @@ test("a task starred on its page is listed in the sidebar at once, and leaves it
   expect(sent.length).toBe(2);
 });
 
+test("a starred task is listed once in the sidebar, and where it belongs again while the stars are folded", async () => {
+  const task = (id: string, title: string, state: string) => ({ id, title, agent: "lead", state, host: "mac", created: at(90), started: at(7), updated: at(7) });
+  const ship = task("T-0006", "Ship the release", "active"), wait = task("T-0007", "Wait for the build", "parked"), other = task("T-0008", "Look at the logs", "active");
+  const star = (t: { id: string; title: string; state: string }) => ({ id: t.id, title: t.title, agent: "lead", state: t.state, starred_at: at(3) });
+  const app = await start({ status: { ...empty, active: [ship, other], recent: [wait, done], stars: [ship, wait, done].map(star) } });
+  await app.waitFor("id:star-T-0006");
+  await app.waitFor("text:Look at the logs");
+  expect(app.count("text:Ship the release")).toBe(1);
+  // nothing else is queued or recent: no heading over an empty list
+  expect(app.shows("id:side-queued")).toBe(false);
+  expect(app.shows("id:side-recent")).toBe(false);
+  await app.press("id:side-stars");
+  await app.waitFor("id:star-T-0006", { state: "gone" });
+  expect(app.count("text:Ship the release")).toBe(1);
+  await app.waitFor("id:side-queued");
+  await app.waitFor("id:side-recent");
+  // its one row can end it, as the row under its state did
+  await app.press("id:side-stars");
+  await app.waitFor("id:star-T-0006");
+  await app.rightClick("id:star-T-0006");
+  await app.waitFor("id:side-unstar-T-0006");
+  expect(app.shows("id:side-done-T-0006")).toBe(true);
+  expect(app.shows("id:side-cancel-T-0006")).toBe(true);
+});
+
 test("a star the hub did not take is taken back", async () => {
   const app = await start({ star: () => ({ status: 500, body: { error: "no" } }) });
   const said: string[] = [];

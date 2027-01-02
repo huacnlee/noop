@@ -30,10 +30,13 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Until nshs is released, every client is built with NSH's latest nightly and runs on nshs (`--nshs`), not QuickJS.
+  # Until nshs is released, every client but iOS is built with NSH's latest nightly and runs on nshs (`--nshs`).
+  # iOS forbids a JIT, so nshs interprets there, and a real team's data kept the app from answering for about half a
+  # minute (v1.4.0). iOS runs on QuickJS, with the release that `ci.yml` tests it on, until nshs is fast enough there.
   # Releases carry no OTA package: installed QuickJS clients read the same manifests and cannot run nshs code, and the
   # nightly's runtime version does not tell the two apart. Direct installs take the whole app, and the stores update theirs.
   NSH_REF: nightly
+  QUICKJS_NSH_REF: ${{ vars.NSH_VERSION || 'v0.12.0' }}
 
 defaults:
   run:
@@ -49,8 +52,8 @@ jobs:
           - { target: linux, os: ubuntu-24.04, asset: noop-linux-x86_64.tar.gz, installer: install-client.sh }
           - { target: windows, os: windows-latest, asset: noop-windows-x86_64.zip, installer: install-client.ps1 }
           - { target: macos, os: macos-15, asset: noop-macos-arm64.zip, installer: install-client.sh }
-          - { target: ios, os: xcode-27, asset: noop-ios-unsigned.ipa }
-          - { target: ios, os: xcode-27, asset: noop-ios-store-unsigned.ipa, channel: store }
+          - { target: ios, os: xcode-27, asset: noop-ios-unsigned.ipa, engine: quickjs }
+          - { target: ios, os: xcode-27, asset: noop-ios-store-unsigned.ipa, channel: store, engine: quickjs }
           - { target: android, os: ubuntu-24.04, asset: noop-android.apk }
           - { target: web, os: ubuntu-24.04, asset: noop-web.tar.gz }
     runs-on: ${{ matrix.os }}
@@ -58,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-nsh
         with:
-          ref: ${{ env.NSH_REF }}
+          ref: ${{ matrix.engine == 'quickjs' && env.QUICKJS_NSH_REF || env.NSH_REF }}
           target: ${{ matrix.target }}
 
       - name: Verify release metadata
@@ -67,6 +70,7 @@ jobs:
       - name: Package
         env:
           CHANNEL: ${{ matrix.channel || 'direct' }}
+          ENGINE: ${{ matrix.engine || 'nshs' }}
           TARGET: ${{ matrix.target }}
           ASSET: ${{ matrix.asset }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -76,7 +80,8 @@ jobs:
           version=$(python3 -c 'import json; print(json.load(open("nsh.json"))["version"])')
           [ "$GITHUB_REF_TYPE" != tag ] || version="${GITHUB_REF_NAME#v}"
           python3 scripts/prepare-client-release.py --version "$version" --build "$GITHUB_RUN_NUMBER" --channel "$CHANNEL"
-          args=(--nshs --build "$GITHUB_RUN_NUMBER")
+          args=(--build "$GITHUB_RUN_NUMBER")
+          [ "$ENGINE" = quickjs ] || args+=(--nshs)
           [ "$GITHUB_REF_TYPE" != tag ] || args+=(--app-version "${GITHUB_REF_NAME#v}")
           # Settings › Version shows the release the app was built for.
           [ "$GITHUB_REF_TYPE" != tag ] || printf 'export const CLIENT_VERSION = "%s";\n' "${GITHUB_REF_NAME#v}" > src/state/version.ts
