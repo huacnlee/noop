@@ -17,10 +17,10 @@ describe("discussion", () => {
       const app = await demo(o);
       await app.type("id:composer", "缓存值得做吗？");
       await app.press("id:send");
-      await app.waitFor("id:thinking-dots");
+      await app.waitFor("id:waiting");
       await shot(app, `${name}-1-thinking`);
       await app.waitFor("text:/可以继续，风险不大/", { timeout: 10_000 });
-      expect(app.shows("id:thinking-dots")).toBe(false);
+      expect(app.shows("id:waiting")).toBe(false);
       await shot(app, `${name}-2-answer`);
 
       await app.press("text:按这个执行");
@@ -32,12 +32,12 @@ describe("discussion", () => {
       expect(app.value("id:task-composer")).toBe("");
       expect(app.shows("id:act-hint")).toBe(false);
 
-      // in the task: dots, then the conclusion in the same place
+      // in the task: the wait, then the conclusion in the same place
       await app.type("id:task-composer", "那测试够吗？");
       await app.press("id:task-send");
-      await app.waitFor("id:thinking-dots");
+      await app.waitFor("id:waiting");
       await shot(app, `${name}-4-task-thinking`);
-      await app.waitUntil(() => !app.shows("id:thinking-dots"), { timeout: 10_000 });
+      await app.waitUntil(() => !app.shows("id:waiting"), { timeout: 10_000 });
       await shot(app, `${name}-5-task-answer`);
     });
 

@@ -70,7 +70,7 @@ import {
   Segmented,
   Spinner,
   Switch,
-  ThinkingDots,
+  Waiting,
   tints,
   touch,
   usesFormSheet,
@@ -2598,7 +2598,7 @@ export function PrsPage(props: {
               <If when={waitingFor()}>
                 <View testID="pr-thinking" style={{ gap: 4, paddingVertical: 2 }}>
                   <Text style={{ fontSize: 12.5, fontWeight: "600", color: colors.text }}>{nameOf("hub")}</Text>
-                  <ThinkingDots />
+                  <Waiting since={waitingFor()?.ts ?? ""} />
                 </View>
               </If>
 
