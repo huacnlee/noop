@@ -445,6 +445,31 @@ describe("channel", () => {
     await toTop("Paged message 0");
     expect(app.shows("Paged message 0")).toBe(true);
   });
+  for (const platform of ["ios", "android"] as const) test(`a new decision's notification leaves the header's buttons in reach (${platform})`, async () => {
+    const later: unknown[] = [];
+    const app = await open("./App.tsx", {
+      storage: STORAGE, width: 390, height: 844, platform,
+      network: { ...hub([]), [`GET ${URL}/api/feed?*`]: () => ({ body: { events: later.splice(0) } }) },
+    });
+    await app.waitFor("id:settings-top");
+    await app.waitFor("text:/要不要升级依赖/");
+    later.push({ ...prDecision, ts: new Date().toISOString() });
+    await app.waitFor("id:decision-notification", { timeout: 10000 });
+    // The system draws the header, 54 points high on iOS and 64 on Android.
+    expect(app.layout("id:decision-overlay")!.y).toBeGreaterThanOrEqual(platform === "ios" ? 54 : 64);
+  });
+
+  test("on an iPad the hidden sidebar comes back with the header's button", async () => {
+    const app = await open("./App.tsx", { storage: STORAGE, network: hub([]), width: 834, height: 1194, platform: "ios" });
+    await app.waitFor("id:sidebar-machines");
+    expect(app.shows("id:sidebar-top")).toBe(false);
+    await app.press("label:Hide sidebar");
+    await app.waitUntil(() => !app.shows("id:sidebar-machines"));
+    await app.press("id:sidebar-top");
+    await app.waitFor("id:sidebar-machines");
+    expect(app.shows("id:sidebar-top")).toBe(false);
+  });
+
   for (const platform of ["ios", "macos", "android"] as const) test(`a new message leaves a timeline scrolled up where it is; at the end it follows (${platform})`, async () => {
     const many = Array.from({ length: 250 }, (_, i) => ({ id: `tail-${i}`, ts: ts(10 + i / 100), from: "agent", kind: "notice", text: `Tail message ${i}` }));
     const later: unknown[] = [];
