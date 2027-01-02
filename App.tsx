@@ -3304,6 +3304,13 @@ function Sidebar(props: {
   // a long list stays out of the way of the sections below it
   const starsOpen = signal(true), allStars = signal(false);
   const shownStars = () => (!starsOpen() ? [] : allStars() ? props.hub.stars.list() : props.hub.stars.list().slice(0, STARS_SHOWN));
+  // a task is listed once: the groups below leave out the starred ones that show
+  const unstarred = (list: TaskInfo[]) => { const shown = new Set(shownStars().map((t) => t.id)); return list.filter((t) => !shown.has(t.id)); };
+  const running = (id: string) => (s()?.active ?? []).find((a) => a.id === id);
+  const activeRows = computed(() => unstarred(s()?.active ?? []));
+  const restRows = () => { const active = new Set((s()?.active ?? []).map((a) => a.id)); return unstarred((s()?.recent ?? []).filter((t) => !active.has(t.id))); };
+  const queuedRows = computed(() => restRows().filter((t) => isQueued(t.state)));
+  const recentRows = computed(() => restRows().filter((t) => !isQueued(t.state)).slice(0, 6));
   const taskItems = (id: string) => [
     <MenuRow testID={`side-done-${id}`} icon="check" label={L("Mark as done", "标记完成")} disabled={endingTasks().has(id)} onSelect={() => end(id, true)} />,
     <MenuRow testID={`side-cancel-${id}`} icon="close" danger label={L("Cancel task", "取消任务")} disabled={endingTasks().has(id)} onSelect={() => end(id, false)} />,
@@ -3397,9 +3404,15 @@ function Sidebar(props: {
             <Each of={shownStars()} key={(t) => t.id}>
               {(t) => (
                 <SidebarRow onPress={() => props.onTask(t().id)} selected={props.task() === t().id} title={`${t().id} · ${STATE_OF()[t().state ?? ""]?.[0] ?? ""}`}
-                  menu={<MenuRow testID={`side-unstar-${t().id}`} icon="star-filled" label={starLabel(true)} onSelect={() => void toggleStar(props.hub.stars, { ...t(), agent: t().agent ?? "" })} />}>
+                  menu={<>
+                    <MenuRow testID={`side-unstar-${t().id}`} icon="star-filled" label={starLabel(true)} onSelect={() => void toggleStar(props.hub.stars, { ...t(), agent: t().agent ?? "" })} />
+                    {running(t().id) || isQueued(t().state) ? taskItems(t().id) : null}
+                  </>}>
                   <TaskMark state={t().state} />
                   <Text testID={`star-${t().id}`} style={rowText()}>{t().title}</Text>
+                  <If when={running(t().id)}>
+                    {(a) => <Text style={{ fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{since(a().started)}</Text>}
+                  </If>
                   <Icon name="star-filled" size={12} tint={starColor()} />
                 </SidebarRow>
               )}
@@ -3411,8 +3424,10 @@ function Sidebar(props: {
             </If>
           </If>
 
-          <SideHeading title={L("In progress", "进行中")} count={s()?.active.length || undefined} />
-          <Each of={s()?.active ?? []} key={(a) => a.id}>
+          <If when={activeRows().length || !s()?.active.length}>
+            <SideHeading title={L("In progress", "进行中")} count={activeRows().length || undefined} />
+          </If>
+          <Each of={activeRows()} key={(a) => a.id}>
             {(a) => (
                               <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${a().agent}${a().host ? ` @ ${a().host}` : ""}`} menu={<>{starItem(a())}{taskItems(a().id)}</>}>
                   <Indicator status="running" />
@@ -3425,9 +3440,9 @@ function Sidebar(props: {
             <SideEmpty text={L("Idle", "空闲")} />
           </If>
 
-          <If when={(s()?.recent ?? []).filter((t) => !(s()?.active ?? []).some((a) => a.id === t.id) && isQueued(t.state)).length}>
-            <SideHeading testID="side-queued" open={queuedOpen} title={L("Queued", "排队")} count={(s()?.recent ?? []).filter((t) => !(s()?.active ?? []).some((a) => a.id === t.id) && isQueued(t.state)).length} />
-            <Each of={queuedOpen() ? (s()?.recent ?? []).filter((t) => !(s()?.active ?? []).some((a) => a.id === t.id) && isQueued(t.state)) : []} key={(a) => a.id}>
+          <If when={queuedRows().length}>
+            <SideHeading testID="side-queued" open={queuedOpen} title={L("Queued", "排队")} count={queuedRows().length} />
+            <Each of={queuedOpen() ? queuedRows() : []} key={(a) => a.id}>
               {(a) => (
                                 <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${STATE_OF()[a().state ?? ""]?.[0] ?? ""}`} menu={<>{starItem(a())}{taskItems(a().id)}</>}>
                   <TaskMark state={a().state} />
@@ -3437,9 +3452,9 @@ function Sidebar(props: {
               )}
             </Each>
           </If>
-          <If when={(s()?.recent ?? []).filter((t) => !(s()?.active ?? []).some((a) => a.id === t.id) && !isQueued(t.state)).slice(0, 6).length}>
+          <If when={recentRows().length}>
             <SideHeading testID="side-recent" open={recentOpen} title={L("Recent", "最近")} />
-            <Each of={!recentOpen() ? [] : (s()?.recent ?? []).filter((t) => !(s()?.active ?? []).some((a) => a.id === t.id) && !isQueued(t.state)).slice(0, 6)} key={(a) => a.id}>
+            <Each of={!recentOpen() ? [] : recentRows()} key={(a) => a.id}>
               {(a) => (
                 <SidebarRow onPress={() => props.onTask(a().id)} selected={props.task() === a().id} title={`${a().id} · ${STATE_OF()[a().state ?? ""]?.[0] ?? ""}`} menu={props.hub.stars.ready() ? starItem(a())! : undefined}>
                   <TaskMark state={a().state} />
