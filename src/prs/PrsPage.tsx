@@ -27,7 +27,7 @@ import { MediaMenu, openMedia } from "../ui/media-viewer";
 import { taskConversation, type HubEvent, type TaskInfo } from "../state/hub";
 import { ANSWER_MS, awaitingAnswer, openProposal } from "../state/discuss";
 import { attachmentName, isDoc, isImage } from "../state/files";
-import { glassSuccessInk, liquidGlassButton } from "../ui/glass";
+import { flatButtonState, glassSuccessInk, liquidGlassButton } from "../ui/glass";
 import type { IconName } from "../ui/icons";
 import { menuBox, menuEnter, MenuPanel, menuRow, menuRowCorner, menuRowHover, MenuRow, MenuSep } from "../ui/menu";
 import { L } from "../state/i18n";
@@ -1675,7 +1675,8 @@ export function PrsPage(props: {
                 accessibilityLabel={merging() ? L("Merging pull request…", "正在合并 PR…") : L("Merge pull request", "合并 PR")}
                 accessibilityState={{ disabled: merging() || held() }}
                 onPress={() => !merging() && !held() && merge.confirm(pr())}
-                activeStyle={merging() || held() ? undefined : { transform: [{ scale: 0.98 }], opacity: 0.88 }}
+                hoverStyle={merging() || held() ? undefined : flatButtonState("success", "hover")}
+                activeStyle={merging() || held() ? undefined : { transform: [{ scale: 0.98 }], ...(flatButtonState("success", "press") ?? { opacity: 0.88 }) }}
                 focusVisibleStyle={focusRing()}
                 style={{
                   minWidth: 92,
@@ -1818,7 +1819,8 @@ export function PrsPage(props: {
               role="button"
               testID="pr-more-btn"
               accessibilityLabel={L("More actions", "更多操作")}
-              activeStyle={{ transform: [{ scale: 0.96 }] }}
+              hoverStyle={flatButtonState("secondary", "hover")}
+              activeStyle={{ transform: [{ scale: 0.96 }], ...flatButtonState("secondary", "press") }}
               focusVisibleStyle={focusRing()}
               style={{
                 width: touch ? 34 : 30,
