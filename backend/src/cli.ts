@@ -10,7 +10,7 @@ import {
   type Cfg, type HostBeat, P, ROOT, _commitPush, _pull, agentName, asText, chooseCli, claim, commitPush, guardMemory, heartbeat, hostCaps, hostName, journal,
   atFollowupLimit, fileId, list, loadConfig, locked, lastSeen, matches, newTask, now, onlineHosts, onlineWorkers, optText, pickTask, exclusiveRunning, benchRunning, benchSlots, benchTasks, isBench, pull, readDoc, remember, workerDisabled, writeDoc,
 } from "./core";
-import { amendDecision, closeDecision, commitWithdrawal, IGNORE, ignoreDecision, openCardIds, openDecision, returnIncomplete, overrideJudge, ownerPickedMenu, recentJudgeIds, routeDecision, isWithdrawn, judge, tellWithdrawn, withdrawDecision } from "./decisions";
+import { amendDecision, closeDecision, commitWithdrawal, IGNORE, ignoreDecision, openCardIds, openDecision, returnIncomplete, overrideJudge, ownerAnswered, ownerPickedMenu, recentJudgeIds, routeDecision, isWithdrawn, judge, tellWithdrawn, withdrawDecision } from "./decisions";
 import { notify, openDecisionIds, pollReplies } from "./notify";
 import { type Brief, briefFor } from "./briefing";
 import { startScopes } from "./scope";
@@ -975,7 +975,7 @@ async function handleFailure(meta: Record<string, string>, body: string, summary
       writeDoc(P("tasks", "inbox", `${meta.id}.md`), { ...meta, gate_override: (kept?.meta ?? meta).gate_override, claimed_by: undefined, status: undefined,
         ...(free
           ? { killed_runs: String(kills), requeue_note: `The last run on ${host} was killed, most likely because the machine ran out of memory. Check for partial work, and build and test with fewer parallel jobs.` }
-          : { attempt: String(attempt + 1) }) },
+          : { attempt: String(attempt + 1), ...(tooling || blocked ? { failed_on: host, failed_at: now() } : {}) }) },
         free ? (kept?.body ?? body) : `${kept?.body ?? body}\n\n> Attempt ${attempt} failed: ${summary.slice(0, 300)}. Try a different approach.\n`);
       if (free) journal(host, `↻ ${meta.id} queued again: its run was killed, most likely for memory (${kills} of 3)`);
       else journal(host, `↻ ${meta.id} retry ${attempt + 1} (${blocked ? "network refused by the model API" : kind === "gateway" ? "model API outage" : tooling ? "tooling issue → medic" : kind === "killed" ? "killed again" : "task failure"})`);
@@ -983,7 +983,7 @@ async function handleFailure(meta: Record<string, string>, body: string, summary
     });
     return;
   }
-  const ownerCares = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || meta.priority === "urgent" || answersFollowUp(body);
+  const ownerCares = meta.origin === "owner" || /^owner/.test(meta.source ?? "") || meta.priority === "urgent" || answersFollowUp(body) || ownerAnswered(meta);
   if ((!ownerCares && !brief) || cfg.notify?.on_failure === false) return; // routine/internal work: journal only; architect reviews failures
   const reason = summary.split("\n")[0].replace(/\s+/g, " ").slice(0, 140);
   await notify(L(`Could not finish "${meta.title}": ${reason}. Tell me if you want a different approach.`, `没能完成「${meta.title}」：${reason}。我会在日报里跟进；需要换个做法可以直接告诉我。`), cfg,
