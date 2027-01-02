@@ -12,7 +12,7 @@ import "./test-isolation";
 //        HUB_SYNC_FAKE=<sqlite file> (offline tests: the real Worker module over bun:sqlite, in-process).
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { hostname } from "node:os";
+import { hostname, uptime } from "node:os";
 import { machineName } from "./machine";
 import { LAZY_PUSH_MS, PULL_MIN_MS, latestOnly } from "../cloud/src/budget";
 import { isDamaged, nulCount, writeFileDurable } from "./integrity";
@@ -270,12 +270,17 @@ export function scan(st: State): Change[] {
 }
 
 // ------------------------------------------------------------------ cross-process lock (CLI commands vs. the daemon)
+/** A lock is stale when it is over two minutes old, or when it was created before this machine booted: no process
+ *  running now can hold it (left behind by a crash, a power cut or a reboot). */
+export function lockStale(mtimeMs: number, now = Date.now(), bootMs = now - uptime() * 1000): boolean {
+  return now - mtimeMs > 120_000 || mtimeMs < bootMs - 5_000;
+}
 async function withLock<T>(fn: () => Promise<T>): Promise<T> {
   mkdirSync(HOME(), { recursive: true });
   const deadline = Date.now() + 60_000;
   for (;;) {
     try { mkdirSync(LOCK()); break; } catch {
-      try { if (Date.now() - statSync(LOCK()).mtimeMs > 120_000) { rmSync(LOCK(), { recursive: true, force: true }); continue; } } catch { continue; }
+      try { if (lockStale(statSync(LOCK()).mtimeMs)) { rmSync(LOCK(), { recursive: true, force: true }); continue; } } catch { continue; }
       if (Date.now() > deadline) throw new Error(`sync: lock ${LOCK()} held for over a minute`);
       await Bun.sleep(50);
     }

@@ -1,7 +1,7 @@
 // Data sync: host mirror (backend/src/sync.ts) against the real Worker files module (backend/cloud/src/files.ts) over bun:sqlite.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync, unlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync, unlinkSync, utimesSync } from "node:fs";
+import { tmpdir, uptime } from "node:os";
 import { join } from "node:path";
 import * as sync from "../src/sync";
 
@@ -302,4 +302,22 @@ test("an oversized file is skipped by its stat size and reported once across sca
   const skips = seen.filter((l) => l.includes("sync: skipping reports/big.bin"));
   expect(skips).toHaveLength(1);
   expect(skips[0]).toContain(`(${sync.MAX_FILE + 1} bytes > ${sync.MAX_FILE})`);
+});
+
+test("a lock created before this boot is cleared at once instead of waiting a minute", async () => {
+  // unit: 50s old, booted 10s ago → the holder cannot be a live process on this machine
+  expect(sync.lockStale(150_000, 200_000, 190_000)).toBe(true);
+  expect(sync.lockStale(188_000, 200_000, 190_000)).toBe(false); // created after boot, young: still held
+  expect(sync.lockStale(10_000, 200_000, 190_000)).toBe(true);  // old enough on its own
+  as("a");
+  const lock = join(hosts.a, "..", "sync.lock");
+  mkdirSync(lock, { recursive: true });
+  const beforeBoot = new Date(Date.now() - (uptime() + 60) * 1000);
+  utimesSync(lock, beforeBoot, beforeBoot);
+  expect(sync.lockStale(beforeBoot.getTime())).toBe(true);
+  expect(sync.lockStale(Date.now())).toBe(false);
+  const t0 = Date.now();
+  expect(await sync.commitPush("a: after reboot")).toBe(true);
+  expect(Date.now() - t0).toBeLessThan(5_000);
+  expect(existsSync(lock)).toBe(false);
 });
