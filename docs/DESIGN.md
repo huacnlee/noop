@@ -30,6 +30,16 @@ legible. When a change here and the code disagree, fix one of them in the same c
   | Pane rim | `colors.text` at 0.12 dark / 0.08 light: kept firm so the pane's edge stays clear |
 
 
+## Machines
+
+- The map reads like the Pull Requests page: one flat grey card (`plate`), no gradient, glow, border or shadow, text in three
+  strengths. Green marks a machine that is online, blue is only the light on a line, and red is a figure at 90% or more.
+- Machines are line drawings in the text's color (`src/ui/machine-art.tsx`), as thick as the icons. The agents' avatars are the
+  only pictures, and each agent shows once per machine beside the number of its tasks.
+- Motion says something: a light runs from the hub to a machine with agents at work, and a ring opens where it arrives. Lights
+  set out one after another on one clock, so a ring never misses its light, and the map rests between turns. The platform
+  animates them without JS. With Reduce Motion, or with the page out of sight, nothing moves.
+
 ## Pages on phones
 
 - Every color of a page comes from `theme.json`. Never write a system grey (`#1c1c1e`, `#f2f2f2`) next to theme colors: the

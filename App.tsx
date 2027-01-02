@@ -78,7 +78,7 @@ import { PrsPage, type PrsBar, type PrsHubBridge } from "./src/prs/PrsPage";
 import { createStars, type Stars } from "./src/state/stars";
 import { starColor, starLabel } from "./src/ui/star";
 import { MachinesPage } from "./src/machines/MachinesPage";
-import { fleetTotals, hardwareLine, machineKind, workingOn } from "./src/state/machines";
+import { fleetTotals, hardwareLine, machineKind } from "./src/state/machines";
 import { MachinePortrait } from "./src/ui/machine-art";
 import { forgetPrRows, PrRows, TaskPrs, type PrRowsHost } from "./src/prs/PrRows";
 import { createPrMerge, PrMergeDialog, tellPrOp } from "./src/prs/merge";
@@ -3124,7 +3124,7 @@ function MachineDetail(props: { hub: Hub; host: string; wide: boolean; onTask: (
       <View style={{ width: "100%", maxWidth: size.column, alignSelf: "center", paddingHorizontal: props.wide ? 32 : 16, paddingVertical: 24 }}>
         <If when={h()} else={<Text style={{ fontSize: 15, color: colors.muted }}>{L(`${props.host} is offline.`, `${props.host} 现在不在线。`)}</Text>}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: props.wide ? 28 : 16 }}>
-          <MachinePortrait kind={machineKind(h()!)} mood={workingOn(h()!) ? "working" : "idle"} wide={props.wide} />
+          <MachinePortrait kind={machineKind(h()!)} wide={props.wide} />
           <View style={{ flex: 1, minWidth: 0, gap: 8 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Indicator status="online" />

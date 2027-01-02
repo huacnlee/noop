@@ -1,104 +1,52 @@
 /**
- * Machines: the whole fleet on one page. The map shows how Noop is built (the hub, a line to each machine, and the agents
- * at the machine each works on), made to be looked at and shared, so it names machines and agents but never a task, an
- * address or an account. What is private (task titles, accounts) sits in the two lists under it.
+ * Machines: the whole fleet on one page. The map shows how Noop is built: the hub, a line to each machine, and the agents at
+ * work there. It is made to be looked at and shared, so it names machines and agents but never a task, an address or an
+ * account. What is private (task titles, accounts) sits in the two lists under it.
+ *
+ * It looks like the Pull Requests page: flat grey cards with no edge or shadow, text in three strengths, one blue for what is
+ * live. Red is kept for a machine that is running out of something.
  */
-import type { CanvasRenderingContext2D, ImageAsset, JSX, ViewStyle } from "nsh";
-import { Canvas, computed, createAnimatedValue, createMotion, Image, reduceMotion, Scroll, signal, Text, View } from "nsh";
+import type { AnimatedNode, CanvasRenderingContext2D, ImageAsset, JSX } from "nsh";
+import { Canvas, computed, createAnimatedValue, createMotion, effect, Image, Path2D, reduceMotion, Scroll, signal, Text, View } from "nsh";
 import { agentDisplayName, avatarOf } from "../state/avatars";
 import { type HostInfo, type Status } from "../state/hub";
 import { L, lang } from "../state/i18n";
-import { alongLine, fleetAccounts, fleetMap, fleetTotals, hardwareLine, type Machine, machineKind, machinesOf, MAP, type Point, usageOf, workingOn } from "../state/machines";
-import { Badge, Indicator, statusColor } from "../ui/controls";
+import { agentsOn, branchLink, fanLink, fleetAccounts, fleetTotals, hardwareLine, type Link, type Machine, machineKind, machinesOf, type Turn, turnsOf, usageOf, workingOn } from "../state/machines";
+import { statusColor } from "../ui/controls";
 import { MachineArt } from "../ui/machine-art";
-import { alpha, colors, finish, hovered, isDark, tints } from "../ui/theme";
-import { corner, duration, press, touch } from "../ui/tokens";
+import { alpha, colors, focusRing, isDark } from "../ui/theme";
+import { corner, duration, touch } from "../ui/tokens";
 
-const ART = 92, FACE = 28, CARD = 222, HUB = 64;
-/** From the map's top edge to where the trunk leaves the hub. */
-const TRUNK = 146;
-const MAX_WIDTH = 1120;
-/** Faces shown at a machine before "+3". */
-const FACES = 4;
+const MAX_WIDTH = 1000;
+/** The most faces shown at a machine; the number beside them counts its tasks. */
+const FACES = 4, FACE = 22;
+/** A machine's row, and the one that carries its figures on a line of their own. */
+const ROW = 60, TALL_ROW = 92;
+/** The figures' column names, over the rows. */
+const HEAD = 26;
+const PAD = 14;
+/** The hub's tile; the room it takes at the left of a wide map, and the lines' room beside it. */
+const TILE = 48, HUB = 128, FAN = 132, HUB_ROOM = 140;
+/** The hub's row on top of a narrow map, and from the map's edge to the machines' ends of the lines. */
+const HUB_ROW = 60, TRUNK = 60;
 
-/** A machine's card: the page's own white over the grey ground, and a step up from it in the dark. */
-const plate = () => (isDark() ? colors.surface : colors.background);
-/** The text color thinned into the ground. Solid, so lines that share a stretch do not add up to a darker one. */
-const ink = (share: number) => `color-mix(in srgb, ${colors.text} ${share * 100}%, ${ground()})`;
-const ground = () => (isDark() ? colors.inset : colors.sidebar);
+/** A card: the grey of the Pull Requests page's, with no edge. */
+const plate = () => `color-mix(in srgb, ${isDark() ? "#ffffff 5%" : "#000000 3.2%"}, ${colors.background})`;
+/** The text color thinned into the card. Solid, so lines that share a stretch do not add up to a darker one. */
+const ink = (share: number) => `color-mix(in srgb, ${colors.text} ${share * 100}%, ${plate()})`;
+const rowHover = () => ({ backgroundColor: alpha(colors.text, isDark() ? 0.045 : 0.03) });
+const rowPress = () => ({ backgroundColor: alpha(colors.text, isDark() ? 0.1 : 0.065) });
 
 const count = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
 const nameOf = (agent: string) => agentDisplayName(agent, lang() === "zh");
-
-/** One figure of the fleet, beside the hub. */
-function Figure(props: { testID: string; value: string; of?: string; label: string; wide: boolean; live?: boolean }) {
-  return (
-    <View testID={props.testID} accessibilityLabel={`${props.value}${props.of ?? ""} ${props.label}`} style={{ alignItems: "center", gap: 1, minWidth: props.wide ? 104 : 0 }}>
-      <Text style={{ fontSize: props.wide ? 30 : 21, lineHeight: props.wide ? 36 : 26, fontWeight: "600", letterSpacing: -0.6, color: props.live ? colors.info : colors.text, fontVariant: ["tabular-nums"] }}>
-        {props.value}
-        <If when={props.of}><Text style={{ fontSize: props.wide ? 17 : 14, fontWeight: "500", letterSpacing: 0, color: colors.faint }}>{props.of}</Text></If>
-      </Text>
-      <Text style={{ fontSize: props.wide ? 12.5 : 11.5, color: colors.muted, numberOfLines: 1 }}>{props.label}</Text>
-    </View>
-  );
-}
-
-/** What travels a line: work going out to a machine, results coming back. */
-function Pulse(props: { line: Point[]; back?: boolean; delay: number }) {
-  const way = alongLine(props.line);
-  const stops = props.back ? way.map((p) => ({ ...p, at: 1 - p.at })).reverse() : way;
-  const t = createAnimatedValue(0);
-  // the line's two ends fade, so a dot leaves one end and arrives at the other rather than blinking there
-  t.keyframes([0, { offset: 0.72, value: 1 }, 1], { duration: 3200, delay: props.delay, iterations: "infinite", easing: "easeInOut", frameRate: 60 });
-  const inputRange = stops.map((p) => p.at);
-  const xs = stops.map((p) => p.x);
-  const ys = stops.map((p) => p.y);
-  const dot = props.back ? statusColor("done") : statusColor("running");
-  return (
-    <View
-      style={{
-        position: "absolute", left: -4, top: -4, width: 8, height: 8, borderRadius: 4, pointerEvents: "none",
-        backgroundColor: dot,
-        boxShadow: `0 0 8px ${alpha(dot, 0.7)}`,
-        opacity: t.interpolate({ inputRange: [0, 0.06, 0.94, 1], outputRange: [0, 1, 1, 0] }),
-        transform: [
-          { translateX: t.interpolate({ inputRange, outputRange: xs }) },
-          { translateY: t.interpolate({ inputRange, outputRange: ys }) },
-        ],
-      }}
-    />
-  );
-}
-
-/** The agents at work on a machine, side by side in front of it. */
-function Faces(props: { machine: Machine }) {
-  const agents = () => (props.machine.running ?? []).map((t) => t.agent);
-  const extra = () => workingOn(props.machine) - Math.min(FACES, agents().length);
-  const ring = (): ViewStyle => ({ width: FACE + 4, height: FACE + 4, borderRadius: (FACE + 4) / 2, alignItems: "center", justifyContent: "center", backgroundColor: plate() });
-  return (
-    <View testID={`faces-${props.machine.host}`} accessibilityLabel={L(`${workingOn(props.machine)} at work: ${agents().map(nameOf).join(", ")}`, `${workingOn(props.machine)} 个在工作：${agents().map(nameOf).join("、")}`)}
-      style={{ flexDirection: "row", justifyContent: "center", paddingLeft: 7 }}>
-      <Each of={agents().slice(0, FACES)}>
-        {(agent) => <Face agent={agent()} ring={ring()} />}
-      </Each>
-      <If when={extra() > 0}>
-        <View style={{ ...ring(), marginLeft: -7 }}>
-          <View style={{ width: FACE, height: FACE, borderRadius: FACE / 2, alignItems: "center", justifyContent: "center", backgroundColor: colors.raised }}>
-            <Text style={{ fontSize: 11, fontWeight: "600", color: colors.muted, fontVariant: ["tabular-nums"] }}>{`+${extra()}`}</Text>
-          </View>
-        </View>
-      </If>
-    </View>
-  );
-}
 
 /** An agent's picture, or its initial when it has none. */
 function Portrait(props: { agent: string; size: number }) {
   const round = () => ({ width: props.size, height: props.size, borderRadius: props.size / 2, flexShrink: 0 });
   return (
     <If when={avatarOf(props.agent)} else={
-      <View style={{ ...round(), alignItems: "center", justifyContent: "center", backgroundColor: tints.info }}>
-        <Text style={{ fontSize: 12, fontWeight: "600", color: colors.info }}>{props.agent.slice(0, 1).toUpperCase()}</Text>
+      <View style={{ ...round(), alignItems: "center", justifyContent: "center", backgroundColor: ink(0.1) }}>
+        <Text style={{ fontSize: 10.5, fontWeight: "600", color: colors.muted }}>{props.agent.slice(0, 1).toUpperCase()}</Text>
       </View>
     }>
       {(src) => <Image src={src()} accessibilityLabel="" style={round()} />}
@@ -106,81 +54,113 @@ function Portrait(props: { agent: string; size: number }) {
   );
 }
 
-function Face(props: { agent: string; ring: ViewStyle }) {
+function Face(props: { agent: string; first: boolean }) {
   const pop = createMotion({ enter: "popIn" });
-  return <View style={{ ...props.ring, marginLeft: -7, ...pop.style }}><Portrait agent={props.agent} size={FACE} /></View>;
+  return (
+    <View style={{ width: FACE + 4, height: FACE + 4, borderRadius: FACE / 2 + 2, alignItems: "center", justifyContent: "center", backgroundColor: plate(), marginLeft: props.first ? 0 : -8, ...pop.style }}>
+      <Portrait agent={props.agent} size={FACE} />
+    </View>
+  );
 }
 
-function Usage(props: { label: string; pct: number | null; narrow: boolean }) {
-  const tone = () => { const p = props.pct ?? 0; return p >= 90 ? colors.danger : p >= 75 ? colors.warn : alpha(colors.text, isDark() ? 0.55 : 0.42); };
+/** Who is at work on a machine, each agent once, and how many tasks they have there. */
+function Crew(props: { machine: Machine; seen: string }) {
+  const crew = () => agentsOn(props.machine), n = () => workingOn(props.machine);
+  const note = () => props.machine.away ? (props.seen ? L(`Seen ${props.seen} ago`, `${props.seen}前在线`) : L("Offline", "离线")) : n() ? String(n()) : L("Idle", "空闲");
   return (
-    <View accessibilityLabel={`${props.label} ${props.pct === null ? "-" : `${props.pct}%`}`} style={{ flex: 1, gap: 4 }}>
-      <View style={{ height: 3, borderRadius: 1.5, backgroundColor: colors.raised, overflow: "hidden" }}>
-        <View style={{ height: 3, borderRadius: 1.5, width: `${props.pct ?? 0}%`, backgroundColor: tone() }} />
-      </View>
+    <View testID={`faces-${props.machine.host}`} style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 7, flexShrink: 0 }}>
+      <If when={!props.machine.away && crew().length}>
+        <View style={{ flexDirection: "row" }}>
+          <Each of={crew().slice(0, FACES)} key={(a) => a}>{(a, i) => <Face agent={a()} first={i() === 0} />}</Each>
+        </View>
+      </If>
+      <Text style={{ minWidth: n() && !props.machine.away ? 16 : 0, textAlign: "right", fontSize: n() && !props.machine.away ? 13 : 12, lineHeight: 18, fontWeight: n() && !props.machine.away ? "600" : "400", color: n() && !props.machine.away ? colors.text : colors.faint, fontVariant: ["tabular-nums"] }}>{note()}</Text>
+    </View>
+  );
+}
+
+const USAGE = (): { key: "cpu" | "mem" | "disk"; label: string }[] => [{ key: "cpu", label: "CPU" }, { key: "mem", label: L("Memory", "内存") }, { key: "disk", label: L("Disk", "磁盘") }];
+/** A figure's column. */
+const COLUMN = { width: 52, flexShrink: 0 } as const;
+
+/** How full something is: a number over a hairline. Quiet until it is nearly full. */
+function Meter(props: { label?: string; pct: number | null }) {
+  const full = () => (props.pct ?? 0) >= 90;
+  return (
+    <View style={{ ...(props.label ? { flex: 1 } : COLUMN), gap: 5 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-        <Text style={{ fontSize: props.narrow ? 9.5 : 10.5, lineHeight: 14, color: colors.faint }}>{props.label}</Text>
-        <Text style={{ fontSize: props.narrow ? 9.5 : 10.5, lineHeight: 14, color: colors.muted, fontVariant: ["tabular-nums"] }}>{props.pct === null ? "-" : String(props.pct)}</Text>
+        <If when={props.label}><Text style={{ fontSize: 11, lineHeight: 14, color: colors.faint }}>{props.label}</Text></If>
+        <Text style={{ fontSize: props.label ? 11 : 12, lineHeight: 14, fontWeight: full() ? "600" : "400", color: full() ? colors.danger : colors.muted, fontVariant: ["tabular-nums"] }}>{props.pct === null ? "–" : `${props.pct}%`}</Text>
+      </View>
+      <View style={{ height: 2, borderRadius: 1, backgroundColor: alpha(colors.text, 0.08), overflow: "hidden" }}>
+        <View style={{ height: 2, borderRadius: 1, transformOrigin: "left", transform: [{ scaleX: (props.pct ?? 0) / 100 }], backgroundColor: full() ? colors.danger : alpha(colors.text, 0.38), transitionProperty: "transform, background-color", transitionDuration: reduceMotion() ? 0 : 600, transitionTimingFunction: "ease-out" }} />
       </View>
     </View>
   );
 }
 
-function MachineCard(props: { machine: Machine; index: number; at: Point; width: number; seen: string; onPress?: () => void }) {
-  const m = () => props.machine;
-  const busy = () => workingOn(m()) > 0;
-  const use = () => usageOf(m());
-  /** Two columns on a small phone: the usage figures need every point. */
-  const narrow = () => props.width < 158;
-  const spoken = () => [m().host, m().primary ? L("primary", "主控机") : "", title(), (m().running ?? []).map((t) => nameOf(t.agent)).join(", "), hardwareLine(m()),
-    m().away ? "" : [["CPU", use().cpu], [L("memory", "内存"), use().mem], [L("disk", "磁盘"), use().disk]].filter(([, pct]) => pct !== null).map(([name, pct]) => `${name} ${pct}%`).join(", ")].filter(Boolean).join(", ");
-  const rise = createMotion({ enter: "fadeInUp", delay: Math.min(props.index, 10) * 50, duration: 360 });
-  const title = () => m().away ? L("Offline", "离线") : busy() ? L(`${workingOn(m())} at work`, `${workingOn(m())} 个在工作`) : L("Idle", "空闲");
+/** Where a line ends at a machine. As a light arrives, a ring opens from it and fades. */
+function Port(props: { machine: Machine; clock: AnimatedNode; turn?: Turn }) {
+  const ring = computed(() => {
+    const t = props.turn;
+    if (!t) return null;
+    const inputRange = [t.to, Math.min(0.999, t.to + (t.to - t.from) * 0.75)];
+    return { opacity: props.clock.interpolate({ inputRange: [t.to - 0.001, ...inputRange], outputRange: [0, 0.55, 0] }), transform: [{ scale: props.clock.interpolate({ inputRange, outputRange: [0.5, 1.9], easing: "easeOut" }) }] };
+  });
   return (
-    <View
-      testID={`machine-${m().host}`}
-      role={props.onPress ? "button" : undefined}
-      accessibilityLabel={spoken()}
-      onPress={props.onPress}
-      style={{ position: "absolute", left: props.at.x, top: props.at.y, width: props.width, height: CARD, ...rise.style }}
-    >
+    <View style={{ width: 9, height: 9, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+      <If when={ring()}>
+        {(r) => <View style={{ position: "absolute", left: -2, top: -2, width: 13, height: 13, borderRadius: 6.5, borderWidth: 1.25, borderColor: colors.info, pointerEvents: "none", ...r() }} />}
+      </If>
+      <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: props.machine.away ? ink(0.24) : statusColor("online") }} />
+    </View>
+  );
+}
+
+function MachineRow(props: { machine: Machine; index: number; columns: boolean; clock: AnimatedNode; turn?: Turn; seen: string; onOver: (over: boolean) => void; onPress?: () => void }) {
+  const m = () => props.machine, use = () => usageOf(m());
+  const spoken = () => [m().host, m().primary ? L("primary", "主控机") : "", m().away ? L("Offline", "离线") : workingOn(m()) ? L(`${workingOn(m())} at work`, `${workingOn(m())} 个在工作`) : L("Idle", "空闲"),
+    agentsOn(m()).map(nameOf).join(", "), hardwareLine(m()),
+    m().away ? "" : USAGE().filter((u) => use()[u.key] !== null).map((u) => `${u.label} ${use()[u.key]}%`).join(", ")].filter(Boolean).join(", ");
+  const rise = createMotion({ enter: "fadeIn", delay: 160 + Math.min(props.index, 10) * 45, duration: 320 });
+  return (
+    <View style={{ height: props.columns ? ROW : TALL_ROW, justifyContent: "center", ...rise.style }}>
       <View
-        hoverStyle={props.onPress ? { borderColor: alpha(colors.text, 0.2) } : undefined}
-        activeStyle={props.onPress ? { transform: [{ scale: press.row }] } : undefined}
-        style={{
-          flex: 1, alignItems: "center", paddingTop: 14, paddingHorizontal: narrow() ? 9 : 12,
-          borderRadius: corner.group, borderCurve: "continuous", borderWidth: 1,
-          borderColor: m().away ? alpha(colors.text, 0.08) : alpha(colors.text, 0.1),
-          backgroundColor: m().away ? alpha(plate(), 0.5) : plate(),
-          ...(m().away ? {} : finish.node),
-          transitionProperty: "border-color, transform", transitionDuration: duration.settle, transitionTimingFunction: "ease-out",
-        }}
+        testID={`machine-${m().host}`}
+        role={props.onPress ? "button" : undefined}
+        accessibilityLabel={spoken()}
+        onPress={props.onPress}
+        onMouseEnter={() => props.onOver(true)}
+        onMouseLeave={() => props.onOver(false)}
+        hoverStyle={props.onPress ? rowHover() : undefined}
+        activeStyle={props.onPress ? rowPress() : undefined}
+        focusVisibleStyle={focusRing()}
+        style={{ flex: 1, marginVertical: 2, paddingLeft: 6, paddingRight: 12, gap: 8, justifyContent: "center", borderRadius: 10, borderCurve: "continuous", cursor: "default", transitionProperty: "background-color", transitionDuration: duration.quick }}
       >
-        <MachineArt kind={machineKind(m())} mood={m().away ? "offline" : busy() ? "working" : "idle"} height={ART} />
-        <View style={{ height: FACE + 4, marginTop: busy() && !m().away ? -8 : -4, marginBottom: busy() && !m().away ? 6 : 2, justifyContent: "center" }}>
-          <If when={busy() && !m().away} else={<Text style={{ fontSize: 12, color: colors.faint }}>{title()}</Text>}>
-            <Faces machine={m()} />
-          </If>
-        </View>
-        <View style={{ maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <View style={{ width: 7, height: 7, borderRadius: 3.5, flexShrink: 0, backgroundColor: statusColor(m().away ? "idle" : "online") }} />
-          <Text style={{ flexShrink: 1, minWidth: 0, numberOfLines: 1, fontSize: 13.5, lineHeight: 18, fontWeight: "600", color: m().away ? colors.muted : colors.text }}>{m().host}</Text>
-        </View>
-        <Text style={{ maxWidth: "100%", marginTop: 2, numberOfLines: 1, fontSize: 12, lineHeight: 16, color: colors.muted }}>{hardwareLine(m())}</Text>
-        <View style={{ flex: 1 }} />
-        <View style={{ alignSelf: "stretch", height: 21, marginBottom: 12, justifyContent: "center" }}>
-          <If when={!m().away} else={<Text style={{ textAlign: "center", fontSize: 11.5, color: colors.faint }}>{props.seen ? L(`Seen ${props.seen} ago`, `${props.seen}前在线`) : ""}</Text>}>
-            <View style={{ flexDirection: "row", gap: narrow() ? 7 : 10 }}>
-              <Usage label="CPU" pct={use().cpu} narrow={narrow()} />
-              <Usage label={L("Mem", "内存")} pct={use().mem} narrow={narrow()} />
-              <Usage label={L("Disk", "磁盘")} pct={use().disk} narrow={narrow()} />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <Port machine={m()} clock={props.clock} turn={props.turn} />
+          <MachineArt kind={machineKind(m())} height={27} tint={m().away ? colors.faint : colors.muted} />
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+              <Text style={{ flexShrink: 1, minWidth: 0, numberOfLines: 1, fontSize: touch ? 15 : 13.5, lineHeight: 18.5, fontWeight: "600", color: m().away ? colors.faint : colors.text }}>{m().host}</Text>
+              <If when={m().primary}><Text style={{ flexShrink: 0, fontSize: 11.5, lineHeight: 15, color: colors.faint }}>{L("Primary", "主控机")}</Text></If>
+            </View>
+            <Text style={{ numberOfLines: 1, fontSize: 11.5, lineHeight: 15, color: colors.faint }}>{hardwareLine(m())}</Text>
+          </View>
+          <Crew machine={m()} seen={props.seen} />
+          <If when={props.columns}>
+            <View style={{ flexDirection: "row", gap: 16, marginLeft: 16 }}>
+              <Each of={USAGE()} key={(u) => u.key}>{(u) => <If when={!m().away} else={<View style={COLUMN} />}><Meter pct={use()[u().key]} /></If>}</Each>
             </View>
           </If>
         </View>
+        <If when={!props.columns}>
+          {/* kept for an offline machine too: its line ends at the same height as the others' */}
+          <View style={{ flexDirection: "row", gap: 14, paddingLeft: 21, height: 21 }}>
+            <Each of={m().away ? [] : USAGE()} key={(u) => u.key}>{(u) => <Meter label={u().label} pct={use()[u().key]} />}</Each>
+          </View>
+        </If>
       </View>
-      <If when={m().primary}>
-        <View style={{ position: "absolute", top: 9, left: 9 }}><Badge label={L("Primary", "主控机")} variant="info" size="sm" /></View>
-      </If>
     </View>
   );
 }
@@ -188,93 +168,115 @@ function MachineCard(props: { machine: Machine; index: number; at: Point; width:
 /** How the app and the hub stand: `away` is a Worker that answers for a primary that does not. */
 type HubLink = "live" | "connecting" | "away";
 
-/** The hub, the machines and the lines between them. */
-function FleetMapView(props: { status: Status | null; link: HubLink; shown: boolean; logo: { dark: ImageAsset; light: ImageAsset }; since: (iso?: string) => string; onMachine: (host: string) => void }) {
+/** The light on a line: strokes of these lengths, all ending at its head, add up to a tail that thins out. */
+const TAIL = [[72, 0.14], [46, 0.22], [24, 0.4], [9, 0.9]] as const;
+
+/** The hub, the machines and the lines between them: the hub at the left of a wide map, above the machines on a narrow one. */
+function FleetMapView(props: { status: Status | null; link: HubLink; shown: boolean; logo: { dark: ImageAsset; light: ImageAsset }; since: (iso?: string) => string; over: string | null; onOver: (host: string, over: boolean) => void; onMachine: (host: string) => void }) {
   const width = signal(0);
   const machines = computed(() => machinesOf(props.status));
-  const total = computed(() => fleetTotals(props.status));
-  const wide = () => width() >= 620;
-  const pad = () => (wide() ? 20 : 10);
-  // by value: the map is laid out again when its width or the number of machines changes, not with every status
-  const size = computed(() => `${Math.round(width() - 2 * pad())}:${machines().length}`);
-  const map = computed(() => { const [w, n] = size().split(":").map(Number); return fleetMap(Math.max(0, w), n, TRUNK, CARD); });
-  const line = () => ink(isDark() ? 0.22 : 0.2);
-  const inMap = (p: Point): Point => ({ x: p.x + pad(), y: p.y });
-  /** The machines with agents at work, by value: every status brings new objects, and the dots would start again with each. */
+  const size = computed(() => machines().length);
+  const fan = computed(() => width() >= 760), columns = computed(() => width() >= 600);
+  const row = () => (columns() ? ROW : TALL_ROW);
+  const head = () => PAD + (fan() ? 0 : HUB_ROW) + (columns() ? HEAD : 0);
+  /** One or two machines take less room than the hub with its name beside them: they stand at its middle. */
+  const room = () => Math.max(size() * row(), fan() ? HUB_ROOM : size() ? 0 : row());
+  const middle = () => head() + room() / 2;
+  const top = () => middle() - (size() * row()) / 2;
+  /** Where the machines' rows start; a port sits 10 points in. */
+  const left = () => (fan() ? HUB + FAN : TRUNK) - 10;
+  const links = computed((): Link[] => Array.from({ length: size() }, (_, i) => {
+    const to = { x: left() + 4, y: top() + i * row() + (columns() ? row() / 2 : 31) };
+    return fan() ? fanLink({ x: (HUB + TILE) / 2 + 10, y: middle() }, to) : branchLink({ x: PAD + 20, y: PAD + 46 }, to);
+  }));
+  /** The machines with agents at work, by value: every status brings new objects, and the lights would start again with each. */
   const live = computed(() => (props.link === "live" ? machines().map((m, i) => (!m.away && workingOn(m) > 0 ? i : -1)).filter((i) => i >= 0).join(",") : ""));
-  const moving = computed(() => props.shown && !reduceMotion());
-  const pulses = computed(() => { const m = map(); return !moving() || live() === "" ? [] : live().split(",").map(Number).filter((i) => m.lines[i]).map((i) => ({ key: `${i}:${size()}`, i, line: m.lines[i].map(inMap) })); });
-  const draw = (cx: CanvasRenderingContext2D, area: { width: number; height: number }) => {
-    // a field of points, as an engineer's paper
-    cx.strokeStyle = alpha(colors.text, isDark() ? 0.085 : 0.075);
-    cx.lineWidth = 1.5;
+  const moving = computed(() => props.shown && !reduceMotion() && live() !== "");
+  const turns = computed(() => { const on = live() === "" ? [] : live().split(",").map(Number), t = turnsOf(on.length); return { duration: t.duration, at: new Map(on.map((i, k) => [i, t.turns[k]])) }; });
+  // One clock for every light and every ring, so a ring opens when its light arrives.
+  const clock = createAnimatedValue(0);
+  effect(() => {
+    if (!moving()) { clock.set(0); return; }
+    clock.keyframes([0, 1], { duration: turns().duration, iterations: "infinite", easing: "linear", frameRate: 60 });
+  });
+  /** The lines draw themselves from the hub once, as the page opens. */
+  const drawn = createAnimatedValue(reduceMotion() ? 1 : 0);
+  effect(() => { if (width() > 0 && size() > 0) drawn.timing(1, { duration: 720, easing: "easeInOut" }); });
+  const drawLines = (cx: CanvasRenderingContext2D) => {
+    const all = machines(), on = turns().at;
     cx.lineCap = "round";
-    cx.setLineDash([0.01, 22]);
-    cx.beginPath();
-    for (let y = 11; y < area.height; y += 22) { cx.moveTo((area.width / 2) % 22, y); cx.lineTo(area.width, y); }
-    cx.stroke();
-    const { lines } = map(), all = machines(), on = new Set(live().split(",").filter(Boolean).map(Number));
-    // the lines at rest first, so one with work on it stays whole where they share the trunk
-    for (const pass of ["away", "idle", "live"] as const) lines.forEach((l, i) => {
-      const kind = all[i]?.away ? "away" : on.has(i) ? "live" : "idle";
-      if (kind !== pass) return;
-      const p = l.map(inMap);
-      cx.strokeStyle = pass === "live" ? `color-mix(in srgb, ${colors.info} 55%, ${ground()})` : line();
-      cx.lineWidth = pass === "live" ? 1.75 : 1.5;
-      cx.setLineDash(pass === "away" ? [0.01, 6] : []);
-      cx.beginPath();
-      cx.moveTo(p[0].x, p[0].y);
-      for (let k = 1; k < p.length - 1; k++) cx.arcTo(p[k].x, p[k].y, p[k + 1].x, p[k + 1].y, Math.min(MAP.radius, Math.abs(p[k + 1].x - p[k].x + p[k + 1].y - p[k].y) / 2));
-      cx.lineTo(p[p.length - 1].x, p[p.length - 1].y);
-      cx.stroke();
-    });
-    cx.setLineDash([]);
+    // where lines share a stretch the strongest is drawn last: at rest, then at work, then the one pointed at
+    const rank = (i: number) => (all[i]?.host === props.over ? 2 : on.has(i) ? 1 : 0);
+    const order = links().map((_, i) => i).sort((a, b) => rank(a) - rank(b));
+    for (const i of order) {
+      const l = links()[i], m = all[i];
+      if (!m) continue;
+      const mine = props.over === m.host;
+      cx.strokeStyle = ink(mine ? 0.5 : m.away ? 0.2 : on.has(i) ? 0.2 : 0.13);
+      cx.lineWidth = 1.25;
+      if (m.away) { cx.setLineDash([0.01, 5]); cx.lineDashOffset = 0; cx.globalAlpha = drawn; }
+      else { cx.setLineDash([l.length, l.length + 8]); cx.lineDashOffset = drawn.interpolate({ inputRange: [0, 1], outputRange: [l.length + 1, 0] }); cx.globalAlpha = 1; }
+      cx.stroke(new Path2D(l.d));
+    }
   };
+  const drawLights = (cx: CanvasRenderingContext2D) => {
+    cx.lineWidth = 1.5;
+    cx.strokeStyle = colors.info;
+    for (const [i, t] of turns().at) {
+      const l = links()[i];
+      if (!l) continue;
+      const path = new Path2D(l.d), reach = l.length + TAIL[0][0];
+      for (const [len, strength] of TAIL) {
+        const gap = reach + 200, whole = 2 * len + gap;
+        cx.setLineDash([len, gap]);
+        // the head runs to the machine, then the tail follows it in
+        cx.lineDashOffset = clock.interpolate({ inputRange: [0, t.from, t.to, t.to + (t.to - t.from) * 0.3], outputRange: [whole, whole, whole - l.length, whole - reach], easing: "easeInOut" });
+        cx.globalAlpha = strength;
+        cx.stroke(path);
+      }
+    }
+  };
+  const layer = { position: "absolute", left: 0, top: 0, bottom: 0, pointerEvents: "none" } as const;
+  const state = () => (props.link === "live" ? L("Connected", "已连接") : props.link === "away" ? L("Primary offline", "主控机离线") : L("Connecting…", "连接中…"));
+  const Tile = () => (
+    <View style={{ width: fan() ? TILE : 40, height: fan() ? TILE : 40, flexShrink: 0, borderRadius: fan() ? 13 : 11, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: colors.light }}>
+      <Image src={isDark() ? props.logo.light : props.logo.dark} accessibilityLabel="" style={{ width: fan() ? 29 : 24, height: fan() ? 29 : 24 }} />
+    </View>
+  );
   return (
-    <View
-      testID="fleet-map"
-      onLayout={({ bounds }) => width.set(bounds.size.width)}
-      style={{
-        height: map().height + (machines().length ? 22 : 30), borderRadius: 20, borderCurve: "continuous", borderWidth: 1, borderColor: colors.border, overflow: "hidden",
-        backgroundColor: ground(),
-        ...finish.stage,
-      }}
-    >
+    <View testID="fleet-map" onLayout={({ bounds }) => width.set(bounds.size.width)} style={{ height: head() + room() + PAD, borderRadius: corner.group, borderCurve: "continuous", backgroundColor: plate(), overflow: "hidden" }}>
       <If when={width() > 0}>
-        <Canvas style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" }} draw={draw} />
-        <Each of={pulses()} key={(p) => p.key}>
-          {(p) => (
-            <>
-              <Pulse line={p().line} delay={(p().i * 430) % 1700} />
-              <Pulse line={p().line} delay={1500 + ((p().i * 430) % 1700)} back />
-            </>
-          )}
-        </Each>
-        <View style={{ position: "absolute", top: wide() ? 26 : 22, left: 0, right: 0, flexDirection: "row", alignItems: "center" }}>
-          <View style={{ flex: 1, flexDirection: wide() ? "row" : "column", justifyContent: "center", gap: wide() ? 20 : 8 }}>
-            <Figure testID="fleet-online" wide={wide()} value={count(total().online)} of={total().known > total().online ? `/${total().known}` : undefined} label={L(total().known === 1 ? "machine online" : "machines online", "机器在线")} />
-            <Figure testID="fleet-cores" wide={wide()} value={count(total().cores)} label={L("CPU cores", "CPU 核心")} />
-          </View>
-          <View style={{ width: wide() ? 120 : 96, alignItems: "center" }}>
-            <View style={{ width: HUB, height: HUB, borderRadius: 18, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: isDark() ? colors.light : colors.accentFill, ...finish.hub }}>
-              <Image src={isDark() ? props.logo.light : props.logo.dark} accessibilityLabel="" style={{ width: 38, height: 38 }} />
-            </View>
-            <Text style={{ marginTop: 13, fontSize: 15, lineHeight: 19, fontWeight: "600", color: colors.text }}>Noop</Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 17 }}>
-              <Indicator status={props.link === "live" ? "online" : "waiting"} />
-              <Text style={{ fontSize: 12, color: colors.muted }}>{props.link === "live" ? L("Connected", "已连接") : props.link === "away" ? L("Primary offline", "主控机离线") : L("Connecting…", "连接中…")}</Text>
+        <Canvas style={{ ...layer, width: left() + 6 }} draw={drawLines} />
+        <If when={moving()}><Canvas style={{ ...layer, width: left() + 6 }} draw={drawLights} /></If>
+        <If when={fan()} else={
+          <View style={{ position: "absolute", left: PAD, right: PAD, top: PAD, flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <Tile />
+            <View style={{ gap: 1 }}>
+              <Text style={{ fontSize: 13.5, lineHeight: 18.5, fontWeight: "600", color: colors.text }}>Noop</Text>
+              <Text style={{ fontSize: 11.5, lineHeight: 15, color: props.link === "live" ? colors.faint : colors.warn }}>{state()}</Text>
             </View>
           </View>
-          <View style={{ flex: 1, flexDirection: wide() ? "row" : "column", justifyContent: "center", gap: wide() ? 20 : 8 }}>
-            <Figure testID="fleet-working" wide={wide()} live={total().working > 0} value={count(total().working)} label={L(total().working === 1 ? "agent at work" : "agents at work", "Agent 在工作")} />
-            <Figure testID="fleet-done" wide={wide()} value={count(total().done)} label={L("tasks done", "任务已完成")} />
+        }>
+          {/* the tile's middle is the lines' start; its name hangs under it */}
+          <View style={{ position: "absolute", left: 0, width: HUB, top: middle() - TILE / 2, alignItems: "center" }}>
+            <Tile />
+            <Text style={{ marginTop: 9, fontSize: 13.5, lineHeight: 18.5, fontWeight: "600", color: colors.text }}>Noop</Text>
+            <Text style={{ fontSize: 11.5, lineHeight: 15, color: props.link === "live" ? colors.faint : colors.warn }}>{state()}</Text>
           </View>
+        </If>
+        <If when={columns() && size()}>
+          <View style={{ position: "absolute", top: top() - HEAD + 4, right: PAD - 4 + 12, flexDirection: "row", gap: 16 }}>
+            <Each of={USAGE()} key={(u) => u.key}>{(u) => <Text style={{ ...COLUMN, fontSize: 11, lineHeight: 15, color: colors.faint }}>{u().label}</Text>}</Each>
+          </View>
+        </If>
+        <View style={{ position: "absolute", top: top(), left: left() - 6, right: PAD - 4 }}>
+          <Each of={machines()} key={(m) => m.host}>
+            {(m, i) => (
+              <MachineRow machine={m()} index={i()} columns={columns()} clock={clock} turn={moving() ? turns().at.get(i()) : undefined} seen={props.since(m().seen)}
+                onOver={(on) => props.onOver(m().host, on)} onPress={m().away ? undefined : () => props.onMachine(m().host)} />
+            )}
+          </Each>
         </View>
-        <Each of={machines()} key={(m) => m.host}>
-          {(m, i) => (
-            <MachineCard machine={m()} index={i()} at={inMap(map().cards[i()] ?? { x: 0, y: 0 })} width={map().card.width} seen={props.since(m().seen)} onPress={m().away ? undefined : () => props.onMachine(m().host)} />
-          )}
-        </Each>
       </If>
     </View>
   );
@@ -282,17 +284,19 @@ function FleetMapView(props: { status: Status | null; link: HubLink; shown: bool
 
 function Panel(props: { title: string; note?: string; testID: string; children: JSX.Element }) {
   return (
-    <View testID={props.testID} style={{ flex: 1, minWidth: 0, gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8, paddingHorizontal: 4 }}>
-        <Text role="header" style={{ fontSize: 14, fontWeight: "600", color: colors.text }}>{props.title}</Text>
-        <Text style={{ fontSize: 12.5, color: colors.faint, fontVariant: ["tabular-nums"] }}>{props.note ?? ""}</Text>
+    <View testID={props.testID} style={{ paddingTop: 12, paddingBottom: 8, borderRadius: corner.group, borderCurve: "continuous", backgroundColor: plate() }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: PAD, paddingBottom: 6 }}>
+        <Text role="header" style={{ fontSize: 13, lineHeight: 18, fontWeight: "600", color: colors.text }}>{props.title}</Text>
+        <Text style={{ fontSize: 11.5, lineHeight: 15, color: colors.faint, fontVariant: ["tabular-nums"] }}>{props.note ?? ""}</Text>
       </View>
-      <View style={{ paddingVertical: 4, borderRadius: corner.group, borderCurve: "continuous", borderWidth: 1, borderColor: colors.border, backgroundColor: plate(), overflow: "hidden" }}>{props.children}</View>
+      {props.children}
     </View>
   );
 }
 
-const ACCOUNT_TONE = (state: string, active?: boolean) => state === "login" ? colors.danger : state === "cooldown" ? colors.pending : state === "off" ? alpha(colors.text, 0.16) : active ? colors.up : alpha(colors.up, 0.35);
+/** An account on one machine: filled where it is in use, a ring where it could be, red where it needs a sign-in, grey where it rests. */
+const accountDot = (state: string, active?: boolean) =>
+  state === "login" ? { backgroundColor: colors.danger } : state === "ok" ? (active ? { backgroundColor: colors.up } : { borderWidth: 1.25, borderColor: colors.up }) : { backgroundColor: alpha(colors.text, 0.16) };
 
 export function MachinesPage(props: {
   status: Status | null;
@@ -320,24 +324,42 @@ export function MachinesPage(props: {
       n("off") === a.on.length ? L("paused", "已暂停") : "",
     ].filter(Boolean).join(" · ");
   };
-  const row = { minHeight: touch ? 52 : 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, marginHorizontal: 4, borderRadius: corner.item } as const;
+  const total = computed(() => fleetTotals(props.status));
+  /** The machine pointed at, in the map or by one of its tasks: its line comes forward, and from the map its tasks stand out. */
+  const over = signal<{ host: string; map: boolean } | null>(null);
+  const point = (host: string, map: boolean, on: boolean) => { if (on) over.set({ host, map }); else if (over()?.host === host) over.set(null); };
+  const aside = (host: string) => { const o = over(); return !!o?.map && o.host !== host && working().some((t) => t.host === o.host); };
+  const headline = () => {
+    const { working: n, busy: b, online: m } = total();
+    if (!props.status) return L("Connecting…", "连接中…");
+    return n ? L(`${n} agent${n === 1 ? "" : "s"} at work on ${b} machine${b === 1 ? "" : "s"}`, `${n} 个 Agent 正在 ${b} 台机器上工作`) : m ? L(`${m} machine${m === 1 ? "" : "s"} ready for work`, `${m} 台机器空闲，随时可以开工`) : L("No machine is online", "没有机器在线");
+  };
+  const row = { flexDirection: "row", alignItems: "center", gap: 12, minHeight: touch ? 52 : 46, paddingHorizontal: 8, marginHorizontal: 6, borderRadius: 10, borderCurve: "continuous", cursor: "default", transitionProperty: "background-color", transitionDuration: duration.quick } as const;
+  const name = { fontSize: touch ? 15 : 13.5, lineHeight: 18.5, fontWeight: "500", numberOfLines: 1 } as const;
+  const meta = { fontSize: 11.5, lineHeight: 15, fontVariant: ["tabular-nums"] as ["tabular-nums"], numberOfLines: 1 } as const;
   return (
     <Scroll testID="machines" style={{ flex: 1 }}>
-      <View style={{ width: "100%", maxWidth: MAX_WIDTH, alignSelf: "center", paddingHorizontal: props.wide ? 28 : 12, paddingTop: props.wide ? 24 : 12, paddingBottom: 32, gap: 24 }}>
-        <FleetMapView status={props.status} link={props.status?.hub?.online === false ? "away" : props.connected ? "live" : "connecting"} shown={props.shown} logo={props.logo} since={props.since} onMachine={props.onMachine} />
-        <View style={{ flexDirection: props.wide ? "row" : "column", alignItems: props.wide ? "flex-start" : "stretch", gap: props.wide ? 16 : 24 }}>
+      <View style={{ width: "100%", maxWidth: MAX_WIDTH, alignSelf: "center", paddingHorizontal: props.wide ? 24 : 16, paddingTop: props.wide ? 22 : 16, paddingBottom: 32, gap: 16 }}>
+        <View testID="fleet-totals" style={{ gap: 5, paddingBottom: 2 }}>
+          <Text role="header" style={{ fontSize: props.wide ? 21 : 19, lineHeight: props.wide ? 29 : 26, fontWeight: "700", letterSpacing: -0.3, color: colors.text, fontVariant: ["tabular-nums"] }}>{headline()}</Text>
+          <Text style={{ fontSize: 12.5, lineHeight: 17, color: colors.faint, fontVariant: ["tabular-nums"] }}>
+            {[total().known > total().online ? L(`${total().online}/${total().known} online`, `${total().online}/${total().known} 台在线`) : "", total().cores ? L(`${count(total().cores)} CPU cores`, `${count(total().cores)} 个 CPU 核心`) : "", L(`${count(total().done)} tasks done`, `已完成 ${count(total().done)} 个任务`)].filter(Boolean).join(" · ")}
+          </Text>
+        </View>
+        <FleetMapView status={props.status} link={props.status?.hub?.online === false ? "away" : props.connected ? "live" : "connecting"} shown={props.shown} logo={props.logo} since={props.since} over={over()?.host ?? null} onOver={(host, on) => point(host, true, on)} onMachine={props.onMachine} />
+        <View style={{ flexDirection: props.wide ? "row" : "column", alignItems: props.wide ? "flex-start" : "stretch", gap: 16 }}>
           <View style={props.wide ? { flex: 3, minWidth: 0 } : undefined}>
             <Panel testID="fleet-tasks" title={L("Working now", "正在工作")} note={working().length ? String(working().length) : undefined}>
-              <If when={working().length} else={<Text style={{ paddingHorizontal: 16, paddingVertical: 12, fontSize: 13.5, color: colors.faint }}>{L("Everyone is free", "大家都空着")}</Text>}>
+              <If when={working().length} else={<Text style={{ paddingHorizontal: PAD, paddingVertical: 8, fontSize: 13.5, color: colors.faint }}>{L("Everyone is free", "大家都空着")}</Text>}>
                 <Each of={working()} key={(t) => t.id}>
                   {(t) => (
-                    <View role="button" testID={`working-${t().id}`} accessibilityLabel={`${t().id} ${t().title}`} onPress={() => props.onTask(t().id)} hoverStyle={hovered()} style={row}>
-                      <Portrait agent={t().agent} size={26} />
-                      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                        <Text style={{ fontSize: 13.5, lineHeight: 18, color: colors.text, numberOfLines: 1 }}>{t().title}</Text>
-                        <Text style={{ fontSize: 12, lineHeight: 16, color: colors.faint, numberOfLines: 1 }}>{[nameOf(t().agent), t().host].join(" · ")}</Text>
+                    <View role="button" testID={`working-${t().id}`} accessibilityLabel={`${t().id} ${t().title}`} onPress={() => props.onTask(t().id)} onMouseEnter={() => point(t().host, false, true)} onMouseLeave={() => point(t().host, false, false)}
+                      hoverStyle={rowHover()} activeStyle={rowPress()} focusVisibleStyle={focusRing()} style={{ ...row, opacity: aside(t().host) ? 0.35 : 1, transitionProperty: "background-color, opacity" }}>
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <Text style={{ ...name, color: colors.text }}>{t().title}</Text>
+                        <Text style={{ ...meta, color: colors.faint }}>{[nameOf(t().agent), t().host].join(" · ")}</Text>
                       </View>
-                      <Text style={{ flexShrink: 0, fontSize: 12, color: colors.faint, fontVariant: ["tabular-nums"] }}>{props.since(t().started)}</Text>
+                      <Text style={{ ...meta, flexShrink: 0, color: colors.faint }}>{props.since(t().started)}</Text>
                     </View>
                   )}
                 </Each>
@@ -350,13 +372,13 @@ export function MachinesPage(props: {
                 <Each of={accounts()} key={(a) => a.key}>
                   {(a) => (
                     <View testID={`fleet-account-${a().key}`} accessibilityLabel={`${props.accountTitle(a())}: ${accountNote(a())}`} style={row}>
-                      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                        <Text style={{ fontSize: 13.5, lineHeight: 18, color: colors.text, numberOfLines: 1 }}>{props.accountTitle(a())}</Text>
-                        <Text style={{ fontSize: 12, lineHeight: 16, color: colors.faint, numberOfLines: 1 }}>{[a().cli === "claude" ? "Claude" : a().cli === "codex" ? "Codex" : a().cli, accountNote(a())].filter(Boolean).join(" · ")}</Text>
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <Text style={{ ...name, color: colors.text }}>{props.accountTitle(a())}</Text>
+                        <Text style={{ ...meta, color: colors.faint }}>{[a().cli === "claude" ? "Claude" : a().cli === "codex" ? "Codex" : a().cli, accountNote(a())].filter(Boolean).join(" · ")}</Text>
                       </View>
-                      {/* a mark per machine, so an account that runs out somewhere shows where the row's text only counts */}
-                      <View style={{ flexShrink: 0, flexDirection: "row", gap: 3 }}>
-                        <Each of={a().on}>{(x) => <View style={{ width: 6, height: 16, borderRadius: 3, backgroundColor: ACCOUNT_TONE(x().state, x().active) }} />}</Each>
+                      {/* a dot per machine, so an account that runs out somewhere shows where the row's text only counts */}
+                      <View style={{ flexShrink: 0, flexDirection: "row", gap: 5 }}>
+                        <Each of={a().on}>{(x) => <View style={{ width: 7, height: 7, borderRadius: 3.5, ...accountDot(x().state, x().active) }} />}</Each>
                       </View>
                     </View>
                   )}

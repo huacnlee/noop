@@ -83,13 +83,14 @@ export function machinesOf(s: Status | null): Machine[] {
  *  only stands in for a list an older hub does not send. */
 export const workingOn = (h: HostInfo) => h.running?.length ?? h.busy ?? 0;
 
-/** The fleet in four numbers. */
-export function fleetTotals(s: Status | null): { online: number; known: number; cores: number; working: number; done: number } {
+/** The fleet in numbers: `working` tasks run on `busy` of its machines. */
+export function fleetTotals(s: Status | null): { online: number; known: number; cores: number; working: number; busy: number; done: number } {
   const all = machinesOf(s), on = all.filter((m) => !m.away);
   return {
     online: on.length, known: all.length,
     cores: on.reduce((n, h) => n + (h.stats?.cores ?? 0), 0),
     working: on.reduce((n, h) => n + workingOn(h), 0),
+    busy: on.filter((h) => workingOn(h) > 0).length,
     done: s?.tasks.done ?? 0,
   };
 }
@@ -110,60 +111,50 @@ export function fleetAccounts(hosts: HostInfo[]): FleetAccount[] {
   return [...out.values()].sort((a, b) => a.cli.localeCompare(b.cli));
 }
 
+/** The agents at work on a machine, each once however many tasks it has there, in the order the tasks are listed. */
+export const agentsOn = (h: HostInfo): string[] => [...new Set((h.running ?? []).map((t) => t.agent))];
+
 // ---------------------------------------------------------------- the map
 
 export type Point = { x: number; y: number };
-export type FleetMap = {
-  height: number;
-  card: { width: number; height: number };
-  /** Where each machine's card stands, in order. */
-  cards: Point[];
-  /** The line from the hub to the top of each card, as corner points. */
-  lines: Point[][];
-};
+/** A line of the map: SVG path data and its length in points. */
+export type Link = { d: string; length: number };
 
-/** The map's measures (points): a card's least and largest width, the gap between cards, and the room a line needs above a row. */
-export const MAP = { minCard: 144, maxCard: 212, gap: 14, row: 52, radius: 14 } as const;
-
-/**
- * Places `count` cards under a hub whose bottom is at (`width` / 2, `top`). One row while they fit; else rows of an even
- * number, never one, so the trunk to the lower rows runs down the gap in the middle. A short last row stands in the middle, and
- * when it has an odd number of cards the trunk meets its middle card from above.
- */
-export function fleetMap(width: number, count: number, top: number, cardHeight: number): FleetMap {
-  const fit = Math.max(1, Math.floor((width + MAP.gap) / (MAP.minCard + MAP.gap)));
-  const cols = count <= fit ? Math.max(1, count) : Math.max(2, fit - (fit % 2));
-  const cardWidth = Math.floor(Math.min(MAP.maxCard, (width - (cols - 1) * MAP.gap) / cols));
-  const mid = width / 2, cards: Point[] = [], lines: Point[][] = [];
-  for (let i = 0; i < count; i++) {
-    const row = Math.floor(i / cols), inRow = Math.min(cols, count - row * cols);
-    const left = mid - (inRow * cardWidth + (inRow - 1) * MAP.gap) / 2;
-    const x = left + (i % cols) * (cardWidth + MAP.gap), y = top + MAP.row + row * (cardHeight + MAP.row);
-    const end = { x: x + cardWidth / 2, y }, bus = y - MAP.row / 2;
-    cards.push({ x, y });
-    lines.push(Math.abs(end.x - mid) < 1 ? [{ x: mid, y: top }, { x: mid, y }] : [{ x: mid, y: top }, { x: mid, y: bus }, { x: end.x, y: bus }, end]);
+const n = (v: number) => String(Math.round(v * 100) / 100);
+/** The length of a cubic Bézier curve, close enough to move a light along it. */
+function curveLength(a: Point, b: Point, c: Point, d: Point): number {
+  let sum = 0, last = a;
+  for (let i = 1; i <= 32; i++) {
+    const t = i / 32, u = 1 - t, w = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+    const p = { x: w[0] * a.x + w[1] * b.x + w[2] * c.x + w[3] * d.x, y: w[0] * a.y + w[1] * b.y + w[2] * c.y + w[3] * d.y };
+    sum += Math.hypot(p.x - last.x, p.y - last.y);
+    last = p;
   }
-  const rows = Math.ceil(count / cols) || 0;
-  return { height: top + rows * (cardHeight + MAP.row), card: { width: cardWidth, height: cardHeight }, cards, lines };
+  return sum;
 }
 
-/** A line with its corners rounded, as points close enough to move along, each with its share of the way (0 to 1). */
-export function alongLine(line: Point[], radius: number = MAP.radius): { at: number; x: number; y: number }[] {
-  const pts: Point[] = [line[0]];
-  for (let i = 1; i < line.length - 1; i++) {
-    const [a, b, c] = [line[i - 1], line[i], line[i + 1]];
-    const len = (p: Point, q: Point) => Math.hypot(q.x - p.x, q.y - p.y);
-    const r = Math.min(radius, len(a, b) / 2, len(b, c) / 2);
-    const toward = (to: Point) => ({ x: b.x + ((to.x - b.x) / len(b, to)) * r, y: b.y + ((to.y - b.y) / len(b, to)) * r });
-    const from = toward(a), till = toward(c);
-    for (let k = 0; k <= 4; k++) { // the corner's quadratic curve, as the map draws it
-      const t = k / 4, u = 1 - t;
-      pts.push({ x: u * u * from.x + 2 * u * t * b.x + t * t * till.x, y: u * u * from.y + 2 * u * t * b.y + t * t * till.y });
-    }
-  }
-  pts.push(line[line.length - 1]);
-  const way = [0];
-  for (let i = 1; i < pts.length; i++) way.push(way[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
-  const total = way[way.length - 1] || 1;
-  return pts.map((p, i) => ({ at: way[i] / total, ...p })).filter((p, i, all) => i === 0 || p.at > all[i - 1].at);
+/** From the hub at the left to a machine at the right: it leaves and arrives level, so the lines open as a fan. */
+export function fanLink(from: Point, to: Point): Link {
+  const mid = (to.x - from.x) * 0.52, b = { x: from.x + mid, y: from.y }, c = { x: to.x - mid, y: to.y };
+  return { d: `M${n(from.x)} ${n(from.y)}C${n(b.x)} ${n(b.y)} ${n(c.x)} ${n(c.y)} ${n(to.x)} ${n(to.y)}`, length: curveLength(from, b, c, to) };
+}
+
+/** From the hub above, down a trunk they all share and off to a machine at its right, as a commit graph branches. */
+export function branchLink(from: Point, to: Point, radius = 14): Link {
+  const r = Math.min(radius, to.x - from.x, to.y - from.y), k = r * 0.5523;
+  const a = { x: from.x, y: to.y - r }, d = { x: from.x + r, y: to.y };
+  const b = { x: a.x, y: a.y + k }, c = { x: d.x - k, y: d.y };
+  return {
+    d: `M${n(from.x)} ${n(from.y)}V${n(a.y)}C${n(b.x)} ${n(b.y)} ${n(c.x)} ${n(c.y)} ${n(d.x)} ${n(d.y)}H${n(to.x)}`,
+    length: a.y - from.y + curveLength(a, b, c, d) + (to.x - d.x),
+  };
+}
+
+/** A light's way in the map's one clock, as shares of a turn: it sets out at `from` and arrives at `to`. */
+export type Turn = { from: number; to: number };
+/** One turn of the clock: the lights set out one after another, never as a volley, and the map rests before the next turn. */
+export function turnsOf(count: number): { duration: number; turns: Turn[] } {
+  const travel = 1300, apart = count > 6 ? 420 : 700, rest = 2200;
+  const duration = travel + Math.max(0, count - 1) * apart + rest;
+  return { duration, turns: Array.from({ length: count }, (_, i) => ({ from: (60 + i * apart) / duration, to: (60 + i * apart + travel) / duration })) };
 }
