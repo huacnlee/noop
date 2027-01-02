@@ -2770,7 +2770,9 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   const composerHeight = signal(0);
   const taskFocused = signal(false);
   const showActivity = signal(false);
-  const stateLabel = () => (t()!.state === "nohost" ? L(`Waiting for ${needsLabel(t()!.needs)}`, `等 ${needsLabel(t()!.needs)}`) : STATE_OF()[t()!.state ?? ""]?.[0] ?? t()!.state ?? "");
+  /** Done or Cancel was pressed here, and the hub has not ended the task yet. */
+  const ending = () => cancellable() && endingTasks().has(props.id);
+  const stateLabel = () => (ending() ? L("Working…", "处理中…") : t()!.state === "nohost" ? L(`Waiting for ${needsLabel(t()!.needs)}`, `等 ${needsLabel(t()!.needs)}`) : STATE_OF()[t()!.state ?? ""]?.[0] ?? t()!.state ?? "");
   // Once the title has scrolled under the page's bar, the bar carries it; back at the top, the head shows it again.
   const headPassed = signal(false);
   // Following the end, as the main chat does: the whole conversation arrives after the page opens.
@@ -2783,7 +2785,7 @@ function TaskDetail(props: { hub: Hub; id: string; wide: boolean; onFold?: (fold
   });
   cleanup(() => props.onFold?.(null));
   // Done and Cancel sit in the page's bar, with its other buttons; the state reads in the head, under the title.
-  const acts = computed(() => (!cancellable() ? null : endingTasks().has(props.id) ? "busy" : "open"));
+  const acts = computed(() => (!cancellable() ? null : ending() ? "busy" : "open"));
   effect(() => {
     const a = acts();
     untracked(() => props.onActions?.(a === null ? null : { busy: a === "busy", finish: () => void finish(), cancel: () => void cancel() }));
@@ -7908,14 +7910,12 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
     const { [prBarKey(r)]: _, ...rest } = m;
     return bar ? { ...rest, [prBarKey(r)]: bar } : rest;
   }) : null;
-  /** A task's Done and Cancel, as the bar's other small buttons. */
+  /** A task's Done and Cancel, as the bar's other small buttons. While it ends they stay, disabled: the task's state says so. */
   const TaskActButtons = (p: { acts: TaskActs }) => (
-    <If when={!p.acts.busy} else={<Text style={{ fontSize: 13, color: colors.muted, paddingHorizontal: 6 }}>{L("Working…", "处理中…")}</Text>}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: macHead() ? 4 : 6 }}>
-        <IconButton testID="finish-task" size={macHead() ? "sm" : undefined} label={L("Done", "完成")} icon="check" onPress={() => p.acts.finish()} />
-        <IconButton testID="cancel-task" size={macHead() ? "sm" : undefined} label={L("Cancel task", "取消任务")} icon="close" onPress={() => p.acts.cancel()} />
-      </View>
-    </If>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: macHead() ? 4 : 6 }}>
+      <IconButton testID="finish-task" size={macHead() ? "sm" : undefined} label={L("Done", "完成")} icon="check" disabled={p.acts.busy} onPress={() => p.acts.finish()} />
+      <IconButton testID="cancel-task" size={macHead() ? "sm" : undefined} label={L("Cancel task", "取消任务")} icon="close" disabled={p.acts.busy} onPress={() => p.acts.cancel()} />
+    </View>
   );
   /** The star of a task's page: every task has it, finished ones too. */
   const starOf = (r: Route): { on: boolean; press: () => void } | null => {
@@ -8935,7 +8935,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
   const backTitle = (r: Route | undefined) => (!r ? "" : r.name === "channel" ? L("Channel", "主会话") : r.name === "team" ? L("Settings", "设置") : r.name === "host" ? L("Machines", "机器") : r.name === "rules" ? L("Memory", "记忆") : r.name === "tasks" ? L("All tasks", "全部任务") : r.name === "reports" ? L("Reports", "报告") : titleOf(r));
   const below = (r: Route) => { const rs = nav.routes(); const i = rs.indexOf(r); return i > 0 ? rs[i - 1] : undefined; };
   /** A folded page's compact title in its bar: pressing it scrolls back to the head. Centered in two lines in a phone's system header. */
-  const FoldedTitle = (p: { folded: Folded; stacked?: boolean }) => (
+  const FoldedTitle = (p: { folded: Folded; stacked?: boolean; /** `stacked`: how many buttons end the header. */ buttons?: number }) => (
     <View
       testID="page-title-folded"
       role="button"
@@ -8943,9 +8943,10 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       onPress={() => p.folded.reveal()}
       style={p.stacked
         // Native header slots are measured at intrinsic width, so a percentage
-        // alone cannot constrain them. Reserve 80pt per side for bar controls
-        // and their margins, including when an iPad shows the sidebar.
-        ? { width: Math.max(0, chatRoom() - 160), minWidth: 0, alignItems: platform.os === "ios" ? "center" : "flex-start", overflow: "hidden" }
+        // alone cannot constrain them: a wider one runs under the bar's buttons.
+        // Reserve the back button and 44pt for each button at the end, with
+        // their margins, including when an iPad shows the sidebar.
+        ? { width: Math.max(0, chatRoom() - Math.max(160, 100 + 44 * (p.buttons ?? 1))), minWidth: 0, alignItems: platform.os === "ios" ? "center" : "flex-start", overflow: "hidden" }
         : { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}
     >
       <Text style={{ flexShrink: 1, minWidth: 0, maxWidth: "100%", fontSize: macHead() ? 14 : 16, fontWeight: "600", color: colors.text, numberOfLines: 1 }}>{p.folded.title}</Text>
@@ -9136,18 +9137,17 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             // iOS draws the bar's trailing buttons itself: the channel's gear, a task's Done and Cancel (a lone symbol would press only
             // the first view of headerRight, so a task page must not inherit the channel's gear)
             ios={route === CHANNEL ? { headerLeftSymbol: "sidebar.left", headerRightSymbol: "gearshape" }
-              // while it ends, headerRight says so
-              : (starOf(route) || actsOf(route)) && !actsOf(route)?.busy ? { headerRightItems: [
+              : starOf(route) || actsOf(route) ? { headerRightItems: [
                 ...(starOf(route) ? [{ key: "star-task", symbol: starOf(route)!.on ? "star.fill" : "star", label: starLabel(starOf(route)!.on), onPress: () => starOf(route)?.press() }] : []),
                 ...(actsOf(route) ? [
-                  { key: "finish-task", symbol: "checkmark", label: L("Done", "完成"), onPress: () => actsOf(route)?.finish() },
-                  { key: "cancel-task", symbol: "xmark", label: L("Cancel task", "取消任务"), onPress: () => actsOf(route)?.cancel() },
+                  { key: "finish-task", symbol: "checkmark", label: L("Done", "完成"), disabled: actsOf(route)!.busy, onPress: () => actsOf(route)?.finish() },
+                  { key: "cancel-task", symbol: "xmark", label: L("Cancel task", "取消任务"), disabled: actsOf(route)!.busy, onPress: () => actsOf(route)?.cancel() },
                 ] : []),
               ] }
               : prBarOf(route) ? { headerRightItems: prBarOf(route)!.items() } : undefined}
             headerTitle={
               // phones: a folded page's compact title replaces the system title until its head is back in sight
-              systemHeader && folded(route) ? <FoldedTitle folded={folded(route)!} stacked /> : prBarOf(route)?.title?.()
+              systemHeader && folded(route) ? <FoldedTitle folded={folded(route)!} stacked buttons={route === CHANNEL ? 1 : (starOf(route) ? 1 : 0) + (actsOf(route) ? 2 : 0)} /> : prBarOf(route)?.title?.()
             }
             headerRight={systemHeader && route === CHANNEL ? <View style={{ flexDirection: "row", alignItems: "center" }}><IconButton icon="sliders" label={L("Settings", "设置")} onPress={openTeam} testID="settings-top" /></View>
               : systemHeader && (starOf(route) || actsOf(route)) ? <View style={{ flexDirection: "row", alignItems: "center" }}><If when={starOf(route)}>{(s) => <StarButton star={s()} />}</If><If when={actsOf(route)}>{(a) => <TaskActButtons acts={a()} />}</If></View> : prBarOf(route)?.right()}

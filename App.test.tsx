@@ -1095,15 +1095,18 @@ describe("channel", () => {
     await app.waitFor("id:cancel-task");
     await app.press("id:cancel-task");
     await app.waitUntil(() => calls === 1);
-    await app.waitUntil(() => !app.shows("id:cancel-task"));
+    // they stay in the bar, disabled, and the task's state says why
+    await app.waitFor("text:Working…");
+    for (const id of ["id:finish-task", "id:cancel-task"]) await expect(app.press(id)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     await app.rightClick("text:截图检查 gallery >> nth=0");
     await expect(app.press("id:side-cancel-T-0007")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     await app.keyboard.press("escape");
     answer({ status: 503, body: {} });
-    await app.waitFor("id:cancel-task");
+    await app.waitUntil(() => !app.shows("text:Working…"));
+    await app.press("id:cancel-task >> nth=0");
+    await app.waitUntil(() => calls === 2);
     await app.wait(300);
-    expect(told).toEqual(["Cancel T-0007?", "Could not cancel T-0007"]);
-    expect(calls).toBe(1);
+    expect(told).toEqual(["Cancel T-0007?", "Could not cancel T-0007", "Cancel T-0007?"]);
   });
 
   test("Other instructions replies to the item from the composer", async () => {
