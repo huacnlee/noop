@@ -269,6 +269,8 @@ type Config = { url: string; token: string };
 const KEYS = { url: "hub.url", token: "hub.token", email: "hub.email", theme: "hub.theme", seen: "hub.lastSeen", notifyOff: "hub.notifyOff", draft: "hub.draft", channelsOpen: "hub.channelsOpen" };
 /** iOS and Android draw the pages' headers (title, back, swipe back); the desktops and the web show the app's. */
 const systemHeader = platform.os === "ios" || platform.os === "android";
+/** Room for the system's header (iOS 54, Android 64): what floats at the top stays clear of its buttons. */
+const SYSTEM_BAR = platform.os === "android" ? 64 : 54;
 const MONO = "monospace";
 
 
@@ -9105,7 +9107,9 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
             header={systemHeader ? undefined : <Bar route={route} />}
             // a PR's bar holds its number and a button too: a short way back
             headerBackTitle={route.name === "prs" && platform.os === "ios" ? "PRs" : backTitle(route)}
-            headerLeft={systemHeader && route === CHANNEL && !wide() ? <IconButton icon="menu" label={L("Menu", "菜单")} onPress={() => drawer.set(true)} /> : undefined}
+            // beside the chat the sidebar needs no button until it is hidden; then this is the only way back to it
+            headerLeft={systemHeader && route === CHANNEL && !(wide() && sidebarOpen())
+              ? <IconButton icon="menu" label={wide() ? L("Show sidebar", "显示侧栏") : L("Menu", "菜单")} onPress={() => (wide() ? setSidebarOpen(true) : drawer.set(true))} testID="sidebar-top" /> : undefined}
             // iOS draws the bar's trailing buttons itself: the channel's gear, a task's Done and Cancel (a lone symbol would press only
             // the first view of headerRight, so a task page must not inherit the channel's gear)
             ios={route === CHANNEL ? { headerLeftSymbol: "sidebar.left", headerRightSymbol: "gearshape" }
@@ -9196,7 +9200,7 @@ function Chat(props: { hub: Hub; openRef?: string | null; onConnection: () => vo
       </If>
       <If when={toast()}>
         {(t) => (
-          <Overlay style={{ top: touch ? safeArea().top + 8 : size.bar + 10, left: 0, right: 0, alignItems: "center", paddingHorizontal: 12, pointerEvents: "box-none" }}>
+          <Overlay testID="decision-overlay" style={{ top: (touch ? safeArea().top : 0) + (systemHeader ? SYSTEM_BAR : size.bar) + 10, left: 0, right: 0, alignItems: "center", paddingHorizontal: 12, pointerEvents: "box-none" }}>
             <ToastStack placement="topCenter" onCancel={() => toast.set(null)}
               motion={reduceMotion() ? { duration: 0 } : undefined}
               style={{ width: "100%", maxWidth: 520 }}>
