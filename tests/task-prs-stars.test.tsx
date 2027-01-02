@@ -28,6 +28,7 @@ const start = (o: { pr?: unknown; status?: unknown; star?: (r: { body?: string |
 test("a task starred on its page is listed in the sidebar at once, and leaves it when the star is taken back", async () => {
   const sent: unknown[] = [];
   const app = await start({ star: (r) => { sent.push(JSON.parse(r.body!)); return { body: { ok: true } }; } });
+  await app.waitFor("id:side-recent");
   await app.press("id:side-recent");
   await app.press("text:Fix the login page");
   await app.waitFor("id:star-task");
@@ -43,6 +44,7 @@ test("a star the hub did not take is taken back", async () => {
   const app = await start({ star: () => ({ status: 500, body: { error: "no" } }) });
   const said: string[] = [];
   app.onDialog((d) => { said.push(d.title ?? ""); return "OK"; });
+  await app.waitFor("id:side-recent");
   await app.press("id:side-recent");
   await app.press("text:Fix the login page");
   await app.waitFor("id:star-task");
@@ -54,6 +56,7 @@ test("a star the hub did not take is taken back", async () => {
 test("an older hub, which keeps no stars, offers none", async () => {
   const { stars: _, ...old } = empty;
   const app = await start({ status: old });
+  await app.waitFor("id:side-recent");
   await app.press("id:side-recent");
   await app.press("text:Fix the login page");
   await app.waitFor("id:task-title");
@@ -62,6 +65,7 @@ test("an older hub, which keeps no stars, offers none", async () => {
 
 test("a task's page lists its pull requests: the open one that names it, and the merged one it reported", async () => {
   const app = await start({});
+  await app.waitFor("id:side-recent");
   await app.press("id:side-recent");
   await app.press("text:Fix the login page");
   await app.waitFor("id:task-prs");
@@ -72,6 +76,7 @@ test("a task's page lists its pull requests: the open one that names it, and the
 test("a pull request shows the whole conversation of its task: the request, what was said, its files and the result", async () => {
   const app = await start({});
   await app.press("id:sidebar-prs");
+  await app.waitFor("text:Fix login");
   await app.press("text:Fix login");
   await app.press("id:pr-tab-chat");
   await app.waitFor("id:pr-chat-task-title");
@@ -87,6 +92,7 @@ test("a pull request's star is its task's: the press stars the task, and the lis
   const app = await start({ pr: { ...pr, linkedTasks: [{ id: "T-0009", title: "Review web#7", state: "active", agent: "reviewer" }, ...pr.linkedTasks] },
     star: (r) => { sent.push(JSON.parse(r.body!)); return { body: { ok: true } }; } });
   await app.press("id:sidebar-prs");
+  await app.waitFor("text:Fix login");
   await app.press("text:Fix login");
   await app.waitFor("id:pr-star");
   expect(app.shows("id:pr-row-star-7")).toBe(false);
@@ -116,6 +122,7 @@ test("a pull request without a task takes no star", async () => {
   const sent: unknown[] = [];
   const app = await start({ pr: { ...pr, linkedTasks: [] }, star: (r) => { sent.push(r); return { body: { ok: true } }; } });
   await app.press("id:sidebar-prs");
+  await app.waitFor("text:Fix login");
   await app.press("text:Fix login");
   await app.waitFor("id:pr-star");
   await app.press("id:pr-star").catch(() => {});

@@ -973,7 +973,7 @@ describe("channel", () => {
     const posts: { text: string; reply_to?: string }[] = [];
     const app = await open("./App.tsx", { storage: STORAGE, network: hub(posts), width: 1200, height: 800, platform: "macos" });
     await app.waitFor("id:opt-D-0001-B");
-    expect(app.shows("text:要不要升级依赖？")).toBe(true);
+    await app.waitFor("text:要不要升级依赖？"); // the sidebar loads on its own, after the conversation at times
     await app.press("id:opt-D-0001-B");
     // the sidebar's 待你决定 drops it the moment the answer is chosen, before it is even posted
     expect(app.shows("text:要不要升级依赖？")).toBe(false);
