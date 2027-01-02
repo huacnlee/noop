@@ -576,7 +576,7 @@ export function Input(props: {
 }): JSX.Element {
   return (
     <BaseInput
-      ref={props.inputRef}
+      ref={(r) => props.inputRef?.(r)}
       testID={props.testID}
       value={props.value}
       placeholder={props.placeholder}
@@ -661,7 +661,7 @@ export function SearchField(props: {
     >
       <Icon name="search" size={touch ? 18 : 15} tint={colors.faint} />
       <BaseInput
-        ref={props.inputRef}
+        ref={(r) => props.inputRef?.(r)}
         testID={props.testID}
         autoFocus={props.autoFocus}
         value={props.value}

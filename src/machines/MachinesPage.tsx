@@ -51,6 +51,8 @@ function Pulse(props: { line: Point[]; back?: boolean; delay: number }) {
   // the line's two ends fade, so a dot leaves one end and arrives at the other rather than blinking there
   t.keyframes([0, { offset: 0.72, value: 1 }, 1], { duration: 3200, delay: props.delay, iterations: "infinite", easing: "easeInOut", frameRate: 60 });
   const inputRange = stops.map((p) => p.at);
+  const xs = stops.map((p) => p.x);
+  const ys = stops.map((p) => p.y);
   const dot = props.back ? statusColor("done") : statusColor("running");
   return (
     <View
@@ -60,8 +62,8 @@ function Pulse(props: { line: Point[]; back?: boolean; delay: number }) {
         boxShadow: `0 0 8px ${alpha(dot, 0.7)}`,
         opacity: t.interpolate({ inputRange: [0, 0.06, 0.94, 1], outputRange: [0, 1, 1, 0] }),
         transform: [
-          { translateX: t.interpolate({ inputRange, outputRange: stops.map((p) => p.x) }) },
-          { translateY: t.interpolate({ inputRange, outputRange: stops.map((p) => p.y) }) },
+          { translateX: t.interpolate({ inputRange, outputRange: xs }) },
+          { translateY: t.interpolate({ inputRange, outputRange: ys }) },
         ],
       }}
     />

@@ -426,11 +426,21 @@ const AUTONOMY_LABELS = (): Record<string, string> => ({ onboarding: L("Onboardi
 export const autonomyLabel = (a: string) => AUTONOMY_LABELS()[a] ?? a;
 export const INTERVALS = ["15m", "30m", "1h", "2h", "6h", "1d"];
 const DAYS: Record<string, [string, string]> = { MON: ["Mon", "一"], TUE: ["Tue", "二"], WED: ["Wed", "三"], THU: ["Thu", "四"], FRI: ["Fri", "五"], SAT: ["Sat", "六"], SUN: ["Sun", "日"] };
+/** How a schedule of one unit, and of several, reads. */
+const EVERY = (): Record<string, [one: string, many: (n: string) => string]> => ({
+  m: [L("Every minute", "每分钟"), (n) => L(`Every ${n} min`, `每 ${n} 分钟`)],
+  h: [L("Hourly", "每小时"), (n) => L(`Every ${n} hours`, `每 ${n} 小时`)],
+  d: [L("Daily", "每天"), (n) => L(`Every ${n} days`, `每 ${n} 天`)],
+});
 /** A routine's schedule in words: "30m" → 每 30 分钟, "weekly FRI 17:00" → 每周五 17:00. */
 export function everyLabel(every: string): string {
   const e = every.trim();
   let m = e.match(/^(\d+)\s*([mhd])$/);
-  if (m) return m[1] === "1" ? { m: L("Every minute", "每分钟"), h: L("Hourly", "每小时"), d: L("Daily", "每天") }[m[2]]! : L(`Every ${m[1]} ${{ m: "min", h: "hours", d: "days" }[m[2]]}`, `每 ${m[1]} ${{ m: "分钟", h: "小时", d: "天" }[m[2]]}`);
+  if (m) {
+    const [, n = "", unit = ""] = m;
+    const [one, many] = EVERY()[unit]!;
+    return n === "1" ? one : many(n);
+  }
   if (e === "hourly") return L("Hourly", "每小时");
   if ((m = e.match(/^daily\s+(\d\d?:\d\d)$/))) return L(`Daily ${m[1]}`, `每天 ${m[1]}`);
   if ((m = e.match(/^weekdays\s+(\d\d?:\d\d)$/))) return L(`Weekdays ${m[1]}`, `工作日 ${m[1]}`);
@@ -445,8 +455,11 @@ export const intervalsWith = (every: string) => (INTERVALS.includes(every) ? INT
 /** The rules the primary reported, with the saved ones over them. A primary from before the app had the agent order
  *  reports `cli` as one name ("codex", "auto") and would save a list as "auto". `cli` is left out then, so the page
  *  hides the row until that primary updates. */
-const withSaved = <T extends { cli?: string[] }>(reported: T, saved: object | undefined): T =>
-  ({ ...reported, ...saved, ...(Array.isArray(reported.cli) ? {} : { cli: undefined }) });
+const withSaved = <T extends { cli?: string[] }>(reported: T, saved: object | undefined): T => {
+  // read through a record: nshs throws when one name is read as the list its type says
+  const raw = reported as unknown as Record<string, unknown>;
+  return { ...raw, ...saved, ...(Array.isArray(raw.cli) ? {} : { cli: undefined }) } as unknown as T;
+};
 
 /** The settings as the page shows them: what was saved (`current`) laid over what the primary last reported
  *  (`effective`). Through the cloud a save only updates `current` until the primary reports back, so every control
@@ -459,17 +472,19 @@ export function settingsShown(v: SettingsView): SettingsView {
     host?: { max_parallel?: number };
     media_days?: number;
     fleet?: { host_priority?: Record<string, number>; host_tags?: Record<string, string[]> };
-    slack?: Partial<SlackRules>;
-    discord?: Partial<DiscordRules>;
+    // untyped: an older app saved `cli` as one name, and nshs checks a value against its type as it is read
+    slack?: Record<string, unknown>;
+    discord?: Record<string, unknown>;
   };
   const e = v.effective;
   // a rule the primary knows; `cli` saved as one name (before the app had the setting) shows as the primary reads it
-  const savedRule = (rules: object) => ([k, x]: [string, unknown]) => k in rules && x !== undefined && x !== null && (k !== "cli" || Array.isArray(x));
+  const savedRules = (saved: Record<string, unknown>, rules: object) => Object.fromEntries(Object.entries(saved)
+    .filter(([k, x]) => k in rules && x !== undefined && x !== null && (k !== "cli" || Array.isArray(x))));
   const dsaved = current.discord ?? {};
-  const drules = e.discord && Object.fromEntries(Object.entries(dsaved).filter(savedRule(e.discord.rules)));
+  const drules = e.discord && savedRules(dsaved, e.discord.rules);
   const dstate = e.discord && typeof dsaved.enabled === "boolean" && dsaved.enabled !== e.discord.rules.enabled ? (dsaved.enabled ? "connecting" : "off") : e.discord?.state;
   const saved = current.slack ?? {};
-  const rules = e.slack && Object.fromEntries(Object.entries(saved).filter(savedRule(e.slack.rules)));
+  const rules = e.slack && savedRules(saved, e.slack.rules);
   // turned on or off but the primary hasn't answered yet: say so instead of the old state
   const state = e.slack && typeof saved.enabled === "boolean" && saved.enabled !== e.slack.rules.enabled
     ? (saved.enabled ? "connecting" : "off") : e.slack?.state;
@@ -566,7 +581,7 @@ export const BUILTIN_COMMANDS = (): CommandItem[] => [
 
 /** The owner's saved commands, as settings hold them (anything malformed is left out). */
 export function savedCommands(view: SettingsView | null): Command[] {
-  const list = (view?.current as { commands?: unknown } | undefined)?.commands;
+  const list = view?.current?.commands;
   return Array.isArray(list) ? list.filter((c): c is Command => !!c && typeof c.name === "string" && typeof c.text === "string" && !!c.name.trim()) : [];
 }
 
@@ -642,10 +657,10 @@ export function groupRules(lists: Record<string, DataFile[]>): RuleGroup[] {
   const md = (pre: string) => (lists[pre] ?? []).filter((f) => /\.md$/i.test(f.path));
   const day = (f: DataFile) => (f.updated ? dayKey(f.updated) : ""); // the file's own day, local like the chat
   const plain = (f: DataFile, title = stem(f.path)) => ({ path: f.path, title, detail: day(f) });
-  const agents = md("agents/")
-    .map((f) => f.path.match(/^agents\/([^/]+)\/(profile|memory)\.md$/i))
-    .filter((m): m is RegExpMatchArray => !!m)
-    .map((m) => ({ path: m[0], title: `${m[1]} · ${m[2].toLowerCase() === "profile" ? L("Profile", "档案") : L("Memory", "记忆")}`, detail: day(lists["agents/"]!.find((f) => f.path === m[0])!) }));
+  const agents = md("agents/").flatMap((f) => {
+    const m = f.path.match(/^agents\/([^/]+)\/(profile|memory)\.md$/i);
+    return m ? [{ path: f.path, title: `${m[1]} · ${m[2].toLowerCase() === "profile" ? L("Profile", "档案") : L("Memory", "记忆")}`, detail: day(f) }] : [];
+  });
   const memory = md("memory/").map((f) => plain(f, f.path.slice("memory/".length).replace(/\.md$/i, "")));
   const newest = (a: DataFile, b: DataFile) => ((b.updated ?? "") < (a.updated ?? "") ? -1 : (b.updated ?? "") > (a.updated ?? "") ? 1 : a.path < b.path ? 1 : -1);
   const decisions = [...md("decisions/closed/")].sort(newest).map((f) => plain(f));

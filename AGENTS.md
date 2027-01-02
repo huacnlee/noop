@@ -39,9 +39,14 @@ in an isolated checkout/copy; use `--channel direct` for desktop, Android and si
 This sets both the native metadata and Settings version. Store builds retain
 `dev.huacnlee.noop` and use `store-latest.json`; direct builds retain `dev.noop.app`
 and fetch the signed direct manifest via /api/updates/direct/latest.json. Legacy Store
-1.0.0 installations fetch the same Store package through the generic latest.json alias.
+1.0.0 installations fetch the same Store manifest through the generic latest.json alias.
 
-Store OTA packages require `NSH_STORE_PACKAGE_CERT` in release CI: a certificate
+Until nshs is released, every client is built with NSH's nightly and `--nshs`, and releases carry no OTA package:
+installed QuickJS clients read the same manifests and cannot run nshs code. Direct installs take the whole app (a
+sideloaded iOS app is reinstalled by hand); Store installs wait for the store, so a release reaches them only once it
+is submitted there.
+
+When OTA packages return, the Store ones need `NSH_STORE_PACKAGE_CERT` in release CI: a certificate
 for the existing release public key, certified by the existing root specifically
 for `dev.huacnlee.noop`. The direct-channel certificate only authorizes
 `dev.noop.app`; do not reuse it for Store packages. Obtain owner approval before
@@ -68,8 +73,8 @@ the demo with `app.screenshot` in `nsh test --target macos`). Run them with `/us
 Python `xattr` does not take the `-r` that packaging uses. Write the release's notes into a draft GitHub release
 (`gh release create vX.Y.Z --draft --notes-file …`) before tagging: the in-app update window shows them.
 
-1. Release from CI, not from a local NSH. The release workflow pins `NSH_REF`; the locally installed nightly CLI can be
-   ahead of it (on 2026-11-24 it had already moved `Speech` out of `nsh`, so a local `nsh package` failed). Tag
+1. Release from CI, not from a local NSH. The release workflow builds every client with NSH's nightly on nshs; the
+   locally installed nightly CLI can be ahead of it (on 2026-11-24 it had already moved `Speech` out of `nsh`, so a local `nsh package` failed). Tag
    `origin/main` as `vX.Y.Z` and push the tag; that release run's number is the build number of every client, higher
    than any build uploaded before. Download `noop-ios-store-unsigned.ipa` from the run (`gh run download`).
 2. Sign by hand. Use `$NOOP_STORE_SIGN_IDENTITY` (an `Apple Distribution: lei zhong (6K2XXVCSDD)` certificate in the

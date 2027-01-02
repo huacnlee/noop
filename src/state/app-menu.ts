@@ -140,7 +140,7 @@ export function appMenu(chat: MenuChat | null, app: MenuApp): MenuItem[] {
       ],
     },
   ];
-  return items.filter((i): i is MenuItem => !!i);
+  return items.flatMap((i) => (i ? [i] : []));
 }
 
 /** Sets the application menu on desktops, following `chat`, the app's state and the language. */

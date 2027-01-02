@@ -25,8 +25,12 @@ type Card = { id: string; kind: string; question: string; held: boolean; task?: 
 
 const MIN = 60_000;
 
+type Connection = { send: (data: string) => void; close: () => void };
+// Written out rather than `ReturnType<typeof createDemoHub>`: nshs then finds no `Date.now` in the function.
+type DemoHub = { handle: (method: string, url: string, body?: unknown) => Promise<Reply>; connect: (onFrame: Listener) => Connection; status: () => Status };
+
 /** A simulated hub: the Worker's owner API over in-memory state, plus a team that answers and works. */
-export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) {
+export function createDemoHub(opts: { now?: () => number; pace?: number } = {}): DemoHub {
   const now = opts.now ?? (() => Date.now());
   const pace = opts.pace ?? 1; // 0 in tests: the team answers at once
   const iso = (agoMin = 0) => new Date(now() - agoMin * MIN).toISOString();
@@ -1062,7 +1066,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
   }
 
   /** A connection like /api/stream?v=2: events and {"$status"} frames, "pong" to "ping". */
-  function connect(onFrame: Listener): { send: (data: string) => void; close: () => void } {
+  function connect(onFrame: Listener): Connection {
     ensure();
     listeners.add(onFrame);
     return { send: (data) => { if (data === "ping") onFrame("pong"); }, close: () => listeners.delete(onFrame) };
@@ -1073,7 +1077,7 @@ export function createDemoHub(opts: { now?: () => number; pace?: number } = {}) 
 
 // ---------------------------------------------------------------- the app's transport
 
-let shared: ReturnType<typeof createDemoHub> | null = null;
+let shared: DemoHub | null = null;
 const demoHub = () => (shared ??= createDemoHub());
 
 type Init = { method?: string; body?: unknown; headers?: unknown };
@@ -1082,7 +1086,7 @@ type Res = { ok: boolean; status: number; json(): Promise<any>; text(): Promise<
 
 /** `fetch`, except that demo addresses are answered by the in-app demo hub. */
 export async function hubFetch(url: string, init?: Init): Promise<Res> {
-  if (!isDemo(url)) return fetch(url, init as RequestInit) as unknown as Promise<Res>;
+  if (!isDemo(url)) return fetch(url, init as unknown as RequestInit) as unknown as Promise<Res>;
   let body: unknown;
   if (typeof init?.body === "string") { try { body = JSON.parse(init.body); } catch { body = undefined; } }
   const r = await demoHub().handle((init?.method ?? "GET").toUpperCase(), url.replace(/^https?:\/\/demo/i, ""), body);
@@ -1113,7 +1117,7 @@ export function openSocket(url: string): Socket {
     send: (data) => conn?.send(data),
     close: () => { if (s.readyState === 3) return; s.readyState = 3; conn?.close(); setTimeout(() => s.onclose?.(), 0); },
   };
-  let conn: ReturnType<ReturnType<typeof createDemoHub>["connect"]> | null = null;
+  let conn: Connection | null = null;
   setTimeout(() => {
     if (s.readyState === 3) return;
     conn = demoHub().connect((data) => setTimeout(() => s.readyState === 1 && s.onmessage?.({ data }), 0));

@@ -30,11 +30,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The NSH release Noop is packaged with: the repository variable NSH_VERSION (`v0.12.0`, `nightly`, or a commit to
-  # build from source), so switching needs no commit: `gh variable set NSH_VERSION -R huacnlee/noop -b v0.12.0`.
-  # A release tag reuses that release's prebuilt CLI and runtimes, so a release does not compile NSH.
-  # Every job resolves it the same way, so all client runtimes and the OTA package share one commit.
-  NSH_REF: ${{ vars.NSH_VERSION || 'nightly' }}
+  # Until nshs is released, every client is built with NSH's latest nightly and runs on nshs (`--nshs`), not QuickJS.
+  # Releases carry no OTA package: installed QuickJS clients read the same manifests and cannot run nshs code, and the
+  # nightly's runtime version does not tell the two apart. Direct installs take the whole app, and the stores update theirs.
+  NSH_REF: nightly
 
 defaults:
   run:
@@ -77,7 +76,7 @@ jobs:
           version=$(python3 -c 'import json; print(json.load(open("nsh.json"))["version"])')
           [ "$GITHUB_REF_TYPE" != tag ] || version="${GITHUB_REF_NAME#v}"
           python3 scripts/prepare-client-release.py --version "$version" --build "$GITHUB_RUN_NUMBER" --channel "$CHANNEL"
-          args=(--build "$GITHUB_RUN_NUMBER")
+          args=(--nshs --build "$GITHUB_RUN_NUMBER")
           [ "$GITHUB_REF_TYPE" != tag ] || args+=(--app-version "${GITHUB_REF_NAME#v}")
           # Settings › Version shows the release the app was built for.
           [ "$GITHUB_REF_TYPE" != tag ] || printf 'export const CLIENT_VERSION = "%s";\n' "${GITHUB_REF_NAME#v}" > src/state/version.ts
@@ -173,7 +172,7 @@ jobs:
       - name: Package and verify Intel macOS
         if: matrix.target == 'macos'
         run: |
-          args=(--build "$GITHUB_RUN_NUMBER")
+          args=(--nshs --build "$GITHUB_RUN_NUMBER")
           [ "$GITHUB_REF_TYPE" != tag ] || args+=(--app-version "${GITHUB_REF_NAME#v}")
           out="$RUNNER_TEMP/out-x86_64"
           mkdir -p release-intel
@@ -240,51 +239,37 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > "$notes"
           fi
           cat "$notes"
-      # OTA: the app's code as a package signed with the release key (certified by the root whose public key is in
-      # nsh.json). Installed apps on every platform, iOS and Android included, run it from their next launch when
-      # its build is newer than theirs and their NSH runtime is new enough; otherwise they take the whole app below.
-      # It has this run's build number, as the apps packaged above do, so only older installs pick it up.
-      - name: Sign OTA packages and write channel manifests
+      # The signed manifests installed apps check, without an OTA package (see NSH_REF). The Store one names no archive:
+      # the stores update their apps. It stays, because the installed Store apps ask for it.
+      - name: Write channel manifests
         env:
           NSH_PACKAGE_KEY: ${{ secrets.NSH_PACKAGE_KEY }}
-          NSH_PACKAGE_CERT: ${{ secrets.NSH_PACKAGE_CERT }}
           IOS_UPDATE_URL: ${{ vars.IOS_UPDATE_URL }}
-          NSH_STORE_PACKAGE_CERT: ${{ secrets.NSH_STORE_PACKAGE_CERT }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          printf 'export const CLIENT_VERSION = "%s";\n' "$version" > src/state/version.ts
           keys="$RUNNER_TEMP/keys"
           trap 'rm -rf "$keys"' EXIT
           (umask 077 && mkdir -p "$keys" && printf '%s\n' "$NSH_PACKAGE_KEY" > "$keys/release.secret")
-          printf '%s\n' "$NSH_PACKAGE_CERT" > "$keys/release.cert"
-          (nsh publish --key "$keys/release.secret" --cert "$keys/release.cert" \
-            --build "$GITHUB_RUN_NUMBER" --app-version "$version" -o "$GITHUB_WORKSPACE/release/noop-$version.nshpkg")
-          # The Store bundle ID needs its own root-certified package certificate.
-          test -n "$NSH_STORE_PACKAGE_CERT" || { echo "NSH_STORE_PACKAGE_CERT is required" >&2; exit 1; }
-          printf '%s\n' "$NSH_STORE_PACKAGE_CERT" > "$keys/store.cert"
           python3 scripts/prepare-client-release.py --version "$version" --build "$GITHUB_RUN_NUMBER" --channel store
-          (nsh publish --key "$keys/release.secret" --cert "$keys/store.cert" \
-            --build "$GITHUB_RUN_NUMBER" --app-version "$version" -o "$GITHUB_WORKSPACE/release/noop-store-$version.nshpkg")
-          nsh update-manifest --entry . --out "$RUNNER_TEMP/store-manifest" \
-            --package "release/noop-store-$version.nshpkg" --key "$keys/release.secret" \
+          nsh update-manifest --entry . --out "$RUNNER_TEMP/store-manifest" --key "$keys/release.secret" \
             --link "ios=https://apps.apple.com/app/id6835723652"
           mv "$RUNNER_TEMP/store-manifest/latest.json" release/store-latest.json
           # NSH resolves the detached signature as latest.json.sig next to any manifest URL.
           mv "$RUNNER_TEMP/store-manifest/latest.json.sig" release/latest.json.sig
           python3 scripts/prepare-client-release.py --version "$version" --build "$GITHUB_RUN_NUMBER" --channel direct
 
-          # iOS offers a shell update only after a real App Store / TestFlight destination is configured.
-          links=()
+          # A sideloaded iOS app cannot update itself: it links to the release, whose IPA the user signs and installs
+          # again, until a real App Store / TestFlight destination is configured.
+          ios="https://github.com/$GITHUB_REPOSITORY/releases/latest"
           if [[ -n "$IOS_UPDATE_URL" ]]; then
             case "$IOS_UPDATE_URL" in
-              https://apps.apple.com/*|https://testflight.apple.com/join/*) links+=(--link "ios=$IOS_UPDATE_URL") ;;
+              https://apps.apple.com/*|https://testflight.apple.com/join/*) ios="$IOS_UPDATE_URL" ;;
               *) echo "IOS_UPDATE_URL must be an App Store or TestFlight HTTPS URL" >&2; exit 1 ;;
             esac
           fi
           nsh update-manifest release/noop-"$version"-*.tar.gz release/noop-"$version"-*.zip --entry . --out "$RUNNER_TEMP/direct-manifest" --key "$RUNNER_TEMP/keys/release.secret" \
             --notes "$RUNNER_TEMP/notes.md" \
-            --package release/noop-"$version".nshpkg \
-            --link "android=https://github.com/$GITHUB_REPOSITORY/releases/latest/download/noop-android.apk" "${links[@]}"
+            --link "android=https://github.com/$GITHUB_REPOSITORY/releases/latest/download/noop-android.apk" --link "ios=$ios"
           mv "$RUNNER_TEMP/direct-manifest/latest.json" release/direct-latest.json
           mv "$RUNNER_TEMP/direct-manifest/latest.json.sig" release/direct-latest.json.sig
           cp release/store-latest.json release/latest.json

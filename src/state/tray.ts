@@ -19,7 +19,7 @@ export function trayMenu(chat: TrayChat | null, show: () => void): { tooltip: st
     { type: "separator" },
     { role: "quit", label: L("Quit Noop", "退出 Noop") },
   ];
-  return { tooltip: n > 0 ? `Noop · ${waiting}` : "Noop", menu: items.filter((i): i is MenuItem => !!i) };
+  return { tooltip: n > 0 ? `Noop · ${waiting}` : "Noop", menu: items.flatMap((i) => (i ? [i] : [])) };
 }
 
 /** Shows the tray icon on desktops, following `chat` and the language. On macOS a click opens the menu, as menu bar

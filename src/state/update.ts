@@ -1,7 +1,8 @@
 // OTA downloads quietly; optional shell downloads start only on request. Nothing interrupts the user.
 // No UI or I/O of its own: nsh/updater is passed in.
 //
-// A release ships two ways. A signed package (.nshpkg) carries only the app's TSX and reaches every installed app,
+// A release can ship two ways (none carries a package while the clients are built on nshs, see release.yml).
+// A signed package (.nshpkg) carries only the app's TSX and reaches every installed app,
 // iOS and Android included, with no store build: it is downloaded and verified in the background and runs from the
 // next launch on, so on a phone the update is silent. Only a release that needs a newer NSH runtime than the
 // installed app has needs a whole app. When the package already covers the code, the shell is an optional update.
@@ -32,7 +33,7 @@ export type UpdateState =
   | { kind: "ready"; version: string; package?: true }
   /** A package downloaded where the app cannot restart itself: it runs from the next launch, nothing to press. */
   | { kind: "staged"; version: string }
-  /** The app cannot replace itself (Android, a system package): the owner gets it from the link. */
+  /** The app cannot replace itself (a phone, a system package): the owner gets it from the link. */
   | { kind: "link"; version: string; url: string }
   | { kind: "installing"; version: string }
   | { kind: "failed"; version: string; message: string; package?: true };
@@ -46,8 +47,9 @@ export type ShellUpdateState = { version: string; url: string; canInstall: boole
 export type UpdateOptions = {
   onShell?: (state: ShellUpdateState | null) => void;
   /**
-   * False where the shell is never offered: on iOS the App Store build lags behind a release (it may still be in
-   * review), so the app only takes the code by OTA and the store updates the shell on its own.
+   * False where a new app is never offered: the App Store build for iOS lags behind a release (it may still be in
+   * review), and the store updates it on its own. The direct downloads say that a new version is out and where to get it
+   * on a phone.
    */
   offerShell?: boolean;
 };
@@ -127,13 +129,8 @@ export function createUpdates(api: UpdaterApi, onChange: (state: UpdateState) =>
         set(packageState ?? { kind: "none" });
         return;
       }
-      // Phones (no in-app restart) never send the owner to a store: the store lags behind releases and code arrives
-      // by OTA. A shell the app cannot install itself is the optional update next to the shell's version in Settings.
-      if (!found.canInstall && api.packages && !api.packages.restart) {
-        offer(found);
-        return;
-      }
       setShell(null);
+      if (!offerShell) return;
       if (!found.canInstall) return set({ kind: "link", version: found.version, url: found.url });
       if (state.kind === "ready" && state.version === found.version) return;
       downloading = true;
@@ -196,9 +193,10 @@ export function createUpdates(api: UpdaterApi, onChange: (state: UpdateState) =>
 
   /** Exits this run when it works; a failure leaves the app as it was, and the same download can be tried again. */
   async function install() {
-    if (busy || (state.kind !== "ready" && state.kind !== "failed")) return;
-    const { version } = state;
-    const restart = state.package ? api.packages?.restart : null;
+    const held = state.kind === "ready" || state.kind === "failed" ? state : null;
+    if (busy || !held) return;
+    const { version } = held;
+    const restart = held.package ? api.packages?.restart : null;
     set({ kind: "installing", version });
     try {
       await (restart ? restart() : api.install());
@@ -211,15 +209,11 @@ export function createUpdates(api: UpdaterApi, onChange: (state: UpdateState) =>
 }
 
 /** `nsh/updater`'s `shellInfo()`: the installed app (its shell) and the NSH runtime built into it. */
-export type ShellInfo = { version: string | null; build: number | null; nshVersion: string; packages: boolean };
+export type ShellInfo = { version?: string | null; build?: number | null; nshVersion: string; packages: boolean };
 
-/**
- * The shell's line in the version list. `info` undefined: the runtime predates `shellInfo`, which says nothing about
- * whether it takes packages (shells from 0.2.1 do), so there is no line.
- */
-export function shellLine(info: ShellInfo | undefined, os: string): { text: string; tone: "ok" | "bad" } | null {
+/** The shell's line in the version list. */
+export function shellLine(info: ShellInfo, os: string): { text: string; tone: "ok" | "bad" } | null {
   const phone = os === "ios" || os === "android";
-  if (!info) return null;
   if (phone && !info.packages) return { text: "no-packages", tone: "bad" };
   return { text: `${info.version ?? "dev"}${info.build != null ? ` (${info.build})` : ""} · NSH ${info.nshVersion}`, tone: "ok" };
 }

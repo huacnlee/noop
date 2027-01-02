@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Package a released version of Noop for the Mac App Store and upload it with `nsh publish macos`.
 #
-# Run on a Mac that has the signing identities and an NSH CLI with `--format pkg` (nightly after 2026-12-01):
+# Run on a Mac that has the signing identities and NSH's nightly CLI (`nsh upgrade nightly`), which the
+# other clients of a release are built with too:
 #
 #   NOOP_MAS_SIGN="Apple Distribution: …" \
 #   NOOP_MAS_INSTALLER_SIGN="3rd Party Mac Developer Installer: …" \
@@ -40,7 +41,7 @@ cd "$work/noop"
 # The Store channel: the App Store bundle ID and the sandbox the Mac App Store requires.
 python3 scripts/prepare-client-release.py --version "$version" --build "$build" --channel store
 if [ -n "${NOOP_STORE:-}" ]; then rm -rf store && cp -R "$NOOP_STORE" store; fi
-nsh package --target macos --arch universal --format pkg --build "$build" --app-version "$version" \
+nsh package --nshs --target macos --arch universal --format pkg --build "$build" --app-version "$version" \
   --sign "$NOOP_MAS_SIGN" --profile "$NOOP_MAS_PROFILE" --installer-sign "$NOOP_MAS_INSTALLER_SIGN" \
   -o "$work/out"
 pkg="$work/out/Noop.pkg"

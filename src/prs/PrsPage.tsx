@@ -1204,7 +1204,7 @@ export function PrsPage(props: {
           fill
           accessibilityLabel={L("Filter pull requests", "筛选 PR")}
           value={filter()}
-          onChange={pickFilter}
+          onChange={(v) => pickFilter(v as PrFilter)}
           options={[
             { value: "ready", label: L("Ready", "可合并"), count: counts().ready, testID: "prs-filter-ready" },
             { value: "conflicts", label: L("Conflicts", "冲突"), count: counts().conflicts, testID: "prs-filter-conflicts" },
@@ -1625,7 +1625,7 @@ export function PrsPage(props: {
       const merges = mergeActions().map(item);
       if (picksMethod()) merges.push({
         label: L("Merge method", "合并方式"), symbol: "arrow.triangle.merge",
-        submenu: pr().allowedMethods.map((m): MenuItem => ({ label: mergeMethodLabel(m), checked: mergeMethod() === m, onSelect: () => mergeMethod.set(m) })),
+        submenu: [...pr().allowedMethods.map((m): MenuItem => ({ label: mergeMethodLabel(m), checked: mergeMethod() === m, onSelect: () => mergeMethod.set(m) }))],
       });
       return [
         ...merges,
@@ -2137,7 +2137,7 @@ export function PrsPage(props: {
                 fill
                 accessibilityLabel={L("PR detail sections", "PR 详情分区")}
                 value={detailTab()}
-                onChange={detailTab.set}
+                onChange={(v) => detailTab.set(v as "overview" | "chat" | "details")}
                 options={[
                   { value: "overview", label: L("Overview", "详情"), count: discussions().length || undefined, testID: "pr-tab-overview" },
                   { value: "chat", label: L("Chat", "会话"), count: chatMessages().length || undefined, testID: "pr-tab-chat" },

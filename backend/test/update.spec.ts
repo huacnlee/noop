@@ -200,9 +200,6 @@ test("shell line: version, build and NSH; a phone shell without packages says to
   const info = { version: "0.2.1", build: 35, nshVersion: "0.4.0", packages: true };
   expect(shellLine(info, "ios")).toEqual({ text: "0.2.1 (35) · NSH 0.4.0", tone: "ok" });
   expect(shellLine({ ...info, version: null, build: null, packages: false }, "linux")).toEqual({ text: "dev · NSH 0.4.0", tone: "ok" });
-  // a runtime without shellInfo says nothing either way
-  expect(shellLine(undefined, "ios")).toBeNull();
-  expect(shellLine(undefined, "macos")).toBeNull();
   expect(shellLine({ ...info, packages: false }, "android")).toEqual({ text: "no-packages", tone: "bad" });
 });
 
@@ -214,12 +211,13 @@ test("a failed shell check preserves the verified OTA for the next launch", asyn
   expect(t.calls).toEqual(["pkg-check", "pkg-download"]);
 });
 
-test("on a phone a shell the app cannot install is never a store link in the sidebar", async () => {
+test("with no package, a direct download on a phone links to the new version and does not call itself the latest", async () => {
   const t = withPackages(null, false);
-  t.api.check = async () => ({ ...update, canInstall: false, url: "https://apps.apple.com/app/id123" });
-  await t.updates.check();
-  expect(t.shell()).toMatchObject({ phase: "available", version: "1.2.0" });
-  expect(t.states).toEqual([]);
+  t.api.check = async () => ({ ...update, canInstall: false, url: "https://example.com/releases/latest" });
+  expect(await t.updates.checkNow()).toBe("shell");
+  expect(t.last()).toEqual({ kind: "link", version: "1.2.0", url: "https://example.com/releases/latest" });
+  expect(t.shells).toEqual([]);
+  expect(t.calls).toEqual(["pkg-check"]);
 });
 
 test("the owner's case: OTA ready while a newer shell exists restarts into the OTA, and check now says it is downloaded", async () => {
