@@ -1,16 +1,16 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeDoc } from "../src/core";
 
-test("metrics attribute retained rejected tasks to their recorded disposition", () => {
+test("metrics and the learning digest attribute only confirmed proposal choices to the owner", () => {
   const root = mkdtempSync(join(tmpdir(), "noop-rejected-metrics-"));
   const data = join(root, "data");
   const rejected = (id: string, meta: Record<string, string>) =>
-    writeDoc(join(data, "tasks", "rejected", id + ".md"), { id, created: "2000-01-01T00:00:00Z", ...meta }, "");
-  const batch = (id: string, items: string, answer: string, answered_by: string) =>
-    writeDoc(join(data, "decisions", "closed", id + ".md"), { id, kind: "proposals", items, answer, answered_by }, "");
+    writeDoc(join(data, "tasks", "rejected", id + ".md"), { id, agent: "lead", title: `proposal ${id}`, created: "2000-01-01T00:00:00Z", ...meta }, "");
+  const batch = (id: string, items: string, answer: string, answered_by: string, answered = "2000-01-02T00:00:00Z") =>
+    writeDoc(join(data, "decisions", "closed", id + ".md"), { id, kind: "proposals", items, answer, answered_by, answered }, "");
 
   try {
     batch("P-1", "T-3", "NONE: later", "owner(cli@mac)");
@@ -47,6 +47,22 @@ test("metrics attribute retained rejected tasks to their recorded disposition", 
       scope: "all_retained_records", system_superseded: 3, system_unrunnable: 1, cancelled: 1,
       owner_batch_none: 1, owner_batch_unselected: 1, unclassified: 9,
     });
+
+    // Only the reply crosses the digest checkpoint. A previously learned batch must stay out.
+    batch("P-old", "T-old", "none", "owner(chat)", "2000-01-01T10:00:00Z");
+    rejected("T-old", { approval: "rejected:P-old" });
+    const dir = join(root, "learn");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ __hub_since: "2000-01-01T12:00:00Z" }));
+    const learn = Bun.spawnSync([process.execPath, "src/cli.ts", "learn", "--dry"], {
+      env: { ...process.env, HOME: root, NOOP_HOME: root, HUB_DATA: data, HUB_SYNC: "local" },
+    });
+    expect(learn.exitCode).toBe(0);
+    const digest = readFileSync(join(dir, readdirSync(dir).find((f) => f.startsWith("digest-"))!), "utf8");
+    expect(digest.split("\n").filter((line) => line.startsWith("- [hub-"))).toEqual([
+      "- [hub-rejected] owner declined proposed task: proposal T-3 (lead)",
+      "- [hub-unselected] owner left proposed task unselected: proposal T-4 (lead)",
+    ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

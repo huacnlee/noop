@@ -34,7 +34,7 @@ export function refAgeMinutes(root = CODE): number | null {
   return null;
 }
 
-function rejectedTaskReason(task: Record<string, string>, batches: Map<string, Record<string, string>>) {
+export function rejectedTaskReason(task: Record<string, string>, batches: Map<string, Record<string, string>>) {
   if (task.cancelled) return "cancelled";
   if (task.approval === "superseded:unrunnable") return "system_unrunnable";
   // `superseded:resolved` is the framework's own retirement value (rules.ts retires an open memory-budget card), so
