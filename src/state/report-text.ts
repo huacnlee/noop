@@ -19,18 +19,20 @@ function weight(text: string): number {
 /** The sentences of a line. None ends inside brackets, quotes, code, bold text or a link. */
 function sentences(line: string): string[] {
   const out: string[] = [];
-  let from = 0, depth = 0, code = false, bold = false;
+  let from = 0, depth = 0, code = false, bold = false, italic = false;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
     if (c === "`") { code = !code; continue; }
     if (code) continue;
     if (c === "*" && line[i + 1] === "*") { bold = !bold; i++; continue; }
+    // "*" opens emphasis before a word and closes it after one; "3 * 4" does neither
+    if (c === "*" && (italic ? /\S/.test(line[i - 1] ?? "") : /\S/.test(line[i + 1] ?? "") && line.includes("*", i + 2))) { italic = !italic; continue; }
     if ("([（【「『“《".includes(c)) { depth++; continue; }
     if (")]）】」』”》".includes(c)) { depth = Math.max(0, depth - 1); continue; }
-    if (depth || bold) continue;
+    if (depth || bold || italic) continue;
     // a full stop in Latin text ends a sentence only after a word of three letters or a digit: not "e.g. X", "vs. Y"
     const ends = "。！？".includes(c) ? !"。！？".includes(line[i + 1] ?? "")
-      : ".!?".includes(c) && /^\s+[A-Z]/.test(line.slice(i + 1, i + 6)) && /(?:[A-Za-z]{3}|\d|[)\]`])$/.test(line.slice(0, i));
+      : ".!?".includes(c) && /^\s+[A-Z]/.test(line.slice(i + 1, i + 6)) && /(?:[A-Za-z]{3}|\d|[)\]`])$/.test(line.slice(Math.max(0, i - 3), i));
     if (!ends) continue;
     out.push(line.slice(from, i + 1).trim());
     from = i + 1;

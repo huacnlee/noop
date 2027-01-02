@@ -19,6 +19,8 @@ test("English breaks after a sentence, not after an abbreviation or inside a lin
   const parts = reportText(text).split("\n\n");
   expect(parts.length).toBe(3);
   expect(parts.join(" ")).toBe(text);
+  const quoted = `*${text}*`;
+  expect(reportText(quoted)).toBe(quoted); // no break inside emphasis
 });
 
 test("the line above a report is its task's title: bold, or left out where the page shows it", () => {
