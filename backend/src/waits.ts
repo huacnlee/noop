@@ -146,9 +146,12 @@ export function answersFollowUp(body: string): boolean {
 /** The line in the run section of a run that ended at the work limit and will resume (cli.ts). */
 export const CHECKPOINT_NOTE = "Checkpoint: the work limit ended this run.";
 
+/** Whether two texts differ in spacing only: a task file's meta keeps a text on one line, a run's result has breaks. */
+export const sameWords = (a = "", b = "") => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
+
 /** Re-parked on the same thing after a wake: nothing changed, so it is not news for the owner's channel. */
 export const sameWaitAgain = (meta: { resumed?: string; waiting_on?: string; wakes?: string }, waitingOn: string | undefined) =>
-  meta.resumed === "yes" && (meta.waiting_on ?? "").trim() !== "" && (meta.waiting_on ?? "").trim() === (waitingOn ?? "").trim();
+  meta.resumed === "yes" && (meta.waiting_on ?? "").trim() !== "" && sameWords(meta.waiting_on, waitingOn);
 
 /** Capabilities only a specific machine has: a followup that needs one is a check the fleet can still run elsewhere. */
 export const VERIFY_CAP = /^(os:macos|os:windows|windows-vm|ios|android)$/;

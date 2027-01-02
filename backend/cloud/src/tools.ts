@@ -137,6 +137,10 @@ export function discussionsOf(body: string): Discussion[] {
   });
 }
 
+/** An agent's text as a run section of a task file holds it: lines after the first are indented by two spaces, so none
+ *  of them can read as a heading or a note of the daemon, and `parseTaskBody` knows where the text ends. */
+export const runText = (text: string): string => text.trim().replace(/\n/g, "\n  ");
+
 export function parseTaskBody(title: string | undefined, body: string) {
   // the owner's words (a quote) or the task's own first paragraph; daemon notes ("Requeued after ...") are not the request
   // (new requeues keep their note in meta.requeue_note; older bodies still carry "> Requeued ..." / "> Attempt N failed" quotes)
@@ -144,8 +148,8 @@ export function parseTaskBody(title: string | undefined, body: string) {
   const own = body.split("\n## ")[0].split(/\n\n+/).filter((p) => !NOTE.test(p.trim()));
   const quote = own.join("\n\n").match(/(^|\n)> [\s\S]*?(?=\n\n[^>]|$)/)?.[0];
   const request = (quote ?? (own.join("\n\n") || title || "")).replace(/^> ?/gm, "").trim().slice(0, 1200);
-  const runs = [...body.matchAll(/## Run (\S+) · (\S+) · (\S+)\n\*\*(\w+)\*\* — ([^\n]*)/g)]
-    .map((r) => ({ ts: r[1], host: r[2], cli: r[3], status: r[4], summary: r[5] })).slice(-5);
+  const runs = [...body.matchAll(/## Run (\S+) · (\S+) · (\S+)\n\*\*(\w+)\*\* — ([^\n]*(?:\n {2}[^\n]*)*)/g)]
+    .map((r) => ({ ts: r[1], host: r[2], cli: r[3], status: r[4], summary: r[5].replace(/\n {2}/g, "\n").trim() })).slice(-5);
   return { request, runs };
 }
 
