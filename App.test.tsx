@@ -2152,6 +2152,22 @@ describe("images", () => {
     expect(posts[0]).toMatchObject({ text: "", attachments: ["/media/shot-1.png"] });
   });
 
+  test("the same image pasted twice attaches once; another one is added", async () => {
+    const app = await open("./App.tsx", { ...desk, network: withUploads([], []) });
+    await app.waitFor("id:composer");
+    await app.paste("id:composer", { files: [here("assets/icon/icon.png")] });
+    await app.waitFor("id:attachment");
+    await app.paste("id:composer", { files: [here("assets/icon/icon.png")] });
+    await app.paste("id:composer", { files: [here("assets/icon/icon-desktop.png")] });
+    await app.waitUntil(() => app.count("id:attachment") === 2);
+    await new Promise((r) => setTimeout(r, 300)); // comparing two files takes a moment
+    expect(app.count("id:attachment")).toBe(2);
+    // copied in a file manager, it comes as its path
+    await app.paste("id:composer", { files: [`file://${here("assets/icon/icon.png")}`] });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(app.count("id:attachment")).toBe(2);
+  });
+
   test("a long paste goes as a Markdown file; a short one goes into the box", async () => {
     const posts: { text: string; attachments?: string[] }[] = [];
     const uploads: string[] = [];

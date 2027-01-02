@@ -1386,14 +1386,6 @@ export function PrsPage(props: {
       const s = ci().state;
       return s === "passed" ? colors.up : s === "failed" ? colors.danger : s === "pending" ? colors.pending : colors.faint;
     };
-    const verdictCaption = () => {
-      const p = pr();
-      const round = p.ledger?.round ? L(` · Round ${p.ledger.round}`, ` · 第 ${p.ledger.round} 轮`) : "";
-      if (p.reviewSource === "owner") return L("Set by you", "由你改判");
-      if (p.reviewSource === "ledger") return L(`Reviewed by Noop${round}`, `Noop 内部评审${round}`);
-      if (p.reviewSource === "github") return L(`Reviewed on GitHub${round}`, `GitHub 评审${round}`);
-      return L("Awaiting review", "待评审");
-    };
     const discussions = (): PrDiscussionItem[] => {
       const list = pr().discussions ?? [];
       if (list.length > 0) {
@@ -2119,7 +2111,9 @@ export function PrsPage(props: {
                 <If when={pr().labelUnverified}>
                   <Badge label={L("Unverified label", "未验证标签")} variant="warn" pill />
                 </If>
-                <Text style={{ fontSize: 12.5, color: colors.faint }}>{verdictCaption()}</Text>
+                <If when={pr().reviewSource === "owner"}>
+                  <Text style={{ fontSize: 12.5, color: colors.faint }}>{L("Set by you", "由你改判")}</Text>
+                </If>
               </View>
               {prActionButtons()}
             </View>
